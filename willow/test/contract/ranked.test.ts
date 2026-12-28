@@ -1,4 +1,4 @@
-// The updates of accounts, ranked play, disputes and the admin switches: every
+// The updates of accounts, ranked play, disputes, the Saturday Cup and the admin switches: every
 // builder's exact map, with the numbers worked out by hand. The rules recompute
 // these values, so a map that is right here is one they accept.
 import { deleteApp, initializeApp, type FirebaseApp } from 'firebase/app';
@@ -6,7 +6,7 @@ import { getDatabase, goOffline, increment, ref, serverTimestamp, update, type D
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
   CONFIG_FLAGS, PROTOCOL_VERSION, RULING_NOTE_MAX_LEN, appliedPath, applyUpdate, claimUsernameUpdate, configFlagPath, configFlagUpdate,
-  configPath, disputeDiagnosticsPath, disputeRecordKey, disputeRecordPath, disputeRecordUpdate, disputeReviewPath, disputeReviewUpdate,
+  configPath, cupCountPath, cupEntryPath, cupScoreUpdate, cupSignUpUpdate, cupStampPath, cupTakeBackUpdate, disputeDiagnosticsPath, disputeRecordKey, disputeRecordPath, disputeRecordUpdate, disputeReviewPath, disputeReviewUpdate,
   historyPath, historyRowPath, inboxClaimUpdate, inboxPath, initRatingUpdate, isRankedMeta, leaderboardPath, leaderboardRowPath,
   okAndApplyUpdate, profilePath, rankedDisputeUpdate, rankedPairUpdate, rankedQueueClaimPath, rankedQueueEntryPath, rankedWinner,
   ratingPath, rkDzPath, rkPairPath, rkPendPath, rkPpPath, rkPzPath, rulingPath, rulingUpdate, usernamePath, walletPath,
@@ -353,7 +353,7 @@ describe('the locks an apply deletes', () => {
 });
 
 describe('disputes', () => {
-  const dispute = { seq: 41, why: 'illegal', at: TS };
+  const dispute = { seq: 41, why: 'illegal', at: TS, v: PROTOCOL_VERSION };
   const record = { m: M, u: 'alice', k: 'ranked', why: 'illegal', seq: 41, at: TS };
 
   it('the first ranked dispute counts against both players and keeps the pair apart', () => {
@@ -375,7 +375,7 @@ describe('disputes', () => {
   it('the second one adds only itself and its record: the first let the pending locks go', () => {
     const second = { mid: M, meta: META, by: 'bob', seq: 41, why: 'claim', first: false, clearPend: true, active: null } as const;
     const rows = {
-      [`matches/${M}/result/dispute/bob`]: { seq: 41, why: 'claim', at: TS },
+      [`matches/${M}/result/dispute/bob`]: { seq: 41, why: 'claim', at: TS, v: PROTOCOL_VERSION },
       [`mod/disputes/${M}_bob`]: { m: M, u: 'bob', k: 'ranked', why: 'claim', seq: 41, at: TS },
     };
     expect(sendable(rankedDisputeUpdate(second, TS))).toEqual(rows);
@@ -484,6 +484,28 @@ describe('rulingUpdate', () => {
     expect(() => rulingUpdate({ ...ruling, log: 'l1' }, TS)).toThrow(/log id/);
     // Ids that start with g belong to deleted lobby messages.
     expect(() => disputeReviewUpdate({ mid: M, uid: 'alice', by: 'mia', r: 'upheld' as DisputeVerdict, log: `g${LOG[0].slice(1)}` }, TS)).toThrow(/log id/);
+  });
+});
+
+describe('the Saturday Cup', () => {
+  const K = '2026-12-19';
+  const [entry, count, stamp] = [`cup/${K}/in/alice`, `cup/${K}/n`, 'rate/alice/cup'];
+
+  it('signing up brings the own row, one more and the time of it; taking it back, one less', () => {
+    expect([cupEntryPath(K, 'alice'), cupCountPath(K), cupStampPath('alice')]).toEqual([entry, count, stamp]);
+    expect(sendable(cupSignUpUpdate(K, 'alice', TS))).toEqual({ [entry]: TS, [count]: increment(1), [stamp]: { at: TS } });
+    expect(sendable(cupTakeBackUpdate(K, 'alice'))).toEqual({ [entry]: null, [count]: increment(-1) });
+    for (const path of [cupCountPath, (k: string) => cupEntryPath(k, 'alice')]) expect(() => path('2026-12-19/x')).toThrow(/cup key/);
+    expect(() => cupEntryPath(K, 'a/b')).toThrow(/bad uid/);
+  });
+
+  it('a game brings its points, the first place when it is one, and the sign-up of who has none', () => {
+    const game = { k: K, uid: 'alice', name: 'Ann', row: null, top: { u: 'bob', n: 'Bob', p: 3 }, signedUp: true, rating: { g: 13, st: 1 }, points: { win: 3, run: 4, loss: 1 } };
+    const row = { [`cup/${K}/s/alice`]: { n: 'Ann', p: 3, w: 1, l: 0, g: 13, at: TS } };
+    expect(sendable(cupScoreUpdate(game, TS))).toEqual(row); // Bob had them first
+    expect(sendable(cupScoreUpdate({ ...game, top: null, signedUp: false }, TS))).toEqual({
+      ...row, [`cup/${K}/top`]: { u: 'alice', n: 'Ann', p: 3 }, [entry]: TS, [count]: increment(1),
+    });
   });
 });
 

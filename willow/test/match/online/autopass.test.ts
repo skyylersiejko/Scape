@@ -6,13 +6,13 @@
 // (test/match/resilience/fixtures.ts). The same over the network, with two real clients:
 // autopass.emulator.test.ts.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { GameState } from '../../../src/types';
+import type { GameDeadline, GameState } from '../../../src/types';
 import type { GameAction, Uid } from '../../../src/game/actions/types';
 import { ANCIENTS } from '../../../src/game/constants';
 import { responseReasons } from '../../../src/game/legal';
 import { getPending, opponentOf } from '../../../src/game/pending';
 import { applyAction } from '../../../src/game/reducer';
-import { LIMITS, TEST_LIMITS, onlineGameConfig } from '../../../src/net/contract';
+import { LIMITS, TEST_LIMITS, type Limits } from '../../../src/net/contract';
 import { AUTO_PASS_DELAY_MS, QUIET_PASS_DELAY_MS } from '../../../src/match/autoPassSetting';
 import { attachAutoPass, planAutoPass, type AutoPassInput, type AutoPassOptions } from '../../../src/match/online/autopass';
 import { stateDigest, whyOf } from '../../../src/match/online/moves';
@@ -20,6 +20,7 @@ import { buildStartState } from '../../../src/match/online/replay';
 import { attachResilience } from '../../../src/match/online/resilience';
 import { NOW, isWindow, playGame } from '../../legal/games';
 import { ONLINE, SEATS, changed, position, type Spec } from '../../legal/positions';
+import { timed } from '../../lib/timed';
 import { A, AutoSession, B, FAIL, FakeSession, MID, OK, T0, headOf, play, quietLog } from '../resilience/fixtures';
 import { P1, P2, other } from '../../reducer/fixtures';
 import { chooseAction, seededRandom } from './driver';
@@ -160,6 +161,16 @@ describe.each(SEATS)('the plan, as %s', (_seat, me) => {
     s = { ...s, priorityPlayer: me };
     expect(getPending(s)).toEqual({ kind: 'respond', actors: [me] });
     expect(planAutoPass(inputFor(s, me))).toMatchObject({ kind: 'pass' });
+  });
+
+  it('whose time ran out while they were playing is only slow: it stops once they have let a whole answer clock go by', () => {
+    const whole = LIMITS.answerClockMs / 1_000;
+    const missed = (idle: number, timeouts = 1) => planAutoPass(inputFor(
+      timed({ ...position(IGNITE, me), timeouts: { [me]: timeouts } }, T0, { [me]: { turn: 20, game: 600, idle }, [opp]: { turn: 20, game: 600 } }), me));
+    for (const idle of [0, 12, whole - 0.001]) expect(missed(idle), `${idle} s`).toMatchObject({ kind: 'pass' });
+    for (const idle of [whole, 149]) expect(missed(idle), `${idle} s`).toEqual({ kind: 'none', why: 'away' });
+    // However long they think: without a missed deadline they are there.
+    expect(missed(149, 0)).toMatchObject({ kind: 'pass' });
   });
 
   // Something to do, and the nearest position without it.
@@ -455,6 +466,10 @@ describe('the watcher', () => {
 // ── A player who has left ─────────────────────────────────────────────────────
 
 describe('a player who has left, with auto-pass on', () => {
+  /** The short clocks, with room for whole matches. */
+  const limits: Limits = { ...TEST_LIMITS, maxSeq: LIMITS.maxSeq };
+  const LATENCY = 50;
+
   beforeEach(() => {
     vi.useFakeTimers({ now: T0 });
   });
@@ -464,14 +479,21 @@ describe('a player who has left, with auto-pass on', () => {
 
   /** The viewer's client with both resilience watchers and auto-pass, as the match screen runs them; nobody plays. */
   function leftAlone(state: GameState, viewer: Uid) {
-    const session = new AutoSession(viewer, 50);
-    session.limits = { ...TEST_LIMITS, maxSeq: LIMITS.maxSeq };
+    const session = new AutoSession(viewer, LATENCY);
+    session.limits = limits;
     session.setPresence({ on: true, at: T0 });
+    /** The wait that began with each seq. */
+    const waits: GameDeadline[] = [];
+    session.onChange(() => {
+      const wait = session.state()?.deadline;
+      if (wait) waits[session.seq()] = wait;
+    });
     session.tip(state, 0, headOf(state, 0, T0));
     const resilience = attachResilience(session, { visibility: null, clockChanges: null, logger: quietLog() });
     const auto = attachAutoPass(session, { enabled: () => true, logger: quietLog() });
     return {
       session,
+      waits,
       /** The opponent's move. */
       theirs(action: GameAction) {
         const now = session.serverNow();
@@ -488,56 +510,74 @@ describe('a player who has left, with auto-pass on', () => {
     };
   }
 
-  /** The opponent's main phase with two Ignites in hand, cast one after the other: two windows for me, with nothing to do in either. */
-  async function twoIgnites(timeouts: GameState['timeouts']) {
+  /**
+   * The opponent's main phase with two Ignites in hand, cast one after the other: two windows for me, with nothing to do in
+   * either. Since my last move I have missed `missed` deadlines, and the game has asked me for `idle` seconds. Returns what
+   * my client did, how long each window waited, and how the match ended, if it did.
+   */
+  async function twoIgnites(missed: number, idle: number) {
     const me = P2;
-    const cfg = onlineGameConfig(TEST_LIMITS);
-    const state = { ...position({ holder: 'opp', opp: { hand: ['ignite', 'ignite'] } }, me), timeouts, cfg };
+    const full = { turn: limits.turnClockMs / 1000, game: limits.gameClockMs / 1000 };
+    const before = { ...position({ holder: 'opp', opp: { hand: ['ignite', 'ignite'] } }, me), timeouts: { [me]: missed } };
+    const state = timed(before, T0, { [P1]: full, [me]: { ...full, idle } }, limits);
     const m = leftAlone(state, me);
+    const { session } = m;
+    const waited: number[] = [];
     for (const { id } of state.p1State.hand) {
+      if (session.result()) break;
       m.theirs({ t: 'playCard', cardId: id, target: 'opponent' });
       m.theirs({ t: 'passPriority' });
-      expect(getPending(m.session.state()!)).toEqual({ kind: 'stack', actors: [me] });
-      expect(responseReasons(m.session.state()!, me, ONLINE)).toEqual([]);
-      await vi.advanceTimersByTimeAsync(TEST_LIMITS.turnShownMs + 100);
+      expect(getPending(session.state()!)).toEqual({ kind: 'stack', actors: [me] });
+      expect(responseReasons(session.state()!, me, ONLINE)).toEqual([]);
+      const from = Date.now();
+      const moves = session.landed.length;
+      for (let i = 0; i < 100 && session.landed.length === moves; i++) await vi.advanceTimersByTimeAsync(LATENCY);
+      waited.push(session.landed.at(-1)!.at - from);
     }
     m.stop();
-    return m;
+    return { moves: m.moves(), waited, claim: session.result()?.claim };
   }
 
-  it('after a missed deadline its windows run out like any other wait, and the third one loses by AFK', async () => {
-    const { session, moves } = await twoIgnites({ [P2]: 1 });
-    expect(moves()).toEqual(['claimTimeout 2', 'claimTimeout 3']);
-    expect(session.result()?.claim).toMatchObject({ w: P1, why: 'afk' });
+  it('after a missed deadline its windows run out like any other wait, and count until it loses by AFK', async () => {
+    const clock = limits.clockDelayMs + limits.answerClockMs + LATENCY;
+    // The first window takes the whole turn clock. Nothing is left for the second, so that one is answered at once.
+    const idle = (limits.idleMs - limits.answerClockMs) / 1000;
+    expect(await twoIgnites(1, idle - 0.1)).toEqual({ moves: ['claimTimeout 2', 'claimTimeout 3'], waited: [clock, LATENCY], claim: undefined });
+    // Asked for a tenth of a second longer, it loses at the end of the first.
+    expect(await twoIgnites(1, idle)).toEqual({
+      moves: ['claimTimeout 1'], waited: [clock], claim: expect.objectContaining({ w: P1, why: 'afk' }),
+    });
 
-    // The same windows, for a player who has missed none.
-    const present = await twoIgnites({});
-    expect(present.moves()).toEqual(['passPriority 0', 'passPriority 0']);
-    expect(present.session.result()).toBeNull();
+    // The same windows, for a player who has missed none: a pass is an answer, whoever sends it.
+    const pass = AUTO_PASS_DELAY_MS + LATENCY;
+    expect(await twoIgnites(0, idle)).toEqual({ moves: ['passPriority 0', 'passPriority 0'], waited: [pass, pass], claim: undefined });
   });
 
-  it('in whole matches: whoever leaves on the way loses with its third missed deadline, never later', async () => {
+  it('in whole matches: whoever leaves on the way is passed for until they have let a whole answer clock go by, and loses at the first turn clock that runs out after idleMs, never later', async () => {
     let passes = 0;
     let afk = 0;
+    let passedAgain = 0;
+    let longest = 0;
     for (let seed = 1; seed <= 30; seed++) {
       vi.setSystemTime(T0); // each match begins at T0, whatever the one before took
       const rand = seededRandom(seed);
       const pick = (at: number) => ({ d: ANCIENTS[Math.floor(rand() * ANCIENTS.length)], at });
       const start = buildStartState({
         mid: MID, meta: { a: A, b: B, at: T0 - 60_000 }, seed: seed.toString(16).padStart(32, '0'),
-        // The turn window starts at the later pick: 1 s before T0, as in a match that has just begun.
-        picks: { [A]: pick(T0 - 2_000), [B]: pick(T0 - 1_000) }, limits: TEST_LIMITS,
+        // The clocks start with the later pick: 1 s before T0, as in a match that has just begun.
+        picks: { [A]: pick(T0 - 2_000), [B]: pick(T0 - 1_000) }, limits,
       });
       if (!start.ok) throw new Error(start.reason);
       const leaves = seed % 2 === 0 ? A : B;
       const stays = opponentOf(start.state, leaves);
       const m = leftAlone(start.state, leaves);
-      const { session } = m;
+      const { session, waits } = m;
       // Both play a turn or two, then one of them does nothing any more, from the other's turn on.
       let left: number | null = null;
+      let leftAt = 0;
       for (let i = 0; i < 1_500 && !session.result(); i++) {
         const state = session.state()!;
-        if (state.turnNumber >= 2 && state.currentTurn === stays) left ??= session.landed.length;
+        if (left === null && state.turnNumber >= 2 && state.currentTurn === stays) [left, leftAt] = [session.landed.length, Date.now()];
         const uid = getPending(state)!.actors[0];
         const move = () => chooseAction(state, uid, session.serverNow(), rand, 'rush')!;
         if (uid === stays) m.theirs(move());
@@ -548,20 +588,36 @@ describe('a player who has left, with auto-pass on', () => {
       if (left === null) continue; // the match was over before that
       expect(session.result()?.claim, `seed ${seed}`).toMatchObject({ w: stays });
 
-      // Passed while it has missed nothing; then only timeouts, and the count never goes back.
+      // How long the turn clock had run since the last pass, at the end of each wait that nobody answered.
       const alone = session.landed.slice(left);
-      const missed = alone.findIndex((l) => l.timeouts > 0);
-      const after = alone.slice(missed < 0 ? alone.length : missed);
-      expect(new Set(after.map((l) => l.t)), `seed ${seed}`).toEqual(new Set(after.length > 0 ? ['claimTimeout'] : []));
-      const counts = alone.map((l) => l.timeouts);
-      expect(counts, `seed ${seed}`).toEqual([...counts].sort((a, b) => a - b));
-      passes += alone.filter((l) => l.t === 'passPriority').length;
-      if (whyOf(session.state()!) === 'afk') {
-        afk++;
-        expect(counts.at(-1), `seed ${seed}`).toBe(TEST_LIMITS.afkLimit);
+      expect(alone.every((l) => l.t === 'claimTimeout' || l.t === 'passPriority'), `seed ${seed}`).toBe(true);
+      let asked = 0;
+      let ends: number[] = [];
+      for (const [i, l] of alone.entries()) {
+        const wait = waits[l.seq - 1];
+        const runs = Math.max(wait.since!, wait.from!);
+        if (l.t === 'passPriority') {
+          // Passed only while they may still be there: a player who is slow has not let a whole answer clock go by.
+          expect(asked, `seed ${seed}`).toBeLessThan(limits.answerClockMs);
+          passes++;
+          if (i > 0 && alone[i - 1].timeouts > 0) passedAgain++;
+          asked = 0;
+          ends = [];
+          continue;
+        }
+        ends.push(asked + wait.at - runs);
+        asked += Math.max(0, l.at - runs);
       }
+      if (whyOf(session.state()!) !== 'afk') continue;
+      afk++;
+      expect(ends.pop(), `seed ${seed}`).toBeGreaterThanOrEqual(limits.idleMs);
+      expect(Math.max(0, ...ends), `seed ${seed}`).toBeLessThan(limits.idleMs);
+      longest = Math.max(longest, Date.now() - leftAt);
     }
     expect(passes).toBeGreaterThan(5);
+    expect(passedAgain).toBeGreaterThan(0);
     expect(afk).toBeGreaterThan(20);
+    // The passes don't put it off without end: their next turn of their own waits for them.
+    expect(longest).toBeLessThan(2 * limits.idleMs + 3 * limits.turnClockMs);
   }, 60_000);
 });

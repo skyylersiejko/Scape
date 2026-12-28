@@ -1,12 +1,13 @@
 // Shared fixtures for the reducer tests: a deterministic hand-built game, and a `run`
 // helper that deep-freezes every input and checks the input is untouched afterwards.
 import { expect } from 'vitest';
-import type { CardInstance, GameConfig, GameState, PlayerGameState, StackEntry } from '../../src/types';
+import type { CardInstance, GameConfig, GameState, PlayerClock, PlayerGameState, StackEntry } from '../../src/types';
 import type { ApplyCtx, ApplyResult } from '../../src/game/actions/types';
 import type { Reducer } from '../../src/game/reducer';
-import { WILLOW_TIMERS } from '../../src/game/pending';
+import { computeDeadline } from '../../src/game/clock';
 import { getPlayerState } from '../../src/game/engine';
 import { seedFrom128 } from '../../src/game/rng';
+import { LIMITS, onlineGameConfig } from '../../src/net/contract';
 import { playsOf } from '../lib/stack';
 
 export const P1 = 'p1';
@@ -17,8 +18,21 @@ export const T0 = 1_000_000;
 export const local = (now = T0): ApplyCtx => ({ now, online: false });
 export const online = (now = T0): ApplyCtx => ({ now, online: true });
 
-/** What an online game goes by, but for the turn window (that has window.test.ts): three timeouts in a row lose it. */
-export const ONLINE_CFG: GameConfig = { afkLimit: 3, timers: { ...WILLOW_TIMERS } };
+/** What an online game goes by: the clocks of the live game. */
+export const ONLINE_CFG: GameConfig = onlineGameConfig(LIMITS);
+
+/**
+ * `state` as an online game that began to wait for its pending player at `since`. Both players' clocks are
+ * new: 61 s for the turn player and 45 s for the other one, which run 2 s later. `clocks` says what is not.
+ */
+export function waiting(state: GameState, since = T0, clocks: Record<string, Partial<PlayerClock>> = {}): GameState {
+  const clock = (uid: string): PlayerClock => ({
+    used: 0, length: uid === state.currentTurn ? 61_000 : 45_000, rope: false, quick: 0, extra: 0, game: 0, idle: 0, ...clocks[uid],
+  });
+  const { player1, player2 } = state;
+  const game: GameState = { ...state, cfg: ONLINE_CFG, clocks: { [player1]: clock(player1), [player2]: clock(player2) }, deadline: null };
+  return { ...game, deadline: computeDeadline(game, online(since)) };
+}
 
 export function deepFreeze<T>(value: T): T {
   if (value !== null && typeof value === 'object' && !Object.isFrozen(value)) {

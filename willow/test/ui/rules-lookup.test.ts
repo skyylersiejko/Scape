@@ -54,6 +54,18 @@ describe('the rule book', () => {
     const order = rules.map((e) => Object.keys(rulebook).indexOf(e.line![0]) * 100 + e.line![1]);
     expect(order).toEqual([...order].sort((a, b) => a - b));
   });
+
+  it('tells how the time runs in an online game, at the end of the rules, and the website under a key of its own', () => {
+    const time = rulebook.TIME_IN_ONLINE_GAMES;
+    const rules = ENTRIES.filter((e) => e.kind === 'rule');
+    expect(rules.slice(-time.length).map((e) => [e.meta, e.text])).toEqual(time.map((text) => ['Rule · time in online games', text]));
+    expect(find(wordsOf('time online games')).map((e) => e.text)).toEqual(time);
+    expect(find(wordsOf('rope')).map((e) => e.text)).toEqual([time[2], time[3]]);
+    // How to play has a key for every part of the rule book, and shows all of its lines.
+    const page = readFileSync(join(__dirname, '../../../src/components/HowTo/HowTo.js'), 'utf8');
+    expect(page).toContain('const SECTIONS = Object.keys(rules);');
+    expect(page).toContain('{SECTIONS.map((section) => (');
+  });
 });
 
 describe('the rituals', () => {

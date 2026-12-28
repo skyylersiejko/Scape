@@ -10,11 +10,18 @@
 # PlayPromo.js (INSTALLER_VERSION; RELEASE_BASE switches from scape_simple to Scape on the
 # first release) -> build game, website and installers with the live project's settings
 # (willow/.env.live.local, which git ignores; without it no release) -> commit only those files -> annotated
-# tag -> push master and tag together -> draft release with both installers -> size check ->
-# publish after a y/N prompt -> download check -> website deploy only with --deploy.
+# tag -> push master and tag together -> draft release with the installers and what the installed
+# apps update themselves with -> size check -> publish after a y/N prompt -> download check ->
+# website deploy only with --deploy.
 # If a step fails, the script prints the commands that undo or finish the release from there.
 # The installers are not notarized. The Mac app carries only the build Mac's Apple Development
-# signature (not Developer ID), and the Windows installer is unsigned.
+# signature (not Developer ID), and the Windows installer is unsigned. Before the commit it is
+# checked that the installed apps will take the new one as their update: on a Mac they do only
+# while the certificate is of the same Apple team (willow/tools/electron/check-update.mjs).
+# With a new PROTOCOL_VERSION the servers have to be switched before the release is published and the
+# website after it (docs/multiplayer/OPERATIONS.md): the script says so, and takes no --deploy then.
+# What it compares with is the latest release on GitHub, which is what the players have. The last tag
+# can be one that was never published.
 set -euo pipefail
 
 REPO="skyylersiejko/Scape"
@@ -37,6 +44,10 @@ replace_once() {
   sed -i '' -E "s|$pattern|$replacement|" "$file"
 }
 
+# Set when the protocol version is new: where it says what to do then.
+SWITCH=""
+say_switch() { [[ -z "$SWITCH" ]] || print -- "$1 switch the servers to protocol version $PROTOCOL, steps 3 to 5 of\n$SWITCH.${2:-}"; }
+
 # On a failure, print how to undo or finish the release from the stage it reached.
 STAGE=preflight
 on_exit() {
@@ -54,11 +65,15 @@ on_exit() {
     pushed)
       print -u2 -- "\nv$VERSION is pushed, and its tag cannot be moved. Finish the release by hand:"
       print -u2 -- "  gh release view v$VERSION --repo $REPO >/dev/null 2>&1 || gh release create v$VERSION --repo $REPO --verify-tag --draft --title \"Scape v$VERSION\" --notes-file \"$NOTES\""
-      print -u2 -- "  gh release upload v$VERSION \"$MAC_DMG\" \"$WIN_EXE\" --repo $REPO --clobber"
+      print -u2 -r -- "  gh release upload v$VERSION ${(@qq)FILES} --repo $REPO --clobber"
+      say_switch "But then, before the last command:" >&2
       print -u2 -- "  gh release edit v$VERSION --repo $REPO --draft=false"
+      print -u2 -- "All ${#FILES} files belong to it: without them the installed apps find no update."
       print -u2 -- "Deploy the website only after the release is published and both downloads work." ;;
     drafted)
-      print -u2 -- "\nv$VERSION is a draft release with both installers. Publish it with:"
+      print -u2 -- "\nv$VERSION is a draft release with all its files."
+      say_switch "Before you publish it:" >&2
+      print -u2 -- "Publish it with:"
       print -u2 -- "  gh release edit v$VERSION --repo $REPO --draft=false"
       print -u2 -- "Deploy the website only after the release is published and both downloads work." ;;
     published)
@@ -109,6 +124,19 @@ done
 # The game goes online only with the live project's settings; the live builds check them in full (willow/tools/live.ts).
 [[ -f "$LIVE_SETTINGS" ]] || die "$LIVE_SETTINGS is missing: without the live project's settings the game has no online play"
 [[ "$(count_matches "$LIVE_SETTINGS" "^VITE_FB_PROJECT_ID=$FIREBASE_PROJECT\$")" == 1 ]] || die "$LIVE_SETTINGS is not for $FIREBASE_PROJECT"
+# With another protocol version the order matters: a player whose app or page is ahead of the servers, or behind them, can lose a match by it.
+protocol_of() { git show "$1:willow/src/net/contract.ts" 2>/dev/null | sed -nE 's/^export const PROTOCOL_VERSION = ([0-9]+);.*/\1/p'; }
+PROTOCOL="$(protocol_of HEAD)"
+[[ -n "$PROTOCOL" ]] || die "willow/src/net/contract.ts: PROTOCOL_VERSION not found"
+LAST="$(gh release view --repo "$REPO" --json tagName --jq .tagName || true)"
+print -r -- "$LAST" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$' || die "GitHub does not say which release of $REPO is its latest"
+[[ "$LAST" == "v$CURRENT" ]] || print "v$CURRENT was never published: the players have $LAST"
+LAST_PROTOCOL="$(protocol_of "refs/tags/$LAST" || true)"
+if [[ "$PROTOCOL" != "$LAST_PROTOCOL" ]]; then
+  SWITCH="\"A release with a new protocol version\" in docs/multiplayer/OPERATIONS.md"
+  (( ! DEPLOY )) || die "protocol version ${LAST_PROTOCOL:-unknown} -> $PROTOCOL: no --deploy. The website goes live last, by hand: $SWITCH"
+  print "Protocol version ${LAST_PROTOCOL:-unknown} -> $PROTOCOL: follow $SWITCH"
+fi
 print "Preflight OK: v$CURRENT -> v$VERSION from $(git rev-parse --short HEAD)"
 if (( CHECK_ONLY )); then exit 0; fi
 [[ -n "$NOTES" && -f "$NOTES" ]] || die "pass --notes <file> with the release notes"
@@ -130,12 +158,19 @@ npm run willow:build:live
 step "Build the website (build/)"
 env -u CI npm run build
 step "Build the installers"
-(cd "$GAME_DIR" && npm run electron:build:live && ./node_modules/.bin/electron-builder --win --x64)
+(cd "$GAME_DIR" && npm run electron:build:live && ./node_modules/.bin/electron-builder --win --x64 --publish never)
 MAC_DMG="$GAME_DIR/release/Scape-$VERSION-mac.dmg"
 WIN_EXE="$GAME_DIR/release/Scape-Setup-$VERSION-win.exe"
-[[ -f "$MAC_DMG" ]] || die "missing $MAC_DMG"
-[[ -f "$WIN_EXE" ]] || die "missing $WIN_EXE"
-shasum -a 256 "$MAC_DMG" "$WIN_EXE"
+# For the installed apps (willow/electron/updates.cjs): the yml of their system names the newest version and its
+# file, which is the Windows installer itself and on a Mac the zip. With a file's blockmap they fetch only what
+# has changed.
+MAC_ZIP="$GAME_DIR/release/Scape-$VERSION-mac.zip"
+FILES=("$MAC_DMG" "$WIN_EXE" "$WIN_EXE.blockmap" "$MAC_ZIP" "$MAC_ZIP.blockmap" "$GAME_DIR/release/latest-mac.yml" "$GAME_DIR/release/latest.yml")
+for f in "${FILES[@]}"; do [[ -f "$f" ]] || die "missing $f"; done
+shasum -a 256 "$MAC_DMG" "$WIN_EXE" "$MAC_ZIP"
+
+step "Check that the installed apps will take this as their update"
+node "$GAME_DIR/tools/electron/check-update.mjs" "$VERSION" "${LAST#v}" || die "the installed apps would not update to this build"
 
 step "Commit the version bump, tag and push"
 git add -- "${VERSION_FILES[@]}"
@@ -148,21 +183,30 @@ git push --atomic origin "$BRANCH" "refs/tags/v$VERSION"
 STAGE=pushed
 
 step "Create the draft release on $REPO"
-gh release create "v$VERSION" "$MAC_DMG" "$WIN_EXE" --repo "$REPO" --verify-tag --draft --title "Scape v$VERSION" --notes-file "$NOTES"
-for f in "$MAC_DMG" "$WIN_EXE"; do
+gh release create "v$VERSION" "${FILES[@]}" --repo "$REPO" --verify-tag --draft --title "Scape v$VERSION" --notes-file "$NOTES"
+for f in "${FILES[@]}"; do
   remote_size="$(gh release view "v$VERSION" --repo "$REPO" --json assets --jq ".assets[] | select(.name == \"${f:t}\") | .size")"
   [[ "$remote_size" == "$(stat -f %z "$f")" ]] || die "uploaded size differs for ${f:t}"
 done
 STAGE=drafted
-print -n "Publish release v$VERSION now? [y/N] "
+say_switch "\nBefore you publish:" " This question waits."
+print -n "Publish release v$VERSION now? Every installed app from v1.6.0 on takes it by itself within hours. [y/N] "
 read -r answer || answer=""
 [[ "$answer" == y ]] || die "left as a draft"
 gh release edit "v$VERSION" --repo "$REPO" --draft=false
 STAGE=published
-for name in "Scape-$VERSION-mac.dmg" "Scape-Setup-$VERSION-win.exe"; do
-  code="$(curl -s -o /dev/null -L -r 0-0 -w '%{http_code}' "https://github.com/$REPO/releases/download/v$VERSION/$name" || true)"
-  [[ "$code" == 206 || "$code" == 200 ]] || die "download check failed ($code) for $name"
+# Without a login, as the players and their apps fetch them.
+for f in "${FILES[@]}"; do
+  code="$(curl -s -o /dev/null -L -r 0-0 -w '%{http_code}' "https://github.com/$REPO/releases/download/v$VERSION/${f:t}" || true)"
+  [[ "$code" == 206 || "$code" == 200 ]] || die "download check failed ($code) for ${f:t}"
 done
+# The installed apps ask GitHub for its latest release, and get to nothing else.
+for attempt in 1 2 3 4 5; do
+  latest="$(curl -fsSL -H 'Accept: application/json' "https://github.com/$REPO/releases/latest" | node -p 'JSON.parse(require("fs").readFileSync(0, "utf8")).tag_name' || true)"
+  if [[ "$latest" == "v$VERSION" ]]; then break; fi
+  sleep 5
+done
+[[ "$latest" == "v$VERSION" ]] || die "GitHub calls ${latest:-nothing} its latest release: the installed apps will not find v$VERSION"
 
 if (( DEPLOY )); then
   step "Deploy the website to Firebase Hosting ($FIREBASE_PROJECT)"

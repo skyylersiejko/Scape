@@ -392,11 +392,11 @@ export async function concede(player: Player): Promise<void> {
 export const winTitle = (page: Page) => read(page, '#win-overlay .dialog-title');
 
 /** The match as the server holds it, played again with the app's own modules (every check). */
-export async function replayed(world: World, mid: string, limits: Limits = LIMITS): Promise<{ m: MatchNode; state: GameState; moves: ReturnType<typeof movesOf> }> {
+export async function replayed(world: World, mid: string, limits: Limits = LIMITS): Promise<{ m: MatchNode; state: GameState; states: readonly GameState[]; moves: ReturnType<typeof movesOf> }> {
   const m = await world.ns.match(mid);
   const r = await rebuild(mid, m, limits);
   if (r.replayed.finding) throw new Error(`match ${mid}: ${JSON.stringify(r.replayed.finding)}`);
-  return { m, state: r.state, moves: movesOf(r.replayed.moves) };
+  return { m, state: r.state, states: r.replayed.states, moves: movesOf(r.replayed.moves) };
 }
 const movesOf = (moves: ReadonlyArray<{ seq: number; by: string; action: { t: string } & Record<string, unknown> }>) =>
   moves.map(({ seq, by, action }) => ({ seq, by, action }));
@@ -440,6 +440,12 @@ export const person = (player: Player, opts: { touch?: boolean; decide?: Person[
 
 /** A press is given up after this long, and the board is looked at again (see mp/duel.ts). */
 const CLICK_MS = 300;
+/**
+ * A finger's taps come this far apart: within 350 ms (SHEET_GUARD_MS) a second one in the same spot is the other half
+ * of a double tap, and the board doesn't take it once the game has gone on (guardDoubleClick in GameScreen). A move is
+ * often back sooner than that, and the next button stands where the last one was.
+ */
+const TAP_APART_MS = 400;
 const PASS_BUTTONS = ['#btn-pass-priority', '#btn-pass-in-stack', '#btn-done-blocks'];
 
 export interface PlayOptions {
@@ -473,7 +479,22 @@ export async function playBoth(people: readonly [Person, Person], opts: PlayOpti
     stop = true;
     throw error;
   })));
-  for (const part of all) if (part.status === 'rejected') throw part.reason;
+  for (const part of all) {
+    if (part.status !== 'rejected') continue;
+    const boards = await Promise.all(people.map(({ player }) => boardNow(player)));
+    throw new Error(`${part.reason instanceof Error ? part.reason.message : String(part.reason)}\n${boards.join('\n')}`, { cause: part.reason });
+  }
+}
+
+/** What a player's page shows and knows, for a failure: whom the game waits for there, and what they could press. */
+async function boardNow({ name, page }: Player): Promise<string> {
+  const match = await matchView(page).catch(() => null);
+  const g = await look(page).catch(() => null);
+  const open = g ? Object.entries(g.overlays).filter(([, value]) => (Array.isArray(value) ? value.length > 0 : value !== null)) : [];
+  return `${name}: ${JSON.stringify({ ...match, board: g && {
+    turn: g.turn, phase: g.phase, priority: g.priority, timer: g.timer, stack: g.stack.map((e) => `${e.owner}: ${e.card}`), buttons: Object.keys(g.buttons),
+    open: Object.fromEntries(open), hand: g.hand.map((c) => c.name),
+  }, autoPass: await read(page, '.auto-pass'), said: await read(page, '.match-chrome-top') })}`;
 }
 
 async function playOne(p: Person, opts: PlayOptions, over: () => boolean): Promise<void> {
@@ -488,6 +509,7 @@ async function playOne(p: Person, opts: PlayOptions, over: () => boolean): Promi
   let changed = Date.now();
   let tried = new Set<string>();
   let looked = Date.now();
+  let tapped = 0;
   while (!over()) {
     const g = await look(page);
     const now = Date.now();
@@ -515,15 +537,16 @@ async function playOne(p: Person, opts: PlayOptions, over: () => boolean): Promi
         memory = newTurnMemory();
       }
     }
-    if (now - changed > stuckMs) throw new Error(`${p.player.name}: nothing changed for ${stuckMs / 1000} s: ${key.slice(0, 600)}`);
+    if (now - changed > stuckMs) throw new Error(`${p.player.name}: nothing changed for ${stuckMs / 1000} s`);
     const action = g ? p.decide(g, memory).find((a) => !tried.has(a.key)) : undefined;
     const isPass = action !== undefined && PASS_BUTTONS.includes(action.selector);
-    if (!g || !action || (isPass && now - since < patience)) {
+    if (!g || !action || (isPass && now - since < patience) || (p.touch && now - tapped < TAP_APART_MS)) {
       await sleep(60);
       continue;
     }
     tried.add(action.key);
     const done = p.touch ? await tapAction(p, action, now - began) : await clickAction(page, action);
+    tapped = Date.now();
     if (!done) {
       tried.delete(action.key); // nothing was pressed: look again
       await sleep(100);

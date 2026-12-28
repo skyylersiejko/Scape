@@ -44,6 +44,7 @@ function PlayPromo({ version }) {
           Download for Windows
         </a>
       </div>
+      <p className={"PlayPromo_Note Starless"}>Once installed, the app keeps itself up to date.</p>
 
       <p className={"PlayPromo_Version Starless"}>{version}</p>
 

@@ -101,8 +101,8 @@ async function leaveAndReturn(C4, page, mid) {
 }
 
 /**
- * Closes the app in the middle of its turn and starts it again. The turn clock (30 s) and the
- * opponent's countdown to a win (abandonMs, 90 s) run on meanwhile.
+ * Closes the app in the middle of its turn and starts it again. The turn clock (turnClockMs, 61 s)
+ * and the opponent's countdown to a win (abandonMs, 90 s) run on meanwhile.
  */
 async function relaunch(check, { backend, desktops, profile, desktop, theirs, me, mid }) {
   const before = await matchView(desktop.page);
@@ -131,7 +131,7 @@ async function relaunch(check, { backend, desktops, profile, desktop, theirs, me
   await until('the opponent to see the app again', () => awayShown(theirs), (shown) => !shown, 15_000);
   if (!check.facts.opensOn.mentionsTheMatch) {
     check.note('After a restart the app opens on the start screen, and nothing there says that a match is waiting. The player has to press Play Online to get back; '
-      + `their turn clock (${LIMITS.turnShownMs / 1000} s) and the opponent's countdown to a win (${LIMITS.abandonMs / 1000} s) run on until then.`);
+      + `their turn clock (${LIMITS.turnClockMs / 1000} s) and the opponent's countdown to a win (${LIMITS.abandonMs / 1000} s) run on until then.`);
   }
   return next;
 }

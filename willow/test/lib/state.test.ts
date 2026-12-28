@@ -12,10 +12,15 @@ const steps = runScript(seeded());
 const s = steps[12].state;
 const p1 = s.p1State;
 const cfg = {
-  afkLimit: 3, strictWasp: true, timers: { priority: 30000, blocks: 30000, early: 10000, pregame: 60000 }, abandonMs: 90000,
-  windowMs: 60000, windowShownMs: 55000,
+  pregameMs: 60000, strictWasp: true, abandonMs: 90000,
+  clock: {
+    delayMs: 2000, turnMs: 61000, answerMs: 45000, ropeMs: 30000, extraMs: 30000, extraMax: 4, quickTurns: 3, addedMs: 1000, idleMs: 150000,
+    gameMs: 900000,
+  },
 };
-const deadline = { actors: ['alice'], kind: 'main', at: 1764770030000, since: 1764770000000, windowAt: 1764769990000, acted: true };
+const deadline = { actors: ['alice'], kind: 'main', at: 1764770063000, since: 1764770000000, from: 1764770002000 };
+const clock = { used: 1200, length: 68000, rope: false, quick: 2, extra: 1, game: 45000, idle: 0 };
+const clocks = { alice: clock, bob: { ...clock, used: 45000, length: 45000, rope: true, quick: 0, extra: 0 } };
 
 describe('validateGameState', () => {
   it('passes every state of the scripted game', () => {
@@ -24,13 +29,13 @@ describe('validateGameState', () => {
 
   it('passes the fields that a game sets later on, and the same ones as null', () => {
     const full = {
-      ...s, started: true, deadline, cfg, v: 1, finalBlow: { uid: 'bob', both: true }, pendingDiscard: { uid: 'bob', n: 1 },
+      ...s, started: true, deadline, clocks, cfg, v: 1, finalBlow: { uid: 'bob', both: true }, pendingDiscard: { uid: 'bob', n: 1 },
       timeouts: { alice: 0, bob: 2 }, endReason: 'concede', aborted: { why: 'desync' }, mistTurn: 3,
       stack: [{ id: 'c998', cardInstanceId: 'c997', cardDefId: 'spike', playerId: 'alice', paid: 0, target: 'bob', studied: true }], nextId: 999,
     } as GameState;
     expect(validateGameState(full)).toBeNull();
     expect(validateGameState({ ...full, deadline: { actors: ['bob'], kind: 'finalBlow', at: 1 } })).toBeNull();
-    expect(validateGameState({ ...s, deadline: null, finalBlow: null, pendingDiscard: null, aborted: null })).toBeNull();
+    expect(validateGameState({ ...s, deadline: null, clocks: null, cfg: null, finalBlow: null, pendingDiscard: null, aborted: null })).toBeNull();
   });
 
   it('names the first problem of what is no state, and never throws', () => {
@@ -72,9 +77,18 @@ describe('validateGameState', () => {
       [{ deadline: { ...deadline, kind: 'nap' } }, /^deadline\.kind: unknown kind "nap"/],
       [{ deadline: { ...deadline, actors: ['mallory'] } }, /^deadline\.actors\[0\]: not a player/],
       [{ deadline: { ...deadline, since: Number.NaN } }, /^deadline\.since: not a finite number/],
-      [{ deadline: { ...deadline, windowAt: '5' } }, /^deadline\.windowAt: not a finite number/],
-      [{ deadline: { ...deadline, acted: false } }, /^deadline\.acted: neither absent nor true/],
-      [{ deadline: { ...deadline, acted: 1 } }, /^deadline\.acted: neither absent nor true/],
+      [{ deadline: { ...deadline, from: '5' } }, /^deadline\.from: not a finite number/],
+      [{ clocks: [clock, clock] }, /^clocks: not an object/],
+      [{ clocks: { ...clocks, mallory: clock } }, /^clocks\.mallory: not a player/],
+      [{ clocks: { alice: clock } }, /^clocks\.bob: not an object/],
+      [{ clocks: { ...clocks, alice: { ...clock, used: -1 } } }, /^clocks\.alice\.used: not a finite number >= 0/],
+      [{ clocks: { ...clocks, alice: { ...clock, used: 68001 } } }, /^clocks\.alice\.used: more than the length/],
+      [{ clocks: { ...clocks, bob: { ...clock, length: Infinity } } }, /^clocks\.bob\.length: not a finite number >= 0/],
+      [{ clocks: { ...clocks, bob: { ...clock, game: '5' } } }, /^clocks\.bob\.game: not a finite number >= 0/],
+      [{ clocks: { ...clocks, bob: { ...clock, idle: undefined } } }, /^clocks\.bob\.idle: not a finite number >= 0/],
+      [{ clocks: { ...clocks, alice: { ...clock, rope: 1 } } }, /^clocks\.alice\.rope: not a boolean/],
+      [{ clocks: { ...clocks, alice: { ...clock, quick: 1.5 } } }, /^clocks\.alice\.quick: not a whole number >= 0/],
+      [{ clocks: { ...clocks, alice: { ...clock, extra: -1 } } }, /^clocks\.alice\.extra: not a whole number >= 0/],
       [{ finalBlow: ['alice', true] }, /^finalBlow: not an object/],
       [{ finalBlow: { uid: 'mallory', both: false } }, /^finalBlow\.uid: not a player/],
       [{ finalBlow: { uid: 'alice' } }, /^finalBlow\.both: not a boolean/],
@@ -82,9 +96,11 @@ describe('validateGameState', () => {
       [{ timeouts: { mallory: 1 } }, /^timeouts\.mallory: not a player/],
       [{ started: 'yes' }, /^started: not a boolean/],
       [{ aborted: { why: 3 } }, /^aborted\.why: not a string/],
-      [{ cfg: { ...cfg, timers: { priority: 1, blocks: 1, early: 1 } } }, /^cfg\.timers\.pregame: /],
-      [{ cfg: { ...cfg, windowMs: -1 } }, /^cfg\.windowMs: not a finite number >= 0/],
-      [{ cfg: { ...cfg, windowShownMs: Infinity } }, /^cfg\.windowShownMs: not a finite number >= 0/],
+      [{ cfg: { clock: cfg.clock } }, /^cfg\.pregameMs: not a finite number >= 0/],
+      [{ cfg: { ...cfg, clock: undefined } }, /^cfg\.clock: not an object/],
+      [{ cfg: { ...cfg, clock: { ...cfg.clock, gameMs: undefined } } }, /^cfg\.clock\.gameMs: not a finite number >= 0/],
+      [{ cfg: { ...cfg, clock: { ...cfg.clock, delayMs: -1 } } }, /^cfg\.clock\.delayMs: not a finite number >= 0/],
+      [{ cfg: { ...cfg, clock: { ...cfg.clock, addedMs: Infinity } } }, /^cfg\.clock\.addedMs: not a finite number >= 0/],
       [{ winner: 'mallory' }, /^winner: not a player/],
     ];
     for (const [patch, reason] of damaged) expect(validateGameState({ ...s, ...patch }), JSON.stringify(patch)).toMatch(reason);

@@ -17,6 +17,9 @@ export const HOME = 'app://scape/index.html';
 
 const sha256 = (value) => createHash('sha256').update(value).digest('hex');
 
+/** All that electron/preload.cjs gives the page. */
+const BRIDGE = { update: ['look', 'onChange', 'restart', 'state'] };
+
 /** C1: where the page comes from, and what that makes of it. */
 export async function checkOrigin(check, desktop) {
   const at = await desktop.page.evaluate(() => ({
@@ -24,17 +27,18 @@ export async function checkOrigin(check, desktop) {
     protocol: location.protocol,
     origin: location.origin,
     secure: isSecureContext,
-    sandboxedBridge: window.electronAPI ?? null,
+    bridge: Object.fromEntries(Object.entries(window.electronAPI ?? {}).map(([name, ways]) => [name, Object.keys(ways).sort()])),
     node: typeof globalThis.require !== 'undefined' || typeof globalThis.process !== 'undefined',
   }));
   check.fact('origin', at.origin);
   check.fact('isSecureContext', at.secure);
-  check.fact('electronAPI', at.sandboxedBridge);
+  check.fact('electronAPI', at.bridge);
   check.measure('startMs', desktop.startMs);
   check.expect(at.href.split('#')[0] === HOME, `The page is ${at.href}, not the game's own address ${HOME}.`);
   check.expect(at.origin === 'app://scape', `The page's origin is ${at.origin}, not app://scape: what it stores is not its own.`);
   check.expect(at.secure, 'The page is not a secure context, so it has no Web Crypto, locks or clipboard.');
   check.expect(!at.node, 'Node is reachable from the page.');
+  check.expect(JSON.stringify(at.bridge) === JSON.stringify(BRIDGE), `The page can reach ${JSON.stringify(at.bridge)} of the app, not just its update.`);
 }
 
 /** C2: Web Crypto's SHA-256 against the standard's test vectors and Node's own. */

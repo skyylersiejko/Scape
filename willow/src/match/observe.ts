@@ -38,7 +38,7 @@ const PAID_MOVES: ReadonlySet<ActionType> = new Set<ActionType>([
   'playCard', 'ritualAdd', 'ritualForm', 'resolveRitualTarget', 'evolve', 'study', 'lastBreath', 'exileCancel',
 ]);
 /** The ends of a game that was not played to its end. */
-const CUT_SHORT: ReadonlySet<string> = new Set(['concede', 'afk', 'abandon']);
+const CUT_SHORT: ReadonlySet<string> = new Set(['concede', 'afk', 'time', 'abandon']);
 /** The moves before the first turn: each player chooses an Ancient. */
 const STARTING_MOVES = 2;
 

@@ -24,7 +24,7 @@ import { isUsername } from '../net/contract';
 import { findPlayer, holdDmHeads, type DmHeads } from '../net/dm';
 import { FriendStatuses, activityOf, friendsOf, statusText, type FriendStatus, type PageFriends } from '../net/friends';
 import { ENDS_SEARCH, isSearching } from '../net/matchmaking';
-import { LOBBY_LIST_LIMIT, subscribeOnline, type OnlineSnapshot } from '../net/presence';
+import { LOBBY_ONLINE_LIMIT, subscribeOnline, type OnlineSnapshot } from '../net/presence';
 import type { Rings } from '../net/social-contract';
 import { mountDmThread, type MountedThread } from './DmThread';
 import { byFinger, el, setText } from './dom';
@@ -38,8 +38,8 @@ import { displayText } from './sanitize';
 export const DOCK_WINDOWS = 3;
 /** Windows that fit beside the bar while the window is at most so wide. */
 export const DOCK_ROOM: ReadonlyArray<readonly [query: string, windows: number]> = [['(max-width: 860px)', 1], ['(max-width: 1150px)', 2]];
-/** The list asks for so many players online: as many as the lobby's list, so both are one query there. */
-export const DOCK_ONLINE_LIMIT = LOBBY_LIST_LIMIT;
+/** The list asks for so many players online: as many as the lobby, so both are one query there. */
+export const DOCK_ONLINE_LIMIT = LOBBY_ONLINE_LIMIT;
 /** A phone, upright or on its side: its lobby has the threads in People, and its pages no room to lie under a bar. */
 export const DOCK_PHONE_QUERY = '(max-width: 599.98px), (max-height: 500px)';
 /** The pages that have the dock. */
@@ -386,6 +386,7 @@ export function mountChatDock(ctx: ShellContext, deps: ChatDockDeps): ChatDock {
   function setFolded(win: DockWindow, folded: boolean): void {
     win.state.folded = folded;
     win.el.classList.toggle('is-folded', folded);
+    win.el.toggleAttribute('data-unfinished', !folded); // a conversation: no update restarts the app by itself (UpdateBar.ts)
     win.thread.el.hidden = folded;
     win.foldButton.replaceChildren(iconEl(folded ? 'caret-up' : 'caret-down'));
     win.foldButton.setAttribute('aria-label', `${folded ? DOCK_TEXT.unfold : DOCK_TEXT.fold}`);

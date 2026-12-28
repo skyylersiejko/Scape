@@ -58,8 +58,7 @@ describe('routes', () => {
       expect(main.parseRoute(main.routeHash(route))).toEqual(route);
     }
   });
-  // The online count's format ("N online", "200+ online") is LobbyScreen's onlineCountText,
-  // tested in test/screens/lobby.test.ts.
+  // The number of players online ("12", "100+") is LobbyScreen's onlineNumber, tested in test/screens/lobby.test.ts.
 });
 
 describe('app shell without emulator config', () => {

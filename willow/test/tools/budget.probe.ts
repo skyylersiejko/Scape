@@ -85,6 +85,17 @@ interface Recorder {
   readonly http: Array<{ url: string; type: string; status: number; bytes: number; t: number }>;
 }
 
+/**
+ * The pictures that a page has loaded for the first time between two moments. A player's browser keeps them
+ * (firebase.json); Vite's development server, on which the matches are played, makes it ask for them every time.
+ */
+function newPictures(rec: Recorder, from: number, to: number): { n: number; bytes: number } {
+  const pictures = rec.http.filter((h) => h.type === 'image' && h.t < to);
+  const known = new Set(pictures.filter((h) => h.t < from).map((h) => h.url));
+  const fresh = new Map(pictures.filter((h) => !known.has(h.url)).map((h) => [h.url, h.bytes]));
+  return { n: fresh.size, bytes: [...fresh.values()].reduce((sum, bytes) => sum + bytes, 0) };
+}
+
 function record(page: Page, rec: Recorder): void {
   let sockets = 0;
   page.on('websocket', (socket) => {
@@ -379,7 +390,7 @@ describe.skipIf(!suiteEnabled(PROJECT, 'production'))(`the byte probe (${PROJECT
         wholeWire: wire(r, tQueue, tLobby).total,
         matchOnly: tally(messagesOf(r.frames), { from: tQueue, to: tLobby, filter: matchOnly }).total,
         matchOnlyWire: tally(messagesOf(r.frames), { from: tQueue, to: tLobby, filter: matchOnly, wire: true }).total,
-        images: r.http.filter((h) => h.type === 'image' && h.t >= tMatch && h.t < tLobby).reduce((acc, h) => ({ n: acc.n + 1, bytes: acc.bytes + h.bytes }), { n: 0, bytes: 0 }),
+        images: newPictures(r, tMatch, tLobby),
         marks: { tQueue, tMatch, tPlay, tEnd, tLobby },
       })),
       result: seats.map((x) => x.result),

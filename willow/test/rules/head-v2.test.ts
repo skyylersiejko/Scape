@@ -1,21 +1,21 @@
-// The counters of a head (CONTRACT.md §4.7, §6.8): na and nb count each player's
-// moves for the action budget, ws is when the window of the player to act
-// started. Everything else about heads is in moves.test.ts.
+// The counters of a head (CONTRACT.md §4.7): na and nb count each player's moves
+// for the action budget. The clocks beside them (ws, pw, ta, tb) are in
+// clocks.test.ts, everything else about heads is in moves.test.ts.
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { ActionType } from '../../src/game/actions/types';
 import { BUDGET_FREE_ACTIONS, headPath, moveUpdate, startUpdate, type MoveWrite } from '../../src/net/contract';
 import {
-  DB_EMU, L, SKEW, TS, assertFails, assertSucceeds, cast, dig, newMid, openSuite, payload, seedMatch, sleep, upd, waitPast, type MatchSeed, type Suite,
+  DB_EMU, L, SKEW, TS, assertFails, assertSucceeds, cast, dig, laterPick, matchNode, newMid, openSuite, payload, seedMatch, upd, type MatchSeed, type Suite,
 } from './helpers';
 
-type Counters = { na?: unknown; nb?: unknown; ws?: unknown };
+type Counters = { na?: unknown; nb?: unknown };
 interface Game { m: string; a: string; b: string; c: string }
 
 const ago = (ms: number) => Date.now() - ms;
 /** An ordinary action: any type that the budget counts. */
 const PASS = 'passPriority';
 
-describe.skipIf(!DB_EMU)('head counters: na, nb, ws', () => {
+describe.skipIf(!DB_EMU)('head counters: na and nb', () => {
   let s: Suite;
   beforeAll(async () => {
     s = await openSuite('headv2');
@@ -41,27 +41,23 @@ describe.skipIf(!DB_EMU)('head counters: na, nb, ws', () => {
     upd(s.as(by), await next(g, by, t, toAct, wrong, claim));
 
   describe('the start marker', () => {
-    const start = (g: Game, by: string, wrong: Counters = {}) => {
-      const u = startUpdate(g.m, by, g.a, dig('start'), TS);
+    const start = async (g: Game, by: string, wrong: Counters = {}) => {
+      const u = startUpdate(g.m, by, g.a, dig('start'), TS, await laterPick(s, g.m));
       return upd(s.as(by), { [headPath(g.m)]: { ...(u[headPath(g.m)] as object), ...wrong } });
     };
 
-    it('allowed: by either player, nobody has moved and the first window starts now', async () => {
+    it('allowed: by either player, and nobody has moved', async () => {
       for (const who of ['a', 'b'] as const) {
         const g = await match('picked');
         await assertSucceeds(start(g, g[who]));
-        const h = await head(g);
-        expect(h).toEqual({ seq: 0, by: g[who], at: h.ws, toAct: g.a, h: dig('start'), na: 0, nb: 0, ws: h.ws });
-        expect(Math.abs(h.ws - Date.now())).toBeLessThan(SKEW);
+        expect(await head(g)).toMatchObject({ seq: 0, by: g[who], na: 0, nb: 0 });
       }
     });
 
-    it('denied: any other count, a window from another time, or one of the three missing', async () => {
+    it('denied: any other count, or one of the two missing', async () => {
       const g = await match('picked');
       const wrong: Counters[] = [
-        { na: 1 }, { nb: 1 }, { na: -1 }, { nb: -1 }, { na: '0' }, { nb: false },
-        { ws: 0 }, { ws: ago(SKEW) }, { ws: Date.now() + SKEW }, { ws: 'now' },
-        { na: null }, { nb: null }, { ws: null }, { na: null, nb: null, ws: null },
+        { na: 1 }, { nb: 1 }, { na: -1 }, { nb: -1 }, { na: '0' }, { nb: false }, { na: null }, { nb: null }, { na: null, nb: null },
       ];
       for (const w of wrong) await assertFails(start(g, g.a, w));
       expect(await head(g)).toBeNull();
@@ -82,7 +78,7 @@ describe.skipIf(!DB_EMU)('head counters: na, nb, ws', () => {
       expect(await counts()).toEqual([2, 0]);
       await assertSucceeds(play(g, g.b, PASS, g.a));
       expect(await counts()).toEqual([2, 1]);
-      await s.put(`${headPath(g.m)}/at`, ago(L.turnMs + SKEW));
+      await s.put(`${headPath(g.m)}/at`, ago(L.turnGraceMs + SKEW));
       await assertSucceeds(play(g, g.b, 'claimTimeout', g.a)); // b times a out, and a has the turn again
       expect(await counts()).toEqual([2, 2]);
       await assertSucceeds(play(g, g.a, 'concede', '', {}, { w: g.b, why: 'concede' }));
@@ -110,21 +106,23 @@ describe.skipIf(!DB_EMU)('head counters: na, nb, ws', () => {
     it('denied: changing a counter without a move, or leaving one for later', async () => {
       const g = await match('started', { na: 3, nb: 2, seq: 5 });
       const at = `${headPath(g.m)}`;
-      for (const w of [{ na: 0 }, { nb: 0 }, { ws: 0 }, { ws: TS }, { na: 4 }, { na: null }]) {
+      for (const w of [{ na: 0 }, { nb: 0 }, { na: 4 }, { nb: 3 }, { na: null }, { nb: null }]) {
         await assertFails(upd(s.as(g.a), Object.fromEntries(Object.entries(w).map(([k, v]) => [`${at}/${k}`, v]))));
       }
       const u = await next(g, g.a, PASS, g.a);
-      const { na: _na, nb: _nb, ws: _ws, ...without } = u[at] as Record<string, unknown>;
-      await assertFails(upd(s.as(g.a), { ...u, [at]: without })); // a head of version 1
+      const { na: _na, nb: _nb, ...without } = u[at] as Record<string, unknown>;
+      await assertFails(upd(s.as(g.a), { ...u, [at]: without }));
       await assertFails(upd(s.as(g.a), { ...u, [at]: { ...(u[at] as object), nc: 0 } }));
       await assertSucceeds(upd(s.as(g.a), u));
     });
 
     it('denied: any move on a stored head that lacks a counter (nothing to count on from)', async () => {
-      for (const gone of ['na', 'nb', 'ws', 'at'] as const) {
-        const g = await match('started', { [gone]: null });
-        const right = { na: 1, nb: 0, ws: (await head(g)).ws ?? null };
-        for (const guess of gone === 'at' ? [right] : [0, 1, TS, null].map((v) => ({ ...right, [gone]: v }))) {
+      for (const gone of ['na', 'nb', 'ws', 'pw', 'ta', 'tb', 'at'] as const) {
+        const g = await match();
+        const { ws, pw, ta, tb } = await head(g);
+        const right = { na: 1, nb: 0, ws, pw, ta, tb };
+        await s.put(`${headPath(g.m)}/${gone}`, null);
+        for (const guess of gone === 'at' ? [right] : [right[gone], 0, 1, TS, null].map((v) => ({ ...right, [gone]: v }))) {
           await assertFails(upd(s.as(g.a), {
             [`matches/${g.m}/actions/s000001`]: { by: 'a', a: payload(PASS), at: TS, h: dig('s1') },
             [headPath(g.m)]: { seq: 1, by: g.a, at: TS, toAct: g.a, h: dig('s1'), ...guess },
@@ -134,28 +132,40 @@ describe.skipIf(!DB_EMU)('head counters: na, nb, ws', () => {
       }
     });
 
-    it('field by field: a move that leaves counters out is refused, or the stored head is the right one all the same', async () => {
+    it('field by field, the clocks too: a move that leaves some out is refused, or the stored head is the right one all the same', async () => {
+      const fields = ['na', 'nb', 'ws', 'pw', 'ta', 'tb'] as const;
+      const subsets = Array.from({ length: 2 ** fields.length }, (_, i) => fields.filter((_f, j) => i & (1 << j)));
+      const { a, b } = cast();
       let passed = 0;
-      for (const toAct of ['a', 'b'] as const) {
-        for (const omit of [[], ['na'], ['nb'], ['ws'], ['na', 'nb'], ['na', 'ws'], ['nb', 'ws'], ['na', 'nb', 'ws']]) {
-          const g = await match('started', { na: 3, nb: 4, seq: 7, ws: ago(500) });
-          const before = await head(g);
-          const u = await next(g, g.a, PASS, g[toAct]);
-          const { [headPath(g.m)]: row, ...rest } = u;
-          const fields = Object.entries(row as object).filter(([f]) => !omit.includes(f)).map(([f, v]) => [`${headPath(g.m)}/${f}`, v]);
-          const ok = await upd(s.as(g.a), { ...rest, ...Object.fromEntries(fields) }).then(() => true, () => false);
-          const after = await head(g);
-          if (!ok) expect(after).toEqual(before);
-          else {
-            passed += 1;
-            expect(after).toMatchObject({ seq: 8, na: 4, nb: 4, ws: toAct === 'a' ? before.ws : after.at });
-          }
-          // Only what doesn't change may be left out.
-          expect(ok).toBe(!omit.includes('na') && !(omit.includes('ws') && toAct === 'b'));
+      for (const [me, them] of [['a', 'b'], ['b', 'a']] as const) {
+        const uids = { me: { a, b }[me], them: { a, b }[them], nobody: '' };
+        const db = s.as(uids.me);
+        for (const to of ['me', 'them', 'nobody'] as const) {
+          // The match has waited for me for 500 ms, and for the other one for 300 ms before that.
+          const old = { na: 3, nb: 4, seq: 7, ws: ago(500), pw: ago(800), [`t${me}`]: 70, [`t${them}`]: 90 };
+          const { meta, head: first } = matchNode({ a, b, stage: 'started', toAct: uids.me });
+          const before = { meta, head: { ...first, ...old } };
+          const games = subsets.map((omit) => ({ omit, m: newMid() }));
+          await s.patch(Object.fromEntries(games.map(({ m }) => [`matches/${m}`, before])));
+          /** What such a move changes. The rest may be left out. */
+          const changes = [`n${me}`, ...(to === 'me' ? [] : ['ws', 'pw']), ...(to === 'them' ? [`t${them}`] : [])];
+          const moved = { seq: 8, na: me === 'a' ? 4 : 3, nb: me === 'b' ? 5 : 4 };
+          await Promise.all(games.map(async ({ omit, m }) => {
+            const claim = to === 'nobody' ? { w: uids.me, why: 'game' as const } : undefined;
+            const { [headPath(m)]: row, ...rest } = moveUpdate({ mid: m, seq: 8, by: uids.me, a: payload(PASS), h: dig('s8'), toAct: uids[to], claim }, TS, before);
+            const byField = Object.entries(row as object).filter(([f]) => !(omit as string[]).includes(f)).map(([f, v]) => [`${headPath(m)}/${f}`, v]);
+            const ok = await upd(db, { ...rest, ...Object.fromEntries(byField) }).then(() => true, () => false);
+            expect([me, to, omit, ok]).toEqual([me, to, omit, !omit.some((f) => changes.includes(f))]);
+            const now = await s.get(headPath(m));
+            if (!ok) expect(now).toEqual(before.head);
+            else if (to === 'me') expect(now).toMatchObject({ ...old, ...moved });
+            else expect(now).toMatchObject({ ...old, ...moved, ws: now.at, pw: old.ws, [`t${them}`]: to === 'them' ? 390 : 90 });
+            passed += ok ? 1 : 0;
+          }));
         }
       }
-      expect(passed).toBe(6);
-    });
+      expect(passed).toBe(2 * (32 + 4 + 8));
+    }, 30_000);
 
     it('race: both tabs of the pending player send the same move; one lands and it counts once', async () => {
       const g = await match();
@@ -166,87 +176,6 @@ describe.skipIf(!DB_EMU)('head counters: na, nb, ws', () => {
         expect(await head(g)).toMatchObject({ seq: i, na: i, nb: 0 });
       }
     });
-  });
-
-  describe('ws', () => {
-    it('allowed: the window goes on while the turn stays, also through a timeout, and a new one starts when it changes hands or the game ends', async () => {
-      const began = ago(2_000);
-      const g = await match('started', { ws: began, at: ago(L.turnMs + SKEW) });
-      await assertSucceeds(play(g, g.b, 'claimTimeout', g.a));
-      await assertSucceeds(play(g, g.a, PASS, g.a));
-      expect(await head(g)).toMatchObject({ seq: 2, toAct: g.a, ws: began });
-      await assertSucceeds(play(g, g.a, PASS, g.b));
-      const two = await head(g);
-      expect(two).toMatchObject({ seq: 3, toAct: g.b, ws: two.at });
-      expect(two.ws).toBeGreaterThan(began);
-      await sleep(30);
-      await assertSucceeds(play(g, g.b, PASS, g.b));
-      expect((await head(g)).ws).toBe(two.ws);
-      await assertSucceeds(play(g, g.b, 'endTurn', '', {}, { w: g.b, why: 'game' }));
-      const end = await head(g);
-      expect(end).toMatchObject({ toAct: '', ws: end.at });
-    });
-
-    it('denied: a window that starts again although the turn stays, or any other time', async () => {
-      const g = await match('started', { ws: ago(2_000) });
-      const { ws } = await head(g);
-      for (const wrong of [TS, ws + 1, ws - 1, Date.now() - SKEW, 0, String(ws), null]) await assertFails(play(g, g.a, PASS, g.a, { ws: wrong }));
-      await assertSucceeds(play(g, g.a, PASS, g.a));
-    });
-
-    it('denied: an old window, a guessed time or none when the turn changes hands or the game ends', async () => {
-      const g = await match('started', { ws: ago(2_000) });
-      const { ws } = await head(g);
-      for (const wrong of [ws, ago(SKEW), Date.now() + SKEW, 0, null]) {
-        await assertFails(play(g, g.a, PASS, g.b, { ws: wrong }));
-        await assertFails(play(g, g.a, PASS, '', { ws: wrong }, { w: g.a, why: 'game' }));
-      }
-      await assertSucceeds(play(g, g.a, PASS, g.b));
-    });
-  });
-
-  describe('the turn window: the waiting player may claim the timeout windowMs after it started', () => {
-    it('allowed: once it is over, however recent the last action; then again for every further step of the same turn', async () => {
-      const g = await match('started', { ws: ago(L.windowMs + SKEW) });
-      await assertSucceeds(play(g, g.b, 'claimTimeout', g.a));
-      await assertSucceeds(play(g, g.a, PASS, g.a));
-      await assertSucceeds(play(g, g.b, 'claimTimeout', g.a));
-      await assertSucceeds(play(g, g.b, 'claimTimeout', g.b)); // the step that ended a's turn
-      await assertSucceeds(play(g, g.b, PASS, g.a));
-      await assertFails(play(g, g.b, 'claimTimeout', g.a)); // a's new window has just started
-    });
-
-    it('denied: before it is over; anything but a timeout; somebody who is not in the match', async () => {
-      const early = await match('started', { ws: ago(L.windowMs - SKEW) });
-      await assertFails(play(early, early.b, 'claimTimeout', early.a));
-      await assertFails(play(early, early.b, 'claimTimeout', early.b));
-      const g = await match('started', { ws: ago(L.windowMs + SKEW) });
-      for (const t of [PASS, 'endTurn', 'advancePhase', 'playCard'] as const) await assertFails(play(g, g.b, t, g.a));
-      const u = await next(g, g.b, 'claimTimeout', g.a);
-      await assertFails(upd(s.as(g.c), u));
-      await assertFails(upd(s.anon(), u));
-      await assertSucceeds(upd(s.as(g.b), u));
-    });
-
-    it('server time: a player who acts before every deadline and keeps the turn is timed out after windowMs, not before', async () => {
-      const g = await match();
-      const { ws } = await head(g);
-      let refused = 0;
-      while (Date.now() - ws < L.windowMs - 600) {
-        await assertSucceeds(play(g, g.a, PASS, g.a)); // never turnMs without an action
-        await assertFails(play(g, g.b, 'claimTimeout', g.a));
-        refused += 1;
-        await sleep(Math.min(1_500, Math.max(50, L.windowMs - 500 - (Date.now() - ws))));
-      }
-      expect(refused).toBeGreaterThanOrEqual(5);
-      await assertSucceeds(play(g, g.a, PASS, g.a));
-      await waitPast(ws, L.windowMs, 60);
-      const last = await head(g);
-      expect(last.ws).toBe(ws);
-      expect(Date.now() - last.at).toBeLessThan(L.turnMs); // the last action alone would not be late yet
-      await assertSucceeds(play(g, g.b, 'claimTimeout', g.a));
-      expect((await head(g)).at - ws).toBeGreaterThanOrEqual(L.windowMs);
-    }, 30_000);
   });
 
   describe('the action budget', () => {
@@ -293,7 +222,7 @@ describe.skipIf(!DB_EMU)('head counters: na, nb, ws', () => {
         const early = await spent();
         await s.put(`${headPath(early.m)}/toAct`, early[them]);
         await assertFails(play(early, early[me], 'claimTimeout', early[them]));
-        const due = await spent({ at: ago(L.turnMs + SKEW) });
+        const due = await spent({ at: ago(L.turnGraceMs + SKEW) });
         await s.put(`${headPath(due.m)}/toAct`, due[them]);
         await assertSucceeds(play(due, due[me], 'claimTimeout', due[them]));
         // The win over somebody who left.

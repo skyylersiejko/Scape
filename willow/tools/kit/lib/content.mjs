@@ -3,7 +3,7 @@
 // (src/components/Rituals/rituals.json), the cards (src/CardData.js), and the terminology, abilities and Deck Proxy of
 // src/components/HowTo/Rules.js. page/page.mjs draws it, build.mjs writes the kit from it (npm run kit), and
 // test/tools/kit.test.ts checks it. Its imports are Vite's: the pictures come in as their addresses.
-import rulebook from '../../../../src/rulebook.json';
+import rulebook from './rulebook.mjs';
 import rules, { ABILITIES, DECK_TO_MTG, TERMS } from '../../../../src/components/HowTo/Rules.js';
 import CardData from '../../../../src/CardData.js';
 import RITUALS from '../../../../src/components/Rituals/rituals.json';

@@ -12,8 +12,8 @@
     "icons": "node tools/icons/build.mjs",
     "kit": "node tools/kit/build.mjs",
     "electron:dev": "ELECTRON_DEV=true electron .",
-    "electron:build": "tsc && vite build --config vite.electron.config.ts && electron-builder",
-    "electron:build:live": "tsc && vite build --config vite.electron.config.ts --mode live && electron-builder",
+    "electron:build": "tsc && vite build --config vite.electron.config.ts && electron-builder --publish never",
+    "electron:build:live": "tsc && vite build --config vite.electron.config.ts --mode live && electron-builder --publish never",
     "electron:preview": "vite build --config vite.electron.config.ts && electron .",
     "test": "vitest run",
     "test:fuzz:long": "node tools/fuzz/long.mjs",
@@ -32,7 +32,7 @@
     "test:e2e:integrate": "VITE_FB_PROJECT_ID=${E2E_INTEGRATE_PROJECT:-demo-scape-integrate} VITE_FB_LIMITS= E2E_VITE_MODE=emulator E2E_PORT=${E2E_PORT:-5342} vitest run --config test/e2e/lib/vitest.e2e.config.ts test/e2e/integrate",
     "test:e2e:accounts": "VITE_FB_PROJECT_ID=${E2E_ACCOUNTS_PROJECT:-demo-scape-accounts-e2e} VITE_FB_LIMITS= E2E_VITE_MODE=emulator E2E_PORT=${E2E_PORT:-5600} vitest run --config test/e2e/lib/vitest.e2e.config.ts test/e2e/accounts",
     "test:e2e:autopass": "VITE_FB_PROJECT_ID=${E2E_AUTOPASS_PROJECT:-demo-scape-autopass-e2e} VITE_FB_LIMITS= E2E_VITE_MODE=emulator E2E_PORT=${E2E_PORT:-5630} vitest run --config test/e2e/lib/vitest.e2e.config.ts test/e2e/autopass",
-    "test:e2e:window": "VITE_FB_PROJECT_ID=${E2E_WINDOW_PROJECT:-demo-scape-e2e-window} VITE_FB_LIMITS=e2e E2E_VITE_MODE=emulator E2E_PORT=${E2E_PORT:-5670} vitest run --config test/e2e/lib/vitest.e2e.config.ts test/e2e/window",
+    "test:e2e:clock": "VITE_FB_PROJECT_ID=${E2E_CLOCK_PROJECT:-demo-scape-e2e-clock} VITE_FB_LIMITS=e2e E2E_VITE_MODE=emulator E2E_PORT=${E2E_PORT:-5670} vitest run --config test/e2e/lib/vitest.e2e.config.ts test/e2e/clock",
     "test:e2e:chat": "VITE_FB_PROJECT_ID=${E2E_CHAT_PROJECT:-demo-scape-chat-e2e} VITE_FB_LIMITS= E2E_VITE_MODE=emulator E2E_PORT=${E2E_PORT:-5610} vitest run --config test/e2e/lib/vitest.e2e.config.ts test/e2e/social/chat",
     "test:e2e:ranked": "VITE_FB_PROJECT_ID=${E2E_RANKED_PROJECT:-demo-scape-ranked-e2e} VITE_FB_LIMITS= E2E_VITE_MODE=emulator E2E_PORT=${E2E_PORT:-5650} vitest run --config test/e2e/lib/vitest.e2e.config.ts test/e2e/ranked-queue",
     "test:e2e:ranked-result": "VITE_FB_PROJECT_ID=${E2E_RANKED_RESULT_PROJECT:-demo-scape-ranked-result-e2e} VITE_FB_LIMITS=e2e E2E_VITE_MODE=emulator E2E_PORT=${E2E_PORT:-5660} vitest run --config test/e2e/lib/vitest.e2e.config.ts test/e2e/ranked-result",
@@ -41,6 +41,7 @@
     "test:e2e:friends": "VITE_FB_PROJECT_ID=${E2E_FRIENDS_PROJECT:-demo-scape-friends-e2e} VITE_FB_LIMITS= E2E_VITE_MODE=emulator E2E_PORT=${E2E_PORT:-5690} vitest run --config test/e2e/lib/vitest.e2e.config.ts test/e2e/social/friends",
     "test:e2e:mod": "VITE_FB_PROJECT_ID=${E2E_MOD_PROJECT:-demo-scape-mod-e2e} VITE_FB_LIMITS= E2E_VITE_MODE=emulator E2E_PORT=${E2E_PORT:-5700} vitest run --config test/e2e/lib/vitest.e2e.config.ts test/e2e/social/mod",
     "test:e2e:profile": "VITE_FB_PROJECT_ID=${E2E_PROFILE_PROJECT:-demo-scape-profile-e2e} VITE_FB_LIMITS= E2E_VITE_MODE=emulator E2E_PORT=${E2E_PORT:-5720} vitest run --config test/e2e/lib/vitest.e2e.config.ts test/e2e/profile",
+    "test:e2e:cup": "VITE_FB_PROJECT_ID=${E2E_CUP_PROJECT:-demo-scape-cup-e2e} VITE_FB_LIMITS= E2E_VITE_MODE=emulator E2E_PORT=${E2E_PORT:-5770} vitest run --config test/e2e/lib/vitest.e2e.config.ts test/e2e/cup",
     "test:e2e:board": "E2E_PORT=${E2E_PORT:-5740} vitest run --config test/e2e/lib/vitest.e2e.config.ts test/e2e/board",
     "test:e2e:mobile": "E2E_PORT=${E2E_PORT:-5730} vitest run --config test/e2e/lib/vitest.e2e.config.ts test/e2e/mobile/mobile.e2e.test.ts",
     "test:e2e:mobile:online": "VITE_FB_PROJECT_ID=${E2E_MOBILE_PROJECT:-demo-scape-mobile-e2e} VITE_FB_LIMITS= E2E_VITE_MODE=emulator E2E_PORT=${E2E_PORT:-5731} vitest run --config test/e2e/lib/vitest.e2e.config.ts test/e2e/mobile/online.e2e.test.ts",
@@ -55,6 +56,9 @@
     "config:check": "node tools/config/build.mjs --check",
     "check:electron": "node tools/electron/check-packaged.mjs"
   },
+  "dependencies": {
+    "electron-updater": "6.8.11"
+  },
   "devDependencies": {
     "@firebase/rules-unit-testing": "6.0.0",
     "@types/node": "24.19.4",
@@ -63,6 +67,7 @@
     "firebase": "13.4.0",
     "firebase-tools": "15.38.0",
     "happy-dom": "21.0.4",
+    "js-yaml": "4.3.2",
     "playwright-core": "1.65.2",
     "typescript": "~5.9.3",
     "vite": "^7.3.1",
@@ -76,16 +81,24 @@
     "files": [
       "dist/**/*",
       "electron/**/*",
-      "build/icons/**/*"
+      "build/icons/**/*",
+      "!node_modules/**/*.map"
     ],
     "directories": {
       "output": "release"
     },
+    "publish": {
+      "provider": "github",
+      "owner": "skyylersiejko",
+      "repo": "Scape"
+    },
     "mac": {
       "category": "public.app-category.games",
       "target": [
-        "dmg"
+        "dmg",
+        "zip"
       ],
+      "requirements": "mac-requirements.txt",
       "artifactName": "Scape-${version}-mac.${ext}"
     },
     "win": {
@@ -98,6 +111,9 @@
         }
       ],
       "artifactName": "Scape-Setup-${version}-win.${ext}"
+    },
+    "nsis": {
+      "packElevateHelper": false
     },
     "linux": {
       "target": [

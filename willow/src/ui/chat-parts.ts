@@ -411,6 +411,15 @@ interface Draft {
   box: ChatInput | null;
 }
 const drafts = new WeakMap<object, Map<string, Draft>>();
+const unsent = new Set<Draft>();
+
+/** With one of them the page is not finished, also when no box shows it: no update restarts the app by itself then (UpdateBar.ts). */
+function keep(draft: Draft, text: string): void {
+  draft.text = text;
+  if (sendableText(text) === '') unsent.delete(draft);
+  else unsent.add(draft);
+  document.documentElement.toggleAttribute('data-unfinished', unsent.size > 0);
+}
 
 /**
  * A box that keeps what was typed and not sent: the next one with the same `key` begins with it, so it is
@@ -426,7 +435,7 @@ export function inputWithDraft(owner: object, key: string, options: Omit<ChatInp
   const input = new ChatInput({
     ...options,
     onType: (text) => {
-      if (draft.box === input) draft.text = text;
+      if (draft.box === input) keep(draft, text);
     },
     send: async (text) => {
       const result = await options.send(text);

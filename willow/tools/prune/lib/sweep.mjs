@@ -3,9 +3,9 @@
 // A row says online until its onDisconnect handler sets it offline. A script can write its row
 // online without arming one and leave, and the row stays online for good: only its owner may
 // write it, and the rules never delete a row (CONTRACT.md §4.1). Such rows fill every player's
-// list of who is online, which shows no more than 50. The sweep sets {on: false, at} on each online
-// row whose `at` is older than 12 hours, as the owner, and touches nothing else: never the name `n`,
-// never the status `st`.
+// list of who is online, and make the number of players online too high. The sweep sets
+// {on: false, at} on each online row whose `at` is older than 12 hours, or than the hours it is
+// given, as the owner, and touches nothing else: never the name `n`, never the status `st`.
 //
 // An honest client writes `at` whenever it goes online or changes its status, so its row is that
 // old only after 12 hours connected without a change, and a client that is connected turns its own
@@ -15,7 +15,7 @@
 import { isUid } from '../../../src/net/contract.ts';
 
 export const HOUR_MS = 3_600_000;
-/** A row that has said online for this long is set offline. */
+/** A row that has said online for this long, without being written, is set offline. */
 export const SWEEP_HOURS = 12;
 /** Rows set offline in one update. */
 const BATCH = 100;
@@ -55,6 +55,7 @@ export function offlineUpdate(uids) {
 /**
  * @typedef {object} SweepOptions
  * @property {boolean} [apply] Write. Without it nothing is written: the run only counts.
+ * @property {number} [hours] Instead of SWEEP_HOURS; 0 takes every row that says online.
  * @property {number} [now] The time to judge ages by (ms); default Date.now().
  * @property {() => boolean} [shouldStop] Asked before every update: true stops the run there.
  * @property {(event: SweepEvent) => void} [report] Hears each row that is set offline, or would be.
@@ -70,7 +71,7 @@ export function offlineUpdate(uids) {
 /**
  * @typedef {object} SweepSummary
  * @property {number} online rows that say online
- * @property {number} stale those whose `at` is SWEEP_HOURS old or more
+ * @property {number} stale those whose `at` is that old or more
  * @property {number} oldest the oldest of their ages (ms)
  * @property {number} swept rows set offline
  * @property {'stopped' | null} stoppedBy
@@ -84,7 +85,7 @@ export function offlineUpdate(uids) {
  */
 export async function sweep(db, options = {}) {
   const now = options.now ?? Date.now();
-  const maxAgeMs = SWEEP_HOURS * HOUR_MS;
+  const maxAgeMs = (options.hours ?? SWEEP_HOURS) * HOUR_MS;
   const report = options.report ?? (() => {});
   const shouldStop = options.shouldStop ?? (() => false);
   /** @type {SweepSummary} */

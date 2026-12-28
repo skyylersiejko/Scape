@@ -169,14 +169,14 @@ describe.skipIf(!DB_EMU)('a ranked dispute', () => {
   });
 
   it('only until the claim is final: after that neither the dispute nor any of its counts', async () => {
-    const finals: Array<{ why?: ClaimWhy; age?: number; ok?: boolean }> = [{ age: L.disputeWindowMs + SKEW }, { why: 'afk', age: L.disputeWindowMs + SKEW }, { why: 'concede' }, { why: 'abandon' }, { why: 'noreveal' }, { why: 'noancient' }, { ok: true }];
+    const finals: Array<{ why?: ClaimWhy; age?: number; ok?: boolean }> = [{ age: L.disputeWindowMs + SKEW }, { why: 'afk', age: L.disputeWindowMs + SKEW }, { why: 'time', age: L.disputeWindowMs + SKEW }, { why: 'concede' }, { why: 'abandon' }, { why: 'noreveal' }, { why: 'noancient' }, { ok: true }];
     for (const { ok, ...claim } of finals) {
       const g = await endedMatch(s, claim);
       if (ok) await s.put(okPath(g.mid, g.b.uid), Date.now());
       for (const who of ['a', 'b'] as const) expect([claim, who, await send(g[who], dispute(g, who))]).toEqual([claim, who, 'denied']);
       expect(await left(g)).toMatchObject({ by: [], open: [0, 0], apart: [null, null], pend: [g.mid, g.mid] });
     }
-    for (const claim of [{ why: 'game', age: L.disputeWindowMs - SKEW }, { why: 'afk' }] as const) {
+    for (const claim of [{ why: 'game', age: L.disputeWindowMs - SKEW }, { why: 'afk' }, { why: 'time' }] as const) {
       const g = await endedMatch(s, claim);
       expect([claim, await send(g.b, dispute(g, 'b'))]).toEqual([claim, 'accepted']);
     }

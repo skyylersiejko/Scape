@@ -4,12 +4,17 @@
 // is quoted word for word, as the titles of the tests that play it (`under`); the last tests hold the quotes
 // against the rule book. Against Willow the game is freer than the book in one thing: what needs no priority
 // (a landscape given up, two permanents or three cards for one) works while she has it too.
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import rulebook from '../../../src/rulebook.json';
 import type { ActionOf, ApplyCtx, GameAction } from '../../src/game/actions/types';
+import { clockView } from '../../src/game/clock';
 import { CARD_DEFS } from '../../src/game/constants';
 import { createInitialGameState } from '../../src/game/engine';
-import { opponentOf } from '../../src/game/pending';
+import { getPending, opponentOf } from '../../src/game/pending';
+import { LocalController } from '../../src/match/LocalController';
+import { GameClock } from '../../src/match/local/clock';
+import { WILLOW_UID } from '../../src/match/local/WillowDriver';
+import { onlineGameConfig } from '../../src/net/contract';
 import type { CardInstance, GameState } from '../../src/types';
 import { resolveAll, resolveTop } from '../lib/stack';
 import {
@@ -1173,6 +1178,208 @@ describe.each(MODES)('the page CARDS, %s', (_mode, ctx) => {
   });
 });
 
+// Times here are in seconds. Somebody's time for the turn runs from 2 seconds after the game began to wait for them.
+describe('TIME IN ONLINE GAMES', () => {
+  const says = under('TIME_IN_ONLINE_GAMES');
+  const START = 1_700_000_000_000;
+  const SEED = '00112233445566778899aabbccddeeff';
+  afterEach(() => { vi.useRealTimers(); });
+
+  /** An online game that has just begun, in my turn. The test moves its time. */
+  function online(edit: (s: GameState, me: string) => GameState = (s) => s) {
+    let now = START;
+    let s = createInitialGameState('r', P1, P2, { seed: SEED, now, cfg: onlineGameConfig() });
+    const act = (uid: string, action: GameAction): void => { s = ok(viaReducer(s, uid, action, { now, online: true })); };
+    for (const uid of [P1, P2]) act(uid, { t: 'selectAncient', defId: 'misty_isle' });
+    const me = s.currentTurn;
+    const other = opponentOf(s, me);
+    s = edit(s, me);
+    const asked = (): string | undefined => getPending(s)?.actors[0];
+    const clocks = () => [me, other].map((uid) => clockView(s, uid, now)!);
+    return {
+      me, other, act, asked,
+      now: (): GameState => s,
+      over: () => [s.winner, s.endReason],
+      wait: (seconds: number): void => { now += seconds * 1000; },
+      /** Whoever is asked passes after `seconds`. */
+      pass: (seconds = 0): void => {
+        now += seconds * 1000;
+        act(asked()!, { t: 'passPriority' });
+      },
+      /** Whoever is asked lets their time run out, and their own game says so. How long that takes. */
+      runOut: (): number => {
+        const took = s.deadline!.at - now;
+        now += took;
+        act(asked()!, { t: 'claimTimeout' });
+        return took / 1000;
+      },
+      /** What is left for the game and for the turn, how often there is extra time, and the rope: mine first. */
+      game: () => clocks().map((c) => c.game / 1000),
+      turn: () => clocks().map((c) => c.turn / 1000),
+      extra: () => clocks().map((c) => c.extra),
+      rope: () => clocks().map((c) => c.rope !== null),
+    };
+  }
+
+  it(says('Each player has a game clock: 15 minutes for the whole game. It runs only while the game waits for you. At zero you lose.'), () => {
+    const t = online();
+    let [mine, theirs] = [0, 0];
+    while (!t.now().winner) {
+      expect(t.game()).toEqual([15 * 60 - mine, 15 * 60 - theirs]);
+      if (t.asked() === t.other) {
+        t.pass(3);
+        theirs += 3;
+      } else if (mine < 15 * 60 - 10) {
+        t.pass(10);
+        mine += 10;
+      } else {
+        expect(t.runOut()).toBe(10);
+      }
+    }
+    expect(t.over()).toEqual([t.other, 'time']);
+  });
+
+  it(says("You also have about a minute for each turn of yours, and 45 seconds in the other player's turn."), () => {
+    const t = online();
+    expect(t.turn()).toEqual([61, 45]);
+    // The time that is used stays used until the turn ends, whoever is asked in between. Then both have all of it again.
+    t.pass(2 + 10);
+    expect(t.turn()).toEqual([51, 45]);
+    t.wait(2 + 5);
+    expect(t.turn()).toEqual([51, 40]);
+    t.pass();
+    t.pass(2 + 8);
+    expect(t.turn()[0]).toBe(43);
+    while (t.now().currentTurn === t.me) t.pass();
+    expect(t.turn()).toEqual([45, 61]);
+  });
+
+  it(says('The cards you play give you more time, and so does combat.'), () => {
+    const [land, insect] = [c('landscape'), c('insect')];
+    const t = online((s, me) => {
+      const mine = { ...player(s, me), hand: [land, insect], battlefield: [c('landscape')] };
+      return me === P1 ? { ...s, p1State: mine } : { ...s, p2State: mine };
+    });
+    t.act(t.me, { t: 'playCard', cardId: land.id });
+    expect(t.turn()).toEqual([61 + 7, 45]);
+    t.act(t.me, { t: 'playCard', cardId: insect.id });
+    expect(t.turn()).toEqual([61 + 7 + 7, 45]);
+    while (t.now().combatStep !== 'attackers') t.pass();
+    expect(t.turn()).toEqual([61 + 7 + 7 + 20, 45]);
+  });
+
+  it(says('In the last 30 seconds you see the rope.'), () => {
+    const t = online();
+    t.wait(2 + 61 - 30);
+    expect([t.turn()[0], t.rope()]).toEqual([30, [false, false]]);
+    t.wait(1);
+    expect([t.turn()[0], t.rope()]).toEqual([29, [true, false]]);
+    t.wait(29);
+    expect([t.turn()[0], t.rope()]).toEqual([0, [true, false]]);
+  });
+
+  it(says('Three turns of yours that end before the rope shows give you 30 seconds of extra time.'), () => {
+    /** How often I have extra time after each of my first four turns. In the `slow` one I see the rope. */
+    const after = (slow?: number): number[] => {
+      const t = online();
+      return [1, 2, 3, 4].map((turn) => {
+        t.pass(turn === slow ? 2 + 32 : 3);
+        while (t.now().currentTurn === t.me) t.pass(3);
+        const extra = t.extra()[0];
+        while (t.now().currentTurn === t.other) t.pass(3);
+        return extra;
+      });
+    };
+    expect(after()).toEqual([0, 0, 1, 1]);
+    expect(after(2)).toEqual([0, 0, 0, 1]);
+  });
+
+  // That the board shows an hourglass for each: test/screens/board-clocks.test.ts.
+  it(says('You can keep up to four of these: the hourglasses beside your game clock show how many you have. One is used by itself when your time for the turn runs out.'), () => {
+    const t = online();
+    const after: number[] = [];
+    for (let turn = 1; turn <= 30; turn++) {
+      const { currentTurn } = t.now();
+      while (t.now().currentTurn === currentTurn) t.pass(3);
+      if (currentTurn === t.me) after.push(t.extra()[0]);
+    }
+    expect(after).toEqual([0, 0, 1, 1, 1, 2, 2, 2, 3, 3, 3, 4, 4, 4, 4]);
+    expect([t.asked(), t.turn()[0]]).toEqual([t.me, 61]);
+    t.wait(2 + 61 + 10);
+    expect([t.turn()[0], t.extra()[0]]).toEqual([30 - 10, 3]);
+    t.pass();
+    expect([t.turn()[0], t.extra()[0]]).toEqual([30 - 10, 3]);
+  });
+
+  it(says('When your time for the turn is up and you have no extra time left, the game passes for you.'), () => {
+    const t = online();
+    expect(t.runOut()).toBe(2 + 61);
+    expect(t.asked()).toBe(t.other);
+    // Whatever else it asks me in this turn, it answers at once. In the next one I have time again.
+    let answers = 0;
+    while (t.now().currentTurn === t.me) {
+      if (t.asked() === t.other) t.pass();
+      else {
+        expect(t.runOut()).toBe(0);
+        answers++;
+      }
+    }
+    expect([answers, t.over(), t.turn()]).toEqual([2, [undefined, undefined], [45, 61]]);
+  });
+
+  it(says('If the game has waited 150 seconds for you and you have not answered at all, you lose when your time for the turn runs out.'), () => {
+    /** I let my time run out again and again, but for one answer where `answer` says so. How long the game waited for me until I lost, and since that answer. */
+    const away = (answer: (s: GameState) => boolean): number[] => {
+      const t = online();
+      let [waited, answered] = [0, 0];
+      while (!t.now().winner) {
+        if (t.asked() === t.other) t.pass();
+        else if (answered === 0 && answer(t.now())) {
+          t.pass();
+          answered = waited;
+        } else waited += t.runOut();
+      }
+      expect(t.over()).toEqual([t.other, 'afk']);
+      return [waited, waited - answered];
+    };
+    // My turn, the other player's with the time that its second play phase adds, and mine again: 121 of 150 seconds at the end of the second.
+    const [mine, theirs] = [2 + 61, 2 + 45 + 2 + 15];
+    expect(away(() => false)).toEqual([mine + theirs + mine, mine + theirs + mine]);
+    // One answer in the other player's turn, and it counts from there.
+    expect(away((s) => s.turnNumber === 2)).toEqual([mine + theirs + mine + 2 + 45, theirs + mine + 2 + 45]);
+  });
+
+  it(says('Against Willow there is no game clock: you have 30 seconds for each decision, and you can pause.'), () => {
+    vi.useFakeTimers({ now: START });
+    const ctl = new LocalController(createInitialGameState('r', P1, WILLOW_UID, { seed: SEED, now: START }), P1);
+    const driver = ctl.startWillow(new GameClock());
+    ctl.actNow({ t: 'selectAncient', defId: 'misty_isle' });
+    /** The game goes on until I have something to decide: a minute at most. */
+    const decision = (): GameState => {
+      const mine = () => driver.countdown?.actors[0] === P1;
+      for (let i = 0; i < 1_200 && !mine(); i++) vi.advanceTimersByTime(50);
+      expect(mine()).toBe(true);
+      return ctl.state;
+    };
+    const left = () => (driver.countdown!.at - Date.now()) / 1000;
+    let s = decision();
+    expect(left()).toBe(30);
+    vi.advanceTimersByTime(10_000);
+    driver.pause();
+    vi.advanceTimersByTime(60 * 60_000);
+    driver.resume();
+    expect([ctl.state === s, left()]).toEqual([true, 20]);
+    // My time runs out again and again, and the game goes on.
+    for (let i = 0; i < 6; i++) {
+      vi.advanceTimersByTime(left() * 1000);
+      expect(ctl.state).not.toBe(s);
+      s = decision();
+      expect(left()).toBe(30);
+    }
+    expect([s.clocks, s.winner]).toEqual([undefined, undefined]);
+  });
+});
+
 describe('the rule book', () => {
   it('holds every sentence that is quoted here, word for word, under its heading', () => {
     for (const [heading, quotes] of Object.entries(quoted)) {
@@ -1181,7 +1388,7 @@ describe('the rule book', () => {
   });
 
   /** Of the other headings some lines are quoted, and the rest is played above in other words. */
-  const WHOLE = ['PHASES_OF_TURN', 'COMBAT_PHASE', 'RITUAL', 'PLAYER_RITUALS', 'STACK_RITUALS', 'ACTION_RITUALS'] as const;
+  const WHOLE = ['PHASES_OF_TURN', 'COMBAT_PHASE', 'RITUAL', 'PLAYER_RITUALS', 'STACK_RITUALS', 'ACTION_RITUALS', 'TIME_IN_ONLINE_GAMES'] as const;
   it.each(WHOLE)('every sentence of %s is quoted, so that none of them is there unplayed', (heading) => {
     const unquoted = rulebook[heading].map((line) => [...(quoted[heading] ?? [])].reduce((rest, words) => rest.replace(words, ''), line).trim());
     expect(unquoted.filter((rest) => rest !== '')).toEqual([]);

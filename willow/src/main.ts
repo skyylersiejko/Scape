@@ -6,7 +6,7 @@ import type { Matchmaker } from './net/matchmaking';
 import type { PresenceHandle } from './net/presence';
 import { placementWaits } from './net/placementRecord';
 import { browserStore } from './net/store';
-import { reloadForFiles } from './net/version';
+import { reloadForFiles, wasInLobby } from './net/version';
 import { PartMissing, part } from './parts/part';
 import { StartScreen, underWindow } from './screens/StartScreen';
 import { addRulebook, onBookStep } from './ui/Rulebook';
@@ -399,5 +399,6 @@ if (appRoot) {
   // Earlier versions kept here what Willow had learned from each game, up to 2 MB of it.
   for (const key of ['willow_ai_model_v1', 'willow_learning_rate']) browserStore()?.removeItem(key);
   window.addEventListener('hashchange', resolveLocation);
+  if (wasInLobby()) location.replace(routeHash({ name: 'lobby' }));
   resolveLocation();
 }

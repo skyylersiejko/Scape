@@ -8,9 +8,9 @@ import { attachResilience, type Resilience } from '../../src/match/online/resili
 import { LIMITS } from '../../src/net/contract';
 import * as chromeItems from '../../src/screens/match/chrome-items';
 import { OPPONENT_BACK_MS, awayText, mountOpponentStatus, opponentStatus } from '../../src/ui/match/OpponentStatus';
-import { T0, quietLog } from '../match/resilience/fixtures';
+import { T0, headOf, quietLog } from '../match/resilience/fixtures';
 import { HOSTILE } from '../screens/lobby-fakes';
-import { ME, StatusSession, show, visible, words } from './match-status-fakes';
+import { ME, OPP, StatusSession, show, visible, words } from './match-status-fakes';
 
 const wait = (ms: number) => vi.advanceTimersByTimeAsync(ms);
 const open: Array<() => void> = [];
@@ -49,7 +49,7 @@ describe('while the opponent is away', () => {
     expect(visible(AWAY)).toBeNull();
     session.setPresence(OFF);
     expect(visible(AWAY)!.parentElement!.querySelector('strong')!.textContent).toBe('Opponent disconnected');
-    expect(words(AWAY)).toBe('Guest-2042 left the match. You win in 90s unless they come back. Your turn clock still runs.');
+    expect(words(AWAY)).toBe('Guest-2042 left the match. You win in 90s unless they come back.');
     await wait(1_000);
     expect(words(AWAY)).toContain('You win in 89s');
     await wait(LIMITS.abandonMs - 1_500);
@@ -58,13 +58,23 @@ describe('while the opponent is away', () => {
     expect(session.callsOf('claimAbandon')).toHaveLength(1); // the countdown is true
   });
 
+  it('speaks of the time for the turn only while the game waits for this player', () => {
+    const { session } = mount();
+    session.setPresence(OFF);
+    const s = session.state()!;
+    for (const [asked, says] of [[ME, ' Your time for the turn still runs.'], [OPP, '']]) {
+      session.tip({ ...s, currentTurn: asked, priorityPlayer: asked }, 1, headOf(s, 1, T0, asked));
+      expect(words(AWAY)).toBe(`Guest-2042 left the match. You win in 90s unless they come back.${says}`);
+    }
+  });
+
   it('shows the name as text, and does without one', () => {
     const { session } = mount();
     session.opponent = { uid: 'bob2', name: HOSTILE };
     session.setPresence(OFF);
     expect(words(AWAY)).toContain(`${HOSTILE} left the match.`);
     expect(document.querySelector('img')).toBeNull();
-    expect(awayText(null, 0)).toBe('Your opponent left the match. You win in 0s unless they come back. Your turn clock still runs.');
+    expect(awayText(null, 0, true)).toBe('Your opponent left the match. You win in 0s unless they come back. Your time for the turn still runs.');
   });
 
   it('is silent without a claim to count down to: this player is offline, or the match is over', async () => {

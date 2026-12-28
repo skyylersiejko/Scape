@@ -294,9 +294,11 @@ describe('the windows', () => {
     writes(server, 'bob', 'ann', 1, 'hi');
     await settle();
     expect([windows(), seen('#chat-dock-bob-window .dock-badge'), seen('#chat-dock-unread')]).toEqual([['Bob (folded)'], '1', '1']);
+    expect(document.querySelector('#chat-dock-bob-window')!.hasAttribute('data-unfinished')).toBe(false);
     press('#chat-dock-bob-window .dock-window-head');
     await settle();
     expect([windows(), seen('#chat-dock-bob-window .chatlog-text'), seen('#chat-dock-unread')]).toEqual([['Bob'], 'hi', null]);
+    expect(document.querySelector('#chat-dock-bob-window')!.hasAttribute('data-unfinished')).toBe(true); // a conversation: no update restarts the app by itself (ui/UpdateBar.ts)
     press('#btn-chat-dock-bob-close');
     expect(windows()).toEqual([]);
   });

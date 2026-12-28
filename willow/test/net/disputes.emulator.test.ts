@@ -345,7 +345,7 @@ describe.skipIf(!DB_HOST)(`disputes, reviews and rulings on the emulators (${PRO
   it('a ranked void after the start: a ruling names a winner, with the rating change and no counts', async () => {
     const { mid, meta } = await rankedMatch();
     await rest(`matches/${mid}`, 'PATCH', {
-      head: { seq: 3, by: alice.uid, at: TS, toAct: bob.uid, h: '0123456789abcdef', na: 2, nb: 1, ws: TS },
+      head: { seq: 3, by: alice.uid, at: TS, toAct: bob.uid, h: '0123456789abcdef', na: 2, nb: 1, ws: TS, pw: TS, ta: 0, tb: 0 },
       'result/void': { why: 'stale', by: alice.uid, at: TS },
     });
     const answer = await ruleMatch(ctxOf(carol), { mid, w: alice.uid, names: names() });

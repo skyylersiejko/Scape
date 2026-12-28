@@ -5,6 +5,7 @@
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { printed } from './rulebook.mjs';
 
 /** The text files the kit is made from, under the repository. */
 export const SOURCES = [
@@ -18,13 +19,25 @@ export const SOURCES = [
   'willow/tools/kit/page/rulebook.css',
 ];
 
+/** What counts of a source where that isn't its whole text, so that a kit with the same words in it stays up to date. */
+const COUNTED = {
+  // The parts that the kit prints.
+  'src/rulebook.json': (text) => `${JSON.stringify(printed(JSON.parse(text)), null, 2)}\n`,
+  // It takes them from rulebook.mjs, which counts as the rule book itself.
+  'willow/tools/kit/lib/content.mjs': (text) => text.replace("'./rulebook.mjs'", "'../../../../src/rulebook.json'"),
+};
+function textOf(file, bytes) {
+  const text = bytes.toString('utf8').replace(/\r\n/g, '\n');
+  return COUNTED[file]?.(text) ?? text;
+}
+
 /** "sha256:…" over each source (its line ends made \n) and each picture (`pictures`: their paths under `repo`). */
 export function fingerprint(repo, pictures) {
   const hash = createHash('sha256');
   for (const file of [...new Set([...SOURCES, ...pictures])].sort()) {
     const bytes = readFileSync(join(repo, file));
     hash.update(`${file}\0`);
-    hash.update(SOURCES.includes(file) ? Buffer.from(bytes.toString('utf8').replace(/\r\n/g, '\n'), 'utf8') : bytes);
+    hash.update(SOURCES.includes(file) ? Buffer.from(textOf(file, bytes), 'utf8') : bytes);
     hash.update('\0');
   }
   return `sha256:${hash.digest('hex')}`;

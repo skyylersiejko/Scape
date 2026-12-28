@@ -23,6 +23,7 @@ import { prepareMove, toActOf } from '../../../src/match/online/moves';
 import { APPLY_RETRY_MS, applyRanked, disputeMatch, rankedActivity } from '../../../src/match/online/ranked';
 import { resolvePending, type PendingResolver, type PendingState } from '../../../src/match/online/resolver';
 import { budgetSpentReason, isBudgetFree, type OnlineMatchSession, type OnlineMatchSessionOptions } from '../../../src/match/online/session';
+import { DEADLINE_MARGIN_MS } from '../../../src/match/online/times';
 import { rankedStakes } from '../../../src/net/elo';
 import { resolveOnlineConfig, type OnlineConfig } from '../../../src/net/firebase';
 import {
@@ -38,9 +39,12 @@ const DB_HOST = process.env.FIREBASE_DATABASE_EMULATOR_HOST ?? '';
 const PROJECT = process.env.MATCH_RANKED_PROJECT_ID || 'demo-scape-match-ranked';
 if (!PROJECT.startsWith('demo-scape-')) throw new Error(`MATCH_RANKED_PROJECT_ID must start with demo-scape-, not ${PROJECT}`);
 const NS = `${PROJECT}-default-rtdb`;
-const L = TEST_LIMITS;
+/** Whoever lets their turn clock run out once has been away for long enough to lose (afk). */
+const L: Limits = Object.freeze({ ...TEST_LIMITS, idleMs: TEST_LIMITS.turnClockMs / 2 });
 /** A window long enough for the pending lock to see a claim that is not final yet. */
-const LONG_DISPUTE: Limits = Object.freeze({ ...TEST_LIMITS, disputeWindowMs: 30_000 });
+const LONG_DISPUTE: Limits = Object.freeze({ ...L, disputeWindowMs: 30_000 });
+/** A player's game clock is over before their turn clock (time). */
+const SHORT_GAME: Limits = Object.freeze({ ...L, gameClockMs: 1_000 });
 const SEED = JSON.parse(readFileSync(join(process.cwd(), 'tools/config/seed.json'), 'utf8'));
 
 /** Owner access to this namespace (rules bypassed): `body` goes as JSON, `raw` as it is. */
@@ -146,14 +150,10 @@ describe.skipIf(!DB_HOST)(`ranked results on the emulators (${PROJECT})`, { time
     if (!r.ok) throw new Error(`${t}: ${r.code}: ${r.reason}`);
   }
 
-  /**
-   * The pending player times itself out, step after step (it may at any time), until one more time
-   * in a row loses by afk. A timeout is only its pass: the other player passes too, and then the
-   * next step waits for the pending player again.
-   */
-  async function idle(P: OnlineMatchSession, W: OnlineMatchSession): Promise<void> {
-    for (let strikes = 1; strikes < L.afkLimit; strikes++) {
-      await send(P, 'claimTimeout');
+  /** Both pass, in two steps. Then the next one waits for the pending player again. */
+  async function twoSteps(P: OnlineMatchSession, W: OnlineMatchSession): Promise<void> {
+    for (let i = 0; i < 2; i++) {
+      await send(P, 'passPriority');
       await inSync(P, W);
       await send(W, 'passPriority');
       await inSync(P, W);
@@ -161,12 +161,14 @@ describe.skipIf(!DB_HOST)(`ranked results on the emulators (${PROJECT})`, { time
   }
 
   /**
-   * The pending player times itself out once more, the third time in a row, and loses by afk. Its
-   * claim names the other player and is not final until that player's ok, or disputeWindowMs.
+   * The pending player's time runs out, their own page says so, and they lose. Its claim names the
+   * other player and is not final until that player's ok, or disputeWindowMs.
    */
-  async function loseByAfk(P: OnlineMatchSession): Promise<void> {
+  async function timeOut(P: OnlineMatchSession, why: 'afk' | 'time' = 'afk'): Promise<void> {
+    const due = P.state()!.deadline!.at + DEADLINE_MARGIN_MS;
+    await until('their time is up', () => player(P.viewerUid).now() > due);
     await send(P, 'claimTimeout');
-    expect(P.result()?.claim).toMatchObject({ why: 'afk', by: P.viewerUid });
+    expect(P.result()?.claim).toMatchObject({ why, by: P.viewerUid });
   }
 
   const player = (uid: string) => (uid === alice.uid ? alice : bob);
@@ -213,29 +215,31 @@ describe.skipIf(!DB_HOST)(`ranked results on the emulators (${PROJECT})`, { time
     await deleteUsers(uids);
   }, 60_000);
 
-  it("the claimer's opponent agrees: its ok and the whole apply in one update, and both locks go", async () => {
+  it.each([['afk', L], ['time', SHORT_GAME]] as const)("the claimer's opponent agrees (%s): its ok and the whole apply in one update, and both locks go", async (why, rules) => {
+    limits = rules;
+    await loadRules(limits);
     const { mid, meta } = await worked();
     const { P, W } = await playing(mid);
-    await idle(P, W);
-    await loseByAfk(P);
+    await twoSteps(P, W);
+    await timeOut(P, why);
     await until('applied', () => W.rankedResult.kind === 'applied', Boolean, 15_000);
     const m = await readMatch(mid);
     const w = W.viewerUid;
-    expect(m.result!.claim).toMatchObject({ w, why: 'afk', by: P.viewerUid });
+    expect(m.result!.claim).toMatchObject({ w, why, by: P.viewerUid });
     // The ok and the apply were one update: one server time, the ok's.
     expect(m.result!.applied).toMatchObject({ w, by: w, at: m.result!.ok![w] });
     const [mine, theirs] = w === alice.uid ? [meta.sa, -meta.sa] : [meta.sb, -meta.sb];
-    expect(W.rankedResult).toMatchObject({ kind: 'applied', w, why: 'afk', mine, theirs });
+    expect(W.rankedResult).toMatchObject({ kind: 'applied', w, why, mine, theirs });
     expect(P.rankedResult).toMatchObject({ kind: 'applied', w, mine: theirs });
-    expect(await rest(`history/${w}/${mid}`)).toMatchObject({ o: P.viewerUid, w: true, d: mine, why: 'afk' });
-    expect(await rest(`history/${P.viewerUid}/${mid}`)).toMatchObject({ o: w, w: false, d: theirs });
+    expect(await rest(`history/${w}/${mid}`)).toMatchObject({ o: P.viewerUid, w: true, d: mine, why });
+    expect(await rest(`history/${P.viewerUid}/${mid}`)).toMatchObject({ o: w, w: false, d: theirs, why });
     expect(await rest('rk/pend')).toBeNull();
     await until('both active locks cleared', () => rest('active'), (v) => v === null);
     expect(await rest(`wallet/${w}`)).toMatchObject({ sp: 40, m: mid });
   });
 
   it('a sore loser withholds the ok: the winner applies once the window has passed', async () => {
-    // P sits idle: in each step W claims the timeout once P's turn time is over, and passes (afk, W's claim).
+    // P is away, and its client says nothing: W claims the timeout once P's time and the grace are over (afk, W's claim).
     const { mid } = await worked();
     const loser = { autoConfirm: false, autoApply: false };
     const first = await playing(mid, { a: loser, b: loser });
@@ -249,13 +253,9 @@ describe.skipIf(!DB_HOST)(`ranked results on the emulators (${PROJECT})`, { time
     await inSync(sW, P);
     const seen: string[] = [];
     sW.onRankedResult((r) => seen.push(r.kind));
-    for (let strikes = 1; strikes <= L.afkLimit; strikes++) {
-      await inSync(sW, P);
-      const { at } = sW.head()!;
-      await until("P's turn time over", () => winner.now() >= at + L.turnMs + 200);
-      await send(sW, 'claimTimeout', P);
-      if (strikes < L.afkLimit) await send(sW, 'passPriority');
-    }
+    const due = sW.state()!.deadline!.at + L.turnGraceMs + DEADLINE_MARGIN_MS;
+    await until("P's time and the grace are over", () => winner.now() >= due);
+    await send(sW, 'claimTimeout', P);
     const claim = sW.result()!.claim!;
     expect(claim).toMatchObject({ w: winner.uid, why: 'afk', by: winner.uid });
     expect(sW.rankedResult).toEqual({ kind: 'confirming', w: winner.uid, why: 'afk', until: claim.at + L.disputeWindowMs });
@@ -403,9 +403,9 @@ describe.skipIf(!DB_HOST)(`ranked results on the emulators (${PROJECT})`, { time
       const { mid } = await worked();
       const { P, W } = await playing(mid);
       const winner = player(W.viewerUid);
-      await idle(P, W);
+      await twoSteps(P, W);
       await W.dispose(); // the winner reloads before the claim comes
-      await loseByAfk(P);
+      await timeOut(P);
       await rest(`active/${winner.uid}`, 'DELETE'); // the opponent may let it go
       expect(await rest(`rk/pend/${winner.uid}`)).toBe(mid);
       const r = resolverOf(winner);
@@ -520,23 +520,43 @@ describe.skipIf(!DB_HOST)(`ranked results on the emulators (${PROJECT})`, { time
   });
 
   it('a player who has used up its moves gets an answer of its own; it can still concede', async () => {
+    // Two moves each are all there are here.
+    limits = Object.freeze({ ...L, maxActsPerPlayer: 2 });
+    await loadRules(limits);
     const { mid } = await worked();
-    const before = await playing(mid);
-    // As if both had made all their moves (the rules count them in the head; the owner skips the game
-    // here). A page reads the stored count when it comes to the match, so both come again.
-    await Promise.all([before.P.dispose(), before.W.dispose()]);
-    await rest(`matches/${mid}/head`, 'PATCH', { na: L.maxActsPerPlayer, nb: L.maxActsPerPlayer });
-    const [P, W] = [before.P, before.W].map((s) => session(player(s.viewerUid), mid));
-    await Promise.all([P.start(), W.start()]);
-    await until('the game and the counts read', () => [P, W].every((s) => s.state() && s.movesLeft() === 0));
+    const { P, W } = await playing(mid);
+    expect([P, W].map((s) => s.movesLeft())).toEqual([2, 2]);
+    await twoSteps(P, W);
+    expect([P, W].map((s) => s.movesLeft())).toEqual([0, 0]);
     const seq = P.seq();
     const counted = legalActions(P.state()!, P.viewerUid, P.serverNow()).find(({ action }) => !isBudgetFree(action.t));
     if (!counted) throw new Error('no legal action that the budget counts');
     const r = await P.submit(counted.action);
-    expect(r).toEqual({ ok: false, code: 'budget', reason: budgetSpentReason(L) });
+    expect(r).toEqual({ ok: false, code: 'budget', reason: budgetSpentReason(limits) });
     expect((await readMatch(mid)).head!.seq).toBe(seq);
     expect((await P.concede()).ok).toBe(true);
     await until('applied', () => W.rankedResult.kind === 'applied', Boolean, 15_000);
     expect((await readMatch(mid)).result!.claim).toMatchObject({ w: W.viewerUid, why: 'concede', by: P.viewerUid });
+  });
+
+  it('a match that began under another version: whoever comes back first ends it (version), it counts for nobody, and both can play ranked again', async () => {
+    const { mid } = await worked();
+    const { P, W } = await playing(mid);
+    await send(P, 'passPriority');
+    await inSync(P, W);
+    await Promise.all([P.dispose(), W.dispose()]);
+    const ratings = await rest('ratings');
+    // As version 8 left it: its heads had no pw, ta and tb.
+    await rest('', 'PATCH', { [`matches/${mid}/meta/v`]: 8, ...Object.fromEntries(['pw', 'ta', 'tb'].map((f) => [`matches/${mid}/head/${f}`, null])) });
+    for (const p of [bob, alice]) {
+      const s = session(p, mid);
+      await s.start();
+      await until('no contest', () => s.outcome, (o) => o.kind === 'nocontest');
+      expect(s.outcome).toEqual({ kind: 'nocontest', why: 'version' });
+      await until('their locks gone', async () => [await rest(`rk/pend/${p.uid}`), await rest(`active/${p.uid}`)], (locks) => locks.every((l) => l === null));
+    }
+    expect((await readMatch(mid)).result).toEqual({ void: { why: 'version', by: bob.uid, at: expect.any(Number) } });
+    expect(await rest('ratings')).toEqual(ratings);
+    expect([await rest('history'), await rest('rk/dz'), await rest('mod/disputes')]).toEqual([null, null, null]);
   });
 });

@@ -3,7 +3,7 @@
 // of chat-fakes.ts: what each player sees and can press there, and what it costs to read.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { accountOf } from '../../src/net/account';
-import { createFriends } from '../../src/net/friends';
+import { LIST_WAIT_MS, createFriends } from '../../src/net/friends';
 import type { OnlineSnapshot } from '../../src/net/presence';
 import { memoryStore } from '../../src/net/store';
 import { LobbyPanels } from '../../src/screens/lobby/panels';
@@ -80,7 +80,7 @@ describe('in one look', () => {
     expect(lobby.rows()).toEqual(['Dan Playing Willow', 'Bob Offline', 'Cat Offline', 'Eve Offline']);
   });
 
-  it('where the list of who is online is not on screen, each friend\'s own row says it, at once', async () => {
+  it('where who is online can\'t be read, each friend\'s own row says it after a while', async () => {
     const ann = player(server, 'ann', 'Ann');
     for (const [uid, name] of [['bob', 'Bob'], ['cat', 'Cat']]) {
       player(server, uid, name);
@@ -89,8 +89,7 @@ describe('in one look', () => {
     server.put({ 'presence/bob': { on: true, at: 9, n: 'Bob', st: 'willow' } });
     const lobby = await enter(ann);
     expect(lobby.rows()).toEqual(['Bob', 'Cat']);
-    lobby.panels.show(new Set(['play', 'friends']));
-    await settle();
+    await settle(LIST_WAIT_MS);
     expect(lobby.rows()).toEqual(['Bob Playing Willow', 'Cat Offline']);
     expect(lobby.seen('#lobby-friends-summary')).toBe('1 online');
   });

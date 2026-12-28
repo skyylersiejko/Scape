@@ -187,8 +187,8 @@ async function revealCheck(commit: unknown, reveal: unknown, provider: DigestPro
 
 /** The limit sets a build can run on (net/limits.ts). */
 const KNOWN_LIMITS: readonly Limits[] = [LIMITS, TEST_LIMITS, E2E_LIMITS];
-/** What of the limits the replay depends on: the state's timers and the turn check's turnMs. */
-const replayKey = (l: Limits): string => JSON.stringify([onlineGameConfig(l), l.turnMs]);
+/** What of the limits the replay depends on: the clocks of the state, and the turn check's grace. */
+const replayKey = (l: Limits): string => JSON.stringify([onlineGameConfig(l), l.turnGraceMs]);
 /** A fault at the start marker or at the first move's digest: what other timers than the players' give. */
 const atTheStart = (m: ReplayModel): boolean =>
   m.verdict.kind === 'fault' && ((m.verdict.fault.why === 'start' && m.verdict.fault.seq === 0) || (m.verdict.fault.why === 'digest' && m.verdict.fault.seq === 1));
@@ -270,7 +270,7 @@ async function judge(input: ReplayInput): Promise<ReplayModel> {
 
     // The log (§6.6), by the game's replay.
     const claim = logClaim(readClaim(result?.claim));
-    const r = replay(start.state, log, { startAt: start.at, limits: input.limits, head, claim });
+    const r = replay(start.state, log, { limits: input.limits, head, claim });
     draft.states = r.states;
     draft.digests = r.digests;
     draft.events = r.events;

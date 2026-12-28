@@ -232,8 +232,8 @@ describe('a window with nothing new to see', () => {
 });
 
 describe('after a missed deadline', () => {
-  const PAUSED_TITLE = 'You missed a deadline. Auto-pass starts again after your next move.';
-  const PAUSED_NOTICE = 'Auto-pass paused: you missed a deadline';
+  const PAUSED_TITLE = 'Your time ran out. Auto-pass starts again after your next move.';
+  const PAUSED_NOTICE = 'Auto-pass paused: your time ran out';
   /** The opponent's Ignite on the stack, nothing to answer it with, and `n` deadlines of mine missed. */
   const missed = (n: number) => position({ stack: [['opp', 'ignite']], over: { timeouts: { [P2]: n } } }, P2);
   /** The switch as the player sees it and as a screen reader names it. */

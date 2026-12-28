@@ -6,7 +6,7 @@ import type { MatchmakingState } from '../../src/net/matchmaking';
 import {
   LobbyScreen,
   PAIRED_DELAY_MS,
-  onlineCountText,
+  onlineNumber,
   type LobbyScreenOptions,
 } from '../../src/screens/LobbyScreen';
 import {
@@ -121,16 +121,53 @@ describe('LobbyScreen: idle', () => {
 });
 
 describe('LobbyScreen: who is online', () => {
-  it('subscribes to the online query of this client with the default limit (50: the list is a big part of the download)', () => {
+  /** The number on every tab, and the one over the list; null for one that is not there. */
+  const numbers = () => ['#lobby-online', '#lobby-online-count'].map((selector) => ($(selector)!.hidden ? null : text(selector)));
+  const crowd = (n: number) => Array.from({ length: n }, (_, i) => user(i === 0 ? 'me1' : `u${i}`, `Guest-${1000 + i}`));
+  /** A lobby with a connection. */
+  const connected = () => {
+    const lobby = setup();
+    lobby.presence.setConnected(true);
+    return lobby;
+  };
+
+  it('asks for as many as can be connected at once, and one more, of this client', () => {
     const { online, ctx } = setup();
     expect(online.subscriptions).toHaveLength(1);
     expect(online.subscriptions[0].client).toBe(ctx.client);
-    expect(online.subscriptions[0].options?.limit).toBe(50);
+    expect(online.subscriptions[0].options?.limit).toBe(101);
     expect(text('#lobby-players')).toBe('Loading players…');
   });
 
+  it('how many are online: the player alone, more, and up to a hundred exactly; the same over the list', () => {
+    const { online } = connected();
+    for (const [n, bar, heading] of [[1, '1 player online', '1 online'], [2, '2 players online', '2 online'], [51, '51 players online', '51 online'], [100, '100 players online', '100 online']] as const) {
+      online.emit(snapshotOf(crowd(n), { limit: 101 }));
+      expect(numbers()).toEqual([bar, heading]);
+    }
+    online.emit(snapshotOf(crowd(101), { limit: 101, capped: true }));
+    expect(numbers()).toEqual(['100+ players online', '100+ online']);
+    expect($('#lobby-online .lobby-number-word')!.textContent).toBe('players '); // what a small bar leaves to a screen reader
+    expect($('#lobby-online .activity-dot')!.getAttribute('aria-hidden')).toBe('true');
+  });
+
+  it('no number while it isn\'t known, and no old one without a connection', () => {
+    const { online, presence } = setup();
+    expect(numbers()).toEqual([null, '…']);
+    online.emit(snapshotOf(crowd(12)));
+    expect(numbers()).toEqual([null, '…']); // it may be from before the connection was lost
+    presence.setConnected(true);
+    expect(numbers()).toEqual(['12 players online', '12 online']);
+    presence.setConnected(false);
+    expect(numbers()).toEqual([null, '…']);
+    presence.setConnected(true);
+    expect(numbers()).toEqual(['12 players online', '12 online']);
+    online.emit(snapshotOf(crowd(3)));
+    expect(numbers()).toEqual(['3 players online', '3 online']);
+  });
+
   it('lists everyone, you first with "(you)", each with a picture and a status', () => {
-    const { online } = setup();
+    const { online } = connected();
     online.emit(snapshotOf([
       user('a1', 'Guest-1111', 'lobby', 'c4'),
       user('me1', 'Guest-1314', 'lobby'),
@@ -171,28 +208,15 @@ describe('LobbyScreen: who is online', () => {
     expect($('#lobby-players')?.innerHTML).toContain('&lt;img');
   });
 
-  it('shows the count as "<limit>+" and a note when the list is capped', () => {
-    const { online } = setup(undefined, { onlineLimit: 3 });
-    expect(online.subscriptions[0].options?.limit).toBe(3);
-    online.emit(snapshotOf([user('a1', 'Guest-1111'), user('b2', 'Guest-2222'), user('me1', 'Guest-1314')], { capped: true, limit: 3 }));
-    expect(text('#lobby-online-count')).toBe('3+ online');
-    expect($('#lobby-capped-note')?.hidden).toBe(false);
-    expect(text('#lobby-capped-note')).toBe('Showing the first 3 players online.');
-
-    online.emit(snapshotOf([user('me1', 'Guest-1314')], { limit: 3 }));
-    expect(text('#lobby-online-count')).toBe('1 online');
-    expect($('#lobby-capped-note')?.hidden).toBe(true);
-    expect(text('#lobby-players-empty')).toBe('No one else is online right now.');
-  });
-
-  it('says when nobody is online and when the list cannot be read', () => {
-    const { online } = setup();
+  it('says when nobody else is online, when the own row is still on its way, and when it can\'t be read', () => {
+    const { online } = connected();
+    online.emit(snapshotOf(crowd(1)));
+    expect([text('#lobby-players-empty'), $('#lobby-capped-note')!.hidden]).toEqual(['No one else is online right now.', true]);
     online.emit(snapshotOf([]));
-    expect(text('#lobby-online-count')).toBe('0 online');
-    expect(text('#lobby-players-empty')).toBe('No players online.');
+    expect([text('#lobby-players-empty'), ...numbers()]).toEqual(['No players online.', null, '…']);
+    online.emit(snapshotOf(crowd(5)));
     online.fail(new Error('permission_denied'));
-    expect(text('#lobby-players-error')).toBe("Couldn't load who is online.");
-    expect($('#lobby-online-count')?.hidden).toBe(true);
+    expect([text('#lobby-players-error'), document.querySelectorAll('.lobby-player-row').length, ...numbers()]).toEqual(["Couldn't load who is online.", 0, null, null]);
   });
 });
 
@@ -487,10 +511,10 @@ describe('LobbyScreen: mount, connection and teardown', () => {
 });
 
 describe('helpers', () => {
-
-  it('onlineCountText', () => {
-    expect(onlineCountText(snapshotOf([user('a1', 'Guest-1')]))).toBe('1 online');
-    expect(onlineCountText({ count: 200, users: [], capped: true, limit: 200 })).toBe('200+ online');
+  it('onlineNumber: exact, unless there may be more than the query asked for', () => {
+    expect(onlineNumber(snapshotOf([user('a1', 'Guest-1')]))).toBe('1');
+    expect(onlineNumber({ count: 100, users: [], capped: false, limit: 101 })).toBe('100');
+    expect(onlineNumber({ count: 101, users: [], capped: true, limit: 101 })).toBe('100+');
   });
 
   it('the screens import only types from main.ts (no runtime import cycle)', () => {

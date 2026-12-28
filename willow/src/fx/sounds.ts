@@ -44,6 +44,7 @@ export const SOUNDS = {
   turn: run('square', 0.09, [523, 784], 0.3),
   win: [...run('square', 0.12, [523, 659, 784, 1047], 0.35), { wave: 'triangle', hz: 262, at: 0.36, for: 0.5, loud: 0.8 }],
   lose: run('triangle', 0.18, [392, 330, 262, 196], 0.8),
+  rope: [{ wave: 'noise', hz: [2000, 7000], for: 0.7, loud: 0.3 }, { wave: 'square', hz: 880, at: 0.05, for: 0.06, loud: 0.25 }, { wave: 'square', hz: 880, at: 0.25, for: 0.06, loud: 0.25 }],
   // Buttons
   press: [{ wave: 'square', hz: 520, for: 0.025, loud: 0.2 }],
   refused: run('square', 0.08, [185, 139], 0.35),

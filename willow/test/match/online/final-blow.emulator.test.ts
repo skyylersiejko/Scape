@@ -12,8 +12,7 @@
 //
 // Rules: the generator's rules for TEST_LIMITS with maxSeq and the action budget raised
 // to the production values, as the natural-end block of session.emulator.test.ts loads
-// them: a game into a window takes about 100 to 750 moves. Every window stays TEST_LIMITS'
-// (turnMs 3 s).
+// them: a game into a window takes about 100 to 750 moves. The clocks stay TEST_LIMITS'.
 //
 // Simulate, then execute. The deal comes from both players' random secrets, so no
 // window can be written down ahead. Each test:
@@ -49,7 +48,6 @@ import { getPending, opponentOf } from '../../../src/game/pending';
 import { applyAction } from '../../../src/game/reducer';
 import { LIMITS, TEST_LIMITS, actionKey, type Limits } from '../../../src/net/contract';
 import { type OnlineMatchSession } from '../../../src/match/online/session';
-import { DEADLINE_MARGIN_MS } from '../../../src/match/online/times';
 import { deriveSeed } from '../../../src/match/online/handshake';
 import { buildStartState, replay, type StartState } from '../../../src/match/online/replay';
 import { stateDigest, toActOf } from '../../../src/match/online/moves';
@@ -318,7 +316,7 @@ describe.skipIf(!DB_HOST)(`FINAL BLOW over the emulators, production rules (${PR
     const seed = await deriveSeed(m.setup!.r![m.meta.a].s, m.setup!.r![m.meta.b].s, live.mid);
     const s0 = buildStartState({ mid: live.mid, meta: m.meta, seed, picks: m.setup!.anc!, limits });
     if (!s0.ok) throw new Error(s0.reason);
-    const r = replay(s0.state, m.actions, { startAt: s0.at, limits, head: m.head, claim: m.result!.claim });
+    const r = replay(s0.state, m.actions, { limits, head: m.head, claim: m.result!.claim });
     expect(r.finding).toBeNull();
     expect([r.ok, r.seq]).toEqual([true, n]);
     expect(r.state).toEqual(live.a.state);
@@ -426,20 +424,24 @@ describe.skipIf(!DB_HOST)(`FINAL BLOW over the emulators, production rules (${PR
     console.log(`[final-blow] decline: ${windowLine(live, path)}; then ${nameOf(striker)} passes: ${nameOf(opponent)} wins by life`);
   }, 150_000);
 
-  it('a striker who idles: the waiting player\'s resilience claims the finalBlow timeout after turnMs, which declines', async () => {
+  it('a striker who idles: the waiting player\'s resilience claims the finalBlow timeout a grace after the striker\'s time is up, which declines', async () => {
     const { live, path } = await dealWithWindow('single', (w) => !w.finalBlow!.both);
     const window = await intoWindow(live, path);
     const striker = strikerOf(window);
     const opponent = opponentOf(window, striker);
     const n = path.steps.length;
-    const sim = extend(path, [{ by: opponent, action: { t: 'claimTimeout' }, after: limits.turnMs + DEADLINE_MARGIN_MS }], live.clock);
     // Both clients run the striker's finalBlow wait.
     for (const c of [live.a, live.b]) expect(c.state.deadline).toMatchObject({ kind: 'finalBlow', actors: [striker] });
     const waiting = ctlOf(live, opponent);
+    const due = waiting.state.deadline!.at;
+    // The claim is simulated on the client's own state, whose clocks are of the server's times. At MOVE_MS
+    // a move the path's game clocks have run out long ago, and the striker would lose on time.
+    const played = { ...path, states: [...path.states.slice(0, n), waiting.state] };
+    const sim = extend(played, [{ by: opponent, action: { t: 'claimTimeout' } }], live.clock);
     const seen: MatchUpdate[] = [];
     stops.push(waiting.subscribe((u) => seen.push(u)));
     // The production claim: the waiting player's resilience, attached to its session now,
-    // claims once turnMs has passed since the window's head.
+    // claims once the striker's turn clock and extra time are over, and the grace.
     const resilience = attachResilience(waiting.session, {
       client: (opponent === alice.uid ? alice : bob).client, visibility: null, logger: quiet,
     });
@@ -452,7 +454,7 @@ describe.skipIf(!DB_HOST)(`FINAL BLOW over the emulators, production rules (${PR
     const [last, claim] = movesOf(m.meta, m.actions).slice(n - 1);
     expect(claim).toMatchObject({ n: n + 1, by: opponent, t: 'claimTimeout' });
     const waited = claim.at - last.at;
-    expect(waited).toBeGreaterThanOrEqual(limits.turnMs);
+    expect(claim.at - due).toBeGreaterThanOrEqual(limits.turnGraceMs);
     const claimed = seen.find((u) => u.move?.action.t === 'claimTimeout');
     expect(claimed?.events.filter((e) => e.k !== 'log')).toEqual([
       { k: 'timeout', uid: striker, kind: 'finalBlow' },

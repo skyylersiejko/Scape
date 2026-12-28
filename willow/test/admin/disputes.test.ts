@@ -54,7 +54,7 @@ async function rankedCheat(): Promise<{ cheater: string; honest: string; log: Pl
   const actions: Record<string, ActionEntry> = {};
   for (let n = 1; n <= 5; n++) actions[actionKey(n)] = log.actions[actionKey(n)];
   actions[actionKey(6)] = bad;
-  const head: MatchHead = { seq: 6, by: cheater, at: bad.at, toAct: honest, h: bad.h, na: 3, nb: 3, ws: bad.at };
+  const head: MatchHead = { seq: 6, by: cheater, at: bad.at, toAct: honest, h: bad.h, na: 3, nb: 3, ws: bad.at, pw: bad.at, ta: 0, tb: 0 };
   server.put({
     [`matches/${MID}`]: {
       meta: { a: A, b: B, mode: 'ranked', v: PROTOCOL_VERSION, at: AT, qa: 'r16', qb: 'r16', sa: 13, sb: 19, ra: 1250, rb: 1180, ga: 14, gb: 30, pl: false },

@@ -24,10 +24,8 @@ export type LobbyPlace = LobbySection | 'card' | 'bar';
 
 /** What a panel gets: the page's online context with the matchmaker, and the lobby's own state. */
 export interface LobbyPanelContext extends ShellContext {
-  /** Who is online, as the lobby last read it; null while it has not or could not. Live. */
+  /** Who is online, which the lobby follows as long as it is open; null while it has not read it or could not. Live. */
   readonly online: OnlineSnapshot | null;
-  /** Whether the lobby reads that now: it does while its list is on screen. Live. */
-  readonly readsOnline: boolean;
   /** False while the panel's section is not on screen. Live. */
   readonly visible: boolean;
   /** Opens another tab. */
@@ -41,7 +39,7 @@ export interface LobbyPanel {
   readonly place: LobbyPlace;
   /** Position within the place, lowest first, after what the lobby itself shows there. */
   readonly order: number;
-  /** update() follows the matchmaker, the connection, ctx.online, ctx.readsOnline and ctx.visible. */
+  /** update() follows the matchmaker, the connection, ctx.online and ctx.visible. */
   mount(ctx: LobbyPanelContext): MountedItem;
 }
 
@@ -95,7 +93,7 @@ export class LobbyPanels {
       .filter((holder) => holder !== null);
   }
 
-  /** The lobby read who is online, or (null) stopped or failed to. */
+  /** The lobby read who is online, or (null) failed to. */
   setOnline(snapshot: OnlineSnapshot | null): void {
     this.online = snapshot;
     this.group.update();
@@ -123,9 +121,6 @@ export class LobbyPanels {
       openTab: this.openTab,
       get online() {
         return online();
-      },
-      get readsOnline() {
-        return isShown('players');
       },
       get visible() {
         return visible();

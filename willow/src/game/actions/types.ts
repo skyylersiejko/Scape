@@ -54,7 +54,7 @@ export interface ApplyCtx {
   now: number;
   /**
    * An online match: only the player it waits for moves, an absent one can be claimed against, and
-   * one who lets their time run out again and again has lost. What the moves do is the same.
+   * both have clocks, by which they can lose (clock.ts). What the moves do is the same.
    */
   online: boolean;
 }

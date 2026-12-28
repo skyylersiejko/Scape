@@ -594,9 +594,9 @@ describe.skipIf(!DB_HOST)(`the prune command on the emulator (${PROJECT_ID}, rea
         const far = run('--emulator', '192.0.2.1:9100');
         expect(far.status).toBe(2);
         expect(far.stderr).toMatch(/on this machine/);
-        const odd = run('--hours', '1', '--emulator', DB_HOST);
+        const odd = run('--days', '1', '--emulator', DB_HOST);
         expect(odd.status).toBe(2);
-        expect(odd.stderr).toMatch(/unknown option --hours\nusage: node tools\/prune\/sweep\.mjs/);
+        expect(odd.stderr).toMatch(/unknown option --days\nusage: node tools\/prune\/sweep\.mjs/);
       });
     });
   });

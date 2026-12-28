@@ -3,7 +3,7 @@
 // browsers make of them is in test/e2e/social/chat.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ActResult } from '../../src/net/rate';
-import { ChatInput, ChatLog, type ChatInputState, type ChatLogOptions, type LogMessage } from '../../src/ui/chat-parts';
+import { ChatInput, ChatLog, inputWithDraft, type ChatInputState, type ChatLogOptions, type LogMessage } from '../../src/ui/chat-parts';
 import { LONG_WORD, MARKUP, ROW_PX, TURNED, TURNED_SHOWN, UNSEEN, layOut, nothingRan, pressKey } from './chat-fixtures';
 
 const NOON = Date.UTC(2026, 11, 17, 12, 0);
@@ -470,5 +470,52 @@ describe('the box to type in', () => {
     expect(vi.getTimerCount()).toBe(1);
     input.dispose();
     expect(vi.getTimerCount()).toBe(0);
+  });
+});
+
+describe('a message that was not sent', () => {
+  /** No update restarts the app by itself while the page says that (ui/UpdateBar.ts). */
+  const isUnfinished = () => document.documentElement.hasAttribute('data-unfinished');
+  const owner = {};
+  let answer: ActResult = { ok: true };
+  function open(key: string) {
+    const input = inputWithDraft(owner, key, { id: 'draft', label: 'Message', now: () => Date.now(), send: async () => answer, cancel() {} });
+    input.show({ maxLen: 60, sending: null, connected: true });
+    document.body.replaceChildren(input.el);
+    const box = input.el.querySelector('input')!;
+    return {
+      box,
+      type(text: string) {
+        box.value = text;
+        box.dispatchEvent(new Event('input'));
+      },
+      async enter() {
+        input.el.dispatchEvent(new Event('submit', { cancelable: true }));
+        await Promise.resolve();
+        await Promise.resolve();
+      },
+    };
+  }
+
+  it('is there again when its box is, and the page is not finished until it is sent or taken out, whichever box is on screen', async () => {
+    const first = open('dm bob');
+    expect(isUnfinished()).toBe(false);
+    first.type('   ');
+    expect(isUnfinished()).toBe(false);
+    first.type('are you');
+    expect(isUnfinished()).toBe(true);
+    const other = open('dm cat'); // Bob's window is closed
+    expect([other.box.value, isUnfinished()]).toEqual(['', true]);
+    other.type('hi');
+    other.type('');
+    expect(isUnfinished()).toBe(true);
+    const again = open('dm bob');
+    expect(again.box.value).toBe('are you');
+    answer = { ok: false, why: 'offline', text: 'No connection' } as ActResult;
+    await again.enter();
+    expect([again.box.value, isUnfinished()]).toEqual(['are you', true]);
+    answer = { ok: true };
+    await again.enter();
+    expect([again.box.value, isUnfinished()]).toEqual(['', false]);
   });
 });

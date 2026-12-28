@@ -1,12 +1,14 @@
 // The game screen with full boards in set positions, for the board's browser suite (board.e2e.test.ts).
 //
 // Served by the e2e dev server at <base>test/e2e/board/index.html?scene=<scene>[&local][&name=<opponent>]
-// [&ancient=<def>][&log=<lines>][&around=casual|ranked[&notices]]. No Firebase and no network: an online game on the seam tests'
+// [&ancient=<def>][&log=<lines>][&time=<time>][&around=casual|ranked[&notices]]. No Firebase and no network: an online game on the seam tests'
 // FakeOnlineController (test/match/local/fakes.ts), or with &local one against Willow on a LocalController.
 // &around puts an online match's own items around the board (the chat, auto-pass, the stakes, the notices),
 // as OnlineMatchScreen does, on stand-ins for the match and for a database with nothing but the settings in it; &notices
-// shows what they say now and then: the opponent is gone, the turn window ends the turn, auto-pass explains itself.
+// shows what they say now and then: the opponent is gone, the player's time runs out, auto-pass explains itself.
 // &log=<lines>: so many more lines at the log's end, each too long for a phone's.
+// &time=<time>: the clocks of an online game (CLOCKS below): calm, rope, extra, up, idle, low, last; theirs: the other
+// player's rope burns, in a turn of theirs. With &notices: idle.
 //
 //   play     the player's play 1, five landscapes and four beings a side
 //   crowd    more than fits: ten beings, nine landscapes and ten cards in the hand, four in the ritual zone
@@ -42,6 +44,7 @@ import { LocalController } from '../../../src/match/LocalController';
 import type { OnlineMatchController } from '../../../src/match/online/OnlineMatchController';
 import type { Resilience } from '../../../src/match/online/resilience';
 import type { OnlineMatchSession } from '../../../src/match/online/session';
+import { getPending } from '../../../src/game/pending';
 import { PROTOCOL_VERSION, type MatchMeta } from '../../../src/net/contract';
 import type { FirebaseClient } from '../../../src/net/firebase';
 import { onlineLimits } from '../../../src/net/limits';
@@ -53,10 +56,11 @@ import { iconEl } from '../../../src/ui/icons';
 import { AUTO_PASS_STORAGE_KEY, autoPassChip, mountAutoPass } from '../../../src/ui/match/AutoPassChip';
 import { opponentStatus } from '../../../src/ui/match/OpponentStatus';
 import { stakesLine } from '../../../src/ui/match/StakesLine';
-import { turnWindowItem } from '../../../src/ui/match/TurnWindowNotice';
+import { mountTimeNotice, timeNoticeItem } from '../../../src/ui/match/TimeNotice';
 import type { SideTab } from '../../../src/ui/RulesTab';
 import CONFIG from '../../../tools/config/config.test.json';
 import type { CardInstance, GameState, PlayerGameState } from '../../../src/types';
+import { timed, type Stand } from '../../lib/timed';
 import { WILLOW, FakeOnlineController, HUMAN, SEED, withPlayer } from '../../match/local/fakes';
 
 type Zone = 'hand' | 'battlefield' | 'yard' | 'ritualZone' | 'exile';
@@ -225,20 +229,20 @@ function around(board: HTMLElement): HTMLElement {
   };
   const sdk = new Proxy(empty as Record<string, unknown>, { get: (fns, name: string) => fns[name] ?? (() => () => {}) });
   const ranked = params.get('around') === 'ranked';
-  const notices = params.has('notices');
   const soon = Date.now() + 45_000;
   const session = {
     mid: '-NboardHarness000001', phase: scene === 'over' ? 'ended' : 'playing', viewerUid: me, opponent: { uid: them, name }, limits: onlineLimits(), isConnected: true,
     meta: () => ({ a: me, b: them, mode: ranked ? 'ranked' : 'casual', v: PROTOCOL_VERSION, at: Date.now(), ra: 1250, rb: 1180, ga: 14, gb: 30, sa: 13, sb: 19, pl: false }) as unknown as MatchMeta,
-    state: () => null, seq: () => 0, head: () => null, result: () => null, serverNow: () => Date.now(), onChange: () => () => {}, submit: () => new Promise(() => {}), opponentPresence: () => null,
+    state: () => ctl.state, seq: () => 0, head: () => null, result: () => null, serverNow: () => Date.now(), onChange: () => () => {}, submit: () => new Promise(() => {}), opponentPresence: () => null,
   } as unknown as OnlineMatchSession;
   const resilience = {
-    view: () => ({ turn: { mine: true, byWindow: notices }, abandon: { opponentOff: notices, claimAt: notices ? soon : null, willClaim: notices } }),
+    view: () => ({ abandon: { opponentOff: notices, claimAt: notices ? soon : null, willClaim: notices } }),
     subscribe: () => () => {},
   } as unknown as Resilience;
   const store = memoryStore();
   if (!notices) store.setItem(AUTO_PASS_STORAGE_KEY, '{"on":true,"explained":true}');
-  const items: MatchChromeItem[] = [opponentStatus, turnWindowItem, { ...autoPassChip, mount: (ctx) => mountAutoPass(ctx.session, store) }, matchChat, matchChatOver, stakesLine];
+  const items: MatchChromeItem[] = [opponentStatus,
+    { ...timeNoticeItem, mount: (ctx) => mountTimeNotice({ session: Object.assign(Object.create(ctx.session) as typeof ctx.session, { phase: 'playing' }) }) }, { ...autoPassChip, mount: (ctx) => mountAutoPass(ctx.session, store) }, matchChat, matchChatOver, stakesLine];
   const chrome = new MatchChrome(items, {
     client: { db: {}, auth: { currentUser: null }, sdk: { database: sdk, auth: sdk } } as unknown as FirebaseClient, uid: me, name: me, serverNow: () => Date.now(), navigate: () => {},
     presence: { uid: me, name: me, isConnected: () => true, getStatus: () => 'match', setStatus: async () => {}, onConnectionChange: () => () => {}, stop: async () => {} } as never,
@@ -251,7 +255,30 @@ function around(board: HTMLElement): HTMLElement {
   return page;
 }
 
-const position = state();
+/** Where the player's clocks stand (test/lib/timed.ts). */
+const CLOCKS: Record<string, Stand> = {
+  calm: { turn: 48, game: 702, extra: 2 },
+  rope: { turn: 21, game: 640, extra: 1 },
+  extra: { turn: -4, game: 560, extra: 2 },
+  up: { turn: 0, game: 480 },
+  idle: { turn: 19, game: 655, idle: 140 },
+  low: { turn: 44, game: 250, extra: 4 },
+  last: { turn: 41, game: 12 },
+  theirs: { turn: 17, game: 290, extra: 3 },
+};
+
+/** `s` with the clocks of an online game: those of the player who is asked as `time` says, whose turn clock runs from now on. */
+function withTime(s: GameState, time: string): GameState {
+  const limits = onlineLimits();
+  const asked = getPending(s)?.actors[0];
+  const other: Stand = { turn: 36, game: 583, extra: 1 };
+  return timed(s, Date.now() - limits.clockDelayMs, { [me]: asked === me ? CLOCKS[time] : other, [them]: asked === them ? CLOCKS[time] : other }, limits);
+}
+
+const notices = params.has('notices');
+const time = params.get('time') ?? (notices ? 'idle' : null);
+const place = time === 'theirs' ? { ...state(), currentTurn: them, priorityPlayer: them } : state();
+const position = time ? withTime(place, time) : place;
 const start = { ...position, log: [...position.log, ...Array.from({ length: Number(params.get('log') ?? 0) }, (_, i) => `${i + 1}: ${me} put a Landscape into the Ritual Zone, and then another one.`)] };
 // Against Willow the game would pass for the player who has nothing to do: here every window stays until it is pressed.
 if (local) localStorage.setItem(AUTO_PASS_STORAGE_KEY, '{"on":false,"explained":true}');

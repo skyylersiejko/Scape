@@ -220,7 +220,7 @@ function headlineOf(outcome: Outcome, won: boolean, ranked: boolean): string {
   return `${won ? 'You win' : 'Your opponent wins'}: ${outcome.kind === 'final' ? 'confirmed' : 'confirming'}`;
 }
 
-function whyOf(outcome: Outcome, won: boolean, limits: Pick<Limits, 'abandonMs' | 'afkLimit'>, endReason: string | undefined): string {
+function whyOf(outcome: Outcome, won: boolean, limits: ReasonLimits, endReason: string | undefined): string {
   if (outcome.kind === 'open') return '';
   const text = outcome.kind === 'nocontest' ? noContestReason(outcome.why)
     : outcome.why === 'game' ? wonHow(endReason, won) : claimReason(outcome.why, won, limits);
@@ -228,8 +228,10 @@ function whyOf(outcome: Outcome, won: boolean, limits: Pick<Limits, 'abandonMs' 
   return outcome.kind === 'claimed' ? `${sentence} You don't have to wait here.`.trim() : sentence;
 }
 
+type ReasonLimits = Pick<Limits, 'abandonMs' | 'idleMs' | 'gameClockMs'>;
+
 /** Why a player won or lost, to go on after "You win: "; empty when the game was played to its end. */
-export function claimReason(why: ClaimWhy, won: boolean, limits: Pick<Limits, 'abandonMs' | 'afkLimit'>): string {
+export function claimReason(why: ClaimWhy, won: boolean, limits: ReasonLimits): string {
   const who = won ? 'your opponent' : 'you';
   switch (why) {
     case 'game':
@@ -237,13 +239,17 @@ export function claimReason(why: ClaimWhy, won: boolean, limits: Pick<Limits, 'a
     case 'concede':
       return `${who} conceded`;
     case 'afk':
-      return `${who} let the turn clock run out ${limits.afkLimit} times in a row`;
+      return `${who} did not answer for ${clockText(limits.idleMs)} of playing time`;
+    case 'time':
+      return `${who} used up the ${clockText(limits.gameClockMs)} of ${won ? 'their' : 'your'} game clock`;
     case 'abandon':
       return `${won ? 'your opponent was' : 'you were'} away for more than ${clockText(limits.abandonMs)}`;
     case 'noreveal':
       return `${won ? 'your opponent' : 'this device'} did not finish connecting`;
     case 'noancient':
       return `${who} did not choose an Ancient in time`;
+    default: // from a version after this one
+      return '';
   }
 }
 
@@ -258,8 +264,12 @@ export function noContestReason(why: Extract<Outcome, { kind: 'nocontest' }>['wh
       return 'the match was not finished within a day';
     case 'maxseq':
       return 'the match reached the most moves a match can have';
+    case 'version':
+      return 'the game was updated before the match was over';
     case 'dispute':
       return 'the two devices did not agree on what happened in the game';
+    default: // from a version after this one
+      return 'a newer version of the game ended the match';
   }
 }
 

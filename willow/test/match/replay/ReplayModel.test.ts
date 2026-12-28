@@ -39,7 +39,7 @@ const judge = (over: Partial<StoredParts> = {}, limits = TEST_LIMITS): Promise<R
 const withEntry = (n: number, entry: unknown, log: PlayedLog = game) => ({ ...log.actions, [actionKey(n)]: entry });
 const fault = (m: ReplayModel) => (m.verdict.kind === 'fault' ? m.verdict.fault : null);
 const marker = (over: Partial<MatchHead> = {}): MatchHead =>
-  ({ seq: 0, by: B, at: PICK_B.at + 40, toAct: S0.toAct, h: S0.digest, na: 0, nb: 0, ws: PICK_B.at + 40, ...over });
+  ({ seq: 0, by: B, at: PICK_B.at + 40, toAct: S0.toAct, h: S0.digest, na: 0, nb: 0, ws: PICK_B.at, pw: PICK_B.at, ta: 0, tb: 0, ...over });
 
 describe('an honest match', () => {
   it('is clean to its head: both reveals check out, and every state is the game\'s own', async () => {

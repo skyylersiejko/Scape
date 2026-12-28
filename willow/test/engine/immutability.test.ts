@@ -4,7 +4,7 @@ import {
 } from '../../src/game/engine';
 import { canonicalJson, digest } from '../../src/game/digest';
 import { nextInt, nextU32, seedFrom128, shuffleWith } from '../../src/game/rng';
-import type { GameConfig } from '../../src/types';
+import { LIMITS, onlineGameConfig } from '../../src/net/contract';
 import { NOW, SEED, deepFreeze, seeded } from './helpers';
 import { runScript } from './script';
 
@@ -33,8 +33,7 @@ describe('immutability', () => {
   });
 
   it('createInitialGameState does not write to its options', () => {
-    const cfg: GameConfig = { afkLimit: 0, timers: { priority: 30000, blocks: 30000, pregame: 60000 } };
-    unchanged({ seed: SEED, now: NOW, cfg }, opts => createInitialGameState('r', 'a', 'b', opts));
+    unchanged({ seed: SEED, now: NOW, cfg: onlineGameConfig(LIMITS) }, opts => createInitialGameState('r', 'a', 'b', opts));
   });
 
   it('the take helpers and the digest leave every state as it was', () => {

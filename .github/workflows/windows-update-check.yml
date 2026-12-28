@@ -1,0 +1,231 @@
+# The Windows app updates itself (willow/electron/updates.cjs), tried on real Windows machines: two test versions of
+# the app are built here, the older one is installed, finds the newer one at a feed on the same machine, and takes it,
+# once by itself after its ten seconds' notice and once as it is closed. Also a download that is damaged, and an
+# update that another program stands in the way of: then the old version stays, and it opens again after a restart.
+# What it saw (screenshots, the updater's log, the feed's requests) is kept as an artifact.
+# Runs for a pull request that touches the updater, or by hand. It publishes nothing and asks GitHub for nothing.
+name: Windows update check
+
+on:
+  pull_request:
+    paths:
+      - willow/electron/**
+      - willow/src/net/version.ts
+      - willow/src/ui/UpdateBar.ts
+      - willow/build/installer.nsh
+      - willow/package.json
+      - willow/package-lock.json
+      - .github/windows-check/**
+      - .github/workflows/windows-update-check.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-update-check-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  builds:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: willow/package-lock.json
+
+      - name: What the build needs
+        working-directory: willow
+        run: npm ci
+
+      - name: The page, without online play
+        working-directory: willow
+        run: npx vite build --config vite.electron.config.ts
+
+      - name: The versions 0.0.1 and 0.0.2
+        working-directory: willow
+        run: node ../.github/windows-check/test-builds.mjs
+
+      - name: The files of both
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force builds | Out-Null
+          foreach ($version in '0.0.1', '0.0.2') { Copy-Item "willow\release\$version\Scape-Setup-$version-win.exe*" builds }
+          Copy-Item willow\release\0.0.2\latest.yml builds
+          Get-ChildItem builds | Format-Table Name, Length
+          Get-Content builds\latest.yml
+          Get-Content willow\release\0.0.1\win-unpacked\resources\app-update.yml
+          if ((Get-ChildItem builds).Count -ne 5) { throw 'not the five files that were expected' }
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: update-check-builds
+          path: builds
+          retention-days: 3
+          compression-level: 0
+
+  update:
+    needs: builds
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-11-arm, windows-2022, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: .github
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: update-check-builds
+          path: builds
+
+      - name: The machine and the feed
+        run: |
+          New-Item -ItemType Directory -Force out, feed | Out-Null
+          Get-ComputerInfo -Property WindowsProductName, WindowsVersion, OsBuildNumber, OsArchitecture | Format-List | Tee-Object out\machine.txt
+          Copy-Item builds\latest.yml, builds\Scape-Setup-0.0.2-win.exe, builds\*.blockmap feed
+          . .github\windows-check\update.ps1
+
+      - name: Installed with a double-click and left alone, it brings itself up to date
+        run: |
+          . .github\windows-check\update.ps1
+          $p = Start-Process -FilePath builds\Scape-Setup-0.0.1-win.exe -PassThru
+          if (-not $p.WaitForExit(300000)) { Shot 'installer-stuck'; throw 'the installer is still running after 5 minutes' }
+          WaitFor 'the app that the installer starts' 60 { (AppWindows).Count -eq 1 } | Out-Null
+          "there is $(Version) at $(Exe)"
+          WaitFor 'the new version with its window' 300 { (Version).StartsWith('0.0.2') -and (AppWindows).Count -eq 1 } | Out-Null
+          Start-Sleep -Seconds 5
+          Apps 'after the update'
+          Shot 'left-alone'
+
+      - name: The bar, the notice, and the restart by itself
+        run: |
+          . .github\windows-check\update.ps1
+          Install 0.0.1
+          StartScape
+          Page "(localStorage.setItem('update-check', 'kept'), true)" | Out-Null
+          WaitFor 'the bar' 120 { Bar }
+          Shot 'bar'
+          WaitFor 'the notice' 300 { $said = Bar; if ($said -match 'It restarts in') { $said } }
+          Shot 'notice'
+          WaitFor 'the app to end by itself' 30 { -not (Get-Process Scape -ErrorAction SilentlyContinue) } | Out-Null
+          $ended = Get-Date
+          foreach ($s in 1, 3, 6, 10) {
+            Start-Sleep -Milliseconds ([Math]::Max(0, $s * 1000 - ((Get-Date) - $ended).TotalMilliseconds))
+            Shot "restarting-${s}s"
+          }
+          WaitFor 'the new version with its window' 180 { (Version).StartsWith('0.0.2') -and (AppWindows).Count -eq 1 } | Out-Null
+          "there again after about $([int]((Get-Date) - $ended).TotalSeconds) s"
+          Start-Sleep -Seconds 5
+          Apps 'after the restart'
+          Shot 'restarted'
+          StopScape
+          StartScape
+          if ((Page "localStorage.getItem('update-check')") -ne 'kept') { throw 'the profile is gone' }
+          WaitFor 'its own look, which finds nothing newer' 60 { UpdatesLog | Select-String 'Update: none' } | Out-Null
+
+      - name: '"Later": installed as it is closed, without a window, and it does not come back by itself'
+        run: |
+          . .github\windows-check\update.ps1
+          Install 0.0.1
+          StartScape
+          WaitFor 'the notice' 300 { (Bar) -match 'It restarts in' } | Out-Null
+          Page "document.querySelector('.update-later').click()"
+          if (Bar) { throw "the bar is still there: $(Bar)" }
+          Start-Sleep -Seconds 12
+          CloseScape
+          WaitForQuietUpdate 180
+          if (-not (Version).StartsWith('0.0.2')) { UpdatesLog; throw "there is still $(Version)" }
+          Start-Sleep -Seconds 10
+          if (Get-Process Scape -ErrorAction SilentlyContinue) { throw 'the app came back by itself' }
+          StartScape
+
+      - name: A damaged download is refused
+        run: |
+          . .github\windows-check\update.ps1
+          Install 0.0.1
+          (Get-Content builds\latest.yml) -replace 'sha512: .{8}', 'sha512: AAAAAAAA' | Set-Content feed\latest.yml
+          StartScape
+          WaitFor 'the refusal' 300 { (UpdateState).state -eq 'failed' } | Out-Null
+          UpdatesLog | Select-Object -Last 4
+          if (Bar) { throw "the start screen speaks of it: $(Bar)" }
+          CloseScape
+          Start-Sleep -Seconds 15
+          if ((Installers).Count -gt 0) { throw 'an installer is running' }
+          if (-not (Version).StartsWith('0.0.1')) { throw "there is $(Version)" }
+          Copy-Item builds\latest.yml feed -Force
+
+      - name: Another program holds one of the files as it is closed, and the old version stays, without a word
+        run: |
+          . .github\windows-check\update.ps1
+          Install 0.0.1
+          StartScape
+          WaitFor 'the notice' 300 { (Bar) -match 'It restarts in' } | Out-Null
+          Page "document.querySelector('.update-later').click()"
+          $held = [System.IO.File]::Open((Join-Path (Split-Path (Exe)) 'LICENSES.chromium.html'), 'Open', 'Read', 'None')
+          try {
+            CloseScape
+            WaitForQuietUpdate 180
+          } finally {
+            $held.Close()
+          }
+          if (-not (Version).StartsWith('0.0.1')) { throw "there is $(Version)" }
+          StartScape
+
+      # The installer is in sight then, and asks for a while whether to try again (electron-builder's own question).
+      - name: The same at a restart, and the old version opens again and does not restart a second time
+        run: |
+          . .github\windows-check\update.ps1
+          Install 0.0.1
+          StartScape
+          WaitFor 'the notice' 300 { (Bar) -match 'It restarts in' } | Out-Null
+          $held = [System.IO.File]::Open((Join-Path (Split-Path (Exe)) 'LICENSES.chromium.html'), 'Open', 'Read', 'None')
+          try {
+            Page "document.querySelector('.update-restart').click()"
+            WaitFor 'the installer to start' 30 { (Installers).Count -gt 0 } | Out-Null
+            Start-Sleep -Seconds 15
+            Shot 'held-at-a-restart'
+            CancelInstaller 120
+          } finally {
+            $held.Close()
+          }
+          WaitFor 'the old version again' 60 { (AppWindows).Count -eq 1 } | Out-Null
+          if (-not (Version).StartsWith('0.0.1')) { throw "there is $(Version)" }
+          WaitFor 'the new version to be ready once more' 300 { @(UpdatesLog | Select-String 'Update: ready').Count -eq 2 } | Out-Null
+          Start-Sleep -Seconds 20
+          if ((Installers).Count -gt 0 -or (AppWindows).Count -ne 1 -or -not (Version).StartsWith('0.0.1')) { throw 'it has restarted again' }
+          Shot 'held-old-version-again'
+          StopScape
+          StartScape
+
+      - name: What was written down
+        if: always()
+        run: |
+          . .github\windows-check\update.ps1
+          KeepUpdatesLog
+          Get-Content out\updates.txt, out\feed.txt
+          Get-WinEvent -FilterHashtable @{ LogName = 'Application'; StartTime = (Get-Date).AddHours(-1) } -ErrorAction SilentlyContinue |
+            Where-Object { $_.Level -le 3 -or $_.Message -match 'Scape' } |
+            Format-List TimeCreated, ProviderName, Id, LevelDisplayName, Message | Out-File out\application-events.txt
+          Get-MpThreatDetection -ErrorAction SilentlyContinue | Format-List | Out-File out\defender-detections.txt
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: windows-update-check-${{ matrix.os }}
+          path: out

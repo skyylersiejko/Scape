@@ -10,7 +10,7 @@ import { finalChecks } from './final';
 import { show, type GameSpec, type Step, type Violation } from './model';
 
 /** Findings that only the whole game shows: shrinking keeps the steps after them. */
-const WHOLE_GAME: ReadonlySet<string> = new Set(['replay', 'determinism', 'ended', 'afk-bound', 'abandon']);
+const WHOLE_GAME: ReadonlySet<string> = new Set(['replay', 'determinism', 'ended', 'idle-bound', 'abandon']);
 
 export interface Repro {
   readonly seed: number;
@@ -48,7 +48,7 @@ export function replaySteps(spec: GameSpec, steps: readonly Step[], idleSince: n
   if (opts.then && !g.stopped && !g.ended) {
     const step = { ...opts.then, at: Math.max(opts.then.at, g.lastAt), signedAt: opts.then.signedAt - opts.then.at + Math.max(opts.then.at, g.lastAt) };
     const r = g.submit(step);
-    if (r === 'engine' || r === 'signer') g.violate('honest', `${show(step.action)} by ${step.by} (${step.kind}) refused (${r})`, g.steps.length + 1, step);
+    if (r === 'engine' || r === 'signer' || r === 'replay') g.violate('honest', `${show(step.action)} by ${step.by} (${step.kind}) refused (${r})`, g.steps.length + 1, step);
   }
   if (!g.stopped && opts.final !== false) finalChecks(g);
   return g;

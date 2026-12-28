@@ -96,7 +96,7 @@ describe('LocalController', () => {
     const d = ctl.state.deadline;
     expect(d).toBeTruthy();
     expect(d!.kind).toBe('main');
-    expect(d!.at).toBe(T + 5_000 + WILLOW_TIMERS.priority);
+    expect(d!.at).toBe(T + 5_000 + WILLOW_TIMERS.answer);
   });
 
   it('never mutates the states it is given or returns', () => {

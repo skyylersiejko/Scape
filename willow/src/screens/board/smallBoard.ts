@@ -52,6 +52,7 @@ export function smallBoard(v: View): string {
           <span class="center-phase-text">${stepName(gs).toUpperCase()}</span>
           <span class="center-turn-label ${myTurn ? 'turn-yours' : 'turn-theirs'}">${whoseTurn(v)}</span>
           ${gs.stack.length > 0 ? '' : whatNow(v)}
+          ${v.rope}
         </div>
 
         <div class="player-area ${myPriority ? 'priority-active' : ''}">
@@ -109,15 +110,17 @@ const whoseTurn = ({ myTurn, face, them }: View): string => (myTurn ? `${icon('a
  * players' numbers, with the rule book (ui/RulesTab.ts) and the settings at the end; the phases and the clock. Whose
  * turn it is, and who has priority, stands between the sides and on them.
  */
-function infoBar({ gs, table, ps, opp, them, clock }: View): string {
+function infoBar({ gs, table, ps, opp, them, clock, gameClock }: View): string {
   const counts = (side: typeof ps): string => `<span class="side-counts">H:${side.hand.length} D:${side.deck.length}</span>`;
   return `
       <div class="game-info-bar">
         <div class="player-stats">
           <span class="wp-label-opp">${them}</span>
           ${counts(opp)}
+          ${gameClock.theirs}
         </div>
         <div class="player-stats">
+          ${gameClock.mine}
           ${counts(ps)}
           <span class="wp-label-player">YOU</span>
           <button id="btn-rules" class="btn-settings" title="Rules" aria-controls="rules-panel">${icon('book', { label: 'Rules' })}</button>

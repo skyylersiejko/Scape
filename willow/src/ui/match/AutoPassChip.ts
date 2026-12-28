@@ -31,7 +31,7 @@ const PASSES = 'The game passes for you when you have no response, and in steps 
 /** After an automatic pass. */
 const PASSED_NOTICE = 'Passed automatically: no response';
 /** Once, when a missed deadline holds auto-pass. */
-const PAUSED_NOTICE = 'Auto-pass paused: you missed a deadline';
+const PAUSED_NOTICE = 'Auto-pass paused: your time ran out';
 
 export const autoPassChip: MatchChromeItem = {
   id: 'auto-pass',
@@ -76,7 +76,7 @@ export function mountAutoPass(session: AutoPassSession, store: KeyValueStore | n
     chip.title = !on
       ? 'The game always waits for you. Click to let it pass when you have no response, and in steps where players rarely act.'
       : paused
-        ? 'You missed a deadline. Auto-pass starts again after your next move.'
+        ? 'Your time ran out. Auto-pass starts again after your next move.'
         : `${PASSES}. Click to stop at every step.`;
     chip.setAttribute('aria-pressed', String(on));
     chip.setAttribute('aria-label', paused ? 'Auto-pass: paused' : 'Auto-pass');

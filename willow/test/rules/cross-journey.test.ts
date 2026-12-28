@@ -258,7 +258,7 @@ describe.skipIf(!DB_EMU)('across the rules modules', () => {
 
     // Both count one open dispute, the pair is marked, the pending locks and the disputer's own went with the dispute.
     expect(await read(boss, record)).toEqual({ m: g.mid, u: cleo.uid, k: 'ranked', why: 'illegal', seq: 1, at: expect.any(Number), x: { v: V } });
-    expect(await read(cleo, disputePath(g.mid, cleo.uid))).toEqual({ seq: 1, why: 'illegal', at: expect.any(Number) });
+    expect(await read(cleo, disputePath(g.mid, cleo.uid))).toEqual({ seq: 1, why: 'illegal', at: expect.any(Number), v: V });
     expect([await read(cleo, rkDzPath(cleo.uid)), await read(dan, rkDzPath(dan.uid))]).toEqual([{ n: 1, m: g.mid }, { n: 1, m: g.mid }]);
     expect([await read(cleo, rkPzPath(cleo.uid, dan.uid)), await read(dan, rkPzPath(dan.uid, cleo.uid))]).toEqual([g.mid, g.mid]);
     expect([await read(cleo, rkPendPath(cleo.uid)), await read(dan, rkPendPath(dan.uid)), await read(cleo, activePath(cleo.uid))]).toEqual([null, null, null]);

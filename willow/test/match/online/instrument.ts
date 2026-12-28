@@ -19,8 +19,10 @@ export interface Delay {
 export interface InstrumentOptions {
   /** Deliver onValue events of matching paths this much later (their order kept). */
   readonly delayListen?: Delay;
-  /** Answer get() for matching paths this much later. */
-  readonly delayGet?: Delay;
+  /** Answer get() for matching paths this much later, or after what `until` gives once the server's answer is here. */
+  readonly delayGet?: Delay | { readonly path: RegExp; readonly until: () => Promise<void> | null };
+  /** update() with such values is refused, as by the rules, and never sent. */
+  readonly refuse?: (values: object) => boolean;
   /**
    * Resolve set() for matching paths this much later, after the server took
    * the write (and the SDK raised its events): what the caller does once the
@@ -69,12 +71,12 @@ export function instrument(client: FirebaseClient, opts: InstrumentOptions = {})
       const late = delay && delay.path.test(pathOf(ref)) ? done.then(() => sleep(delay.ms)).then(() => undefined) : done;
       return watch(`set ${pathOf(ref)}`, late);
     }) as DatabaseSdk['set'],
-    update: ((ref: DatabaseReference, values: object) =>
-      watch(`update ${pathOf(ref)}`, real.update(ref, values))) as DatabaseSdk['update'],
+    update: ((ref: DatabaseReference, values: object) => watch(`update ${pathOf(ref)}`,
+      opts.refuse?.(values) ? sleep(1).then(() => { throw new Error('PERMISSION_DENIED: Permission denied'); }) : real.update(ref, values))) as DatabaseSdk['update'],
     get: (async (query: Query) => {
       const snap = await real.get(query);
       const delay = opts.delayGet;
-      if (delay && delay.path.test(pathOf(query))) await sleep(delay.ms);
+      if (delay && delay.path.test(pathOf(query))) await ('until' in delay ? delay.until() : sleep(delay.ms));
       return snap;
     }) as DatabaseSdk['get'],
     onValue,

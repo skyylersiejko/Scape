@@ -3,7 +3,7 @@
 // probe (sp/willow/probe.ts). Not a test file.
 //
 // Differences from the Willow driver (sp/willow/driver.ts): real time instead of a paused
-// clock (the server stamps every move and the turn window is server time), two pages, and
+// clock (the server stamps every move, and the clocks run on its time), two pages, and
 // the moves come back from the database, so after each input the driver waits for that
 // page's screen to change before deciding again. The policy is used as it is, plus two
 // online rules (decideOnline): a priority window on the opponent's turn waits on this page
@@ -150,7 +150,7 @@ function stuckAt(seat: Seat): string {
 export interface DuelOptions {
   /** Called once per loop with both seats' latest views (e.g. to reload a page once). */
   readonly between?: (views: Array<GameView | null>) => Promise<void>;
-  /** Fail when nothing changes on either screen for this long (the turn window is 30 s). */
+  /** Fail when nothing changes on either screen for this long (a turn clock is a minute). */
   readonly stuckMs?: number;
   /** Fail after this long in all. */
   readonly limitMs?: number;

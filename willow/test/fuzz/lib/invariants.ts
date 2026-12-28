@@ -2,9 +2,8 @@
 // CONTRACT.md §6.8, §7 and §8). Not a test file: the fuzz games call these after every
 // step and collect what breaks.
 //
-// The window and strike rules need what the log alone says about the running window
-// (when it began, whether its player has acted in it). game.ts tracks that from the log
-// and checks those rules itself; everything here looks only at the states.
+// Everything here looks only at the states. What the times of the log say about the
+// players' clocks, clocks.ts counts for itself, and game.ts checks what becomes of a claim.
 import type { GameState, PlayerGameState } from '../../../src/types';
 import type { GameAction, Uid } from '../../../src/game/actions/types';
 import type { GameEvent } from '../../../src/game/events';
@@ -16,13 +15,14 @@ import { inPlay } from '../../../src/game/rules';
 import { END_REASONS, claimWhyFor, type Limits } from '../../../src/net/contract';
 import { toActOf } from '../../../src/match/online/moves';
 import { validateGameState } from '../../lib/state';
-import { cardsIn, idNumber, other, show, timerMs } from './model';
+import { clockFindings } from './clocks';
+import { cardsIn, idNumber, other, show } from './model';
 
 export type Found = Array<[id: string, detail: string]>;
 
 export interface StateCtx {
   readonly online: boolean;
-  /** Online: the limits the game runs on (its window). Local: null. */
+  /** Online: the limits the game runs on (its clocks). Local: null. */
   readonly limits: Limits | null;
 }
 
@@ -43,7 +43,7 @@ const hasEveryKind = (ps: PlayerGameState): boolean =>
  * What must hold in every state of a game, after any accepted action:
  * - its shape: every field is what the types say, and more (test/lib/state.ts);
  * - the purity set of test/reducer/purity.test.ts: players, the deadline against who is
- *   pending, the timeout counts, unique card ids;
+ *   pending, the counts of missed deadlines, unique card ids;
  * - the stack and limbo name the same cards;
  * - WP: never below 0 (the engine clamps damage and refuses a payment it can't take);
  *   and with the game running, no final-blow window and an empty stack, both players have
@@ -55,8 +55,8 @@ const hasEveryKind = (ps: PlayerGameState): boolean =>
  * - the plays since the stack was last empty are there while cards lie on it, each of those
  *   cards among them, and gone once it is empty; how the damage counts is asked before the
  *   last answers to an attack, and kept until the damage is dealt, no longer;
- * - online: the deadline is the earlier of the step's own time and the window's shown
- *   end (CONTRACT §6.8);
+ * - online: both players' clocks, and the deadline that follows from them (clocks.ts);
+ *   a local game has none (CONTRACT §6.8);
  * - the game can always go on: the pending player's own timeout is accepted.
  */
 export function stateFindings(s: GameState, ctx: StateCtx): Found {
@@ -144,24 +144,14 @@ export function stateFindings(s: GameState, ctx: StateCtx): Found {
     }
   }
 
-  const window = ctx.online && ctx.limits ? ctx.limits : null;
-  if (window && pending && s.deadline && pending.kind !== 'pregame') {
-    const d = s.deadline;
-    if (typeof d.since !== 'number' || typeof d.windowAt !== 'number') {
-      bad('window', `deadline without since or windowAt: ${show(d)}`);
-    } else {
-      const expected = Math.min(d.since + timerMs(pending.kind, window), d.windowAt + window.windowShownMs);
-      if (d.at !== expected) bad('window', `deadline at ${d.at}, expected ${expected} (${show(d)})`);
-      if (d.at > d.windowAt + window.windowShownMs) bad('window', `deadline ${d.at} after the window's shown end ${d.windowAt + window.windowShownMs}`);
-    }
-    if (d.acted === false) bad('window', 'acted: false in a stored deadline');
-  }
+  if (ctx.limits) for (const [id, detail] of clockFindings(s, ctx.limits)) bad(id, detail);
+  else if (s.clocks || s.deadline?.since !== undefined || s.deadline?.from !== undefined) bad('clock', `a local game with clocks: ${show(s.clocks)}, ${show(s.deadline)}`);
 
   if (pending && !s.winner && !s.aborted) {
     const own = applyAction(s, pending.actors[0], { t: 'claimTimeout' }, { now: s.deadline?.at ?? 0, online: ctx.online });
     if (!own.ok) bad('stuck', `the pending player's own timeout is refused (${pending.kind}): ${own.reason}`);
     // The other player's claim: refused until the stored deadline, taken from it on
-    // (in play the rules add their grace on top).
+    // (in play the replay asks for turnGraceMs more: game.ts).
     const waiting = pending.actors.length === 1 && s.deadline ? other(s, pending.actors[0]) : null;
     if (waiting) {
       const at = applyAction(s, waiting, { t: 'claimTimeout' }, { now: s.deadline!.at, online: ctx.online });
@@ -196,14 +186,14 @@ const kindOfNew = (defId: string): string =>
  *   except by an allow-listed rule (CREATED_BY, and the three that remove a card: Evolve
  *   replaces its landscape, a new Ancient replaces the old one, and an Ancient that is
  *   used is gone). A new card always takes a fresh id from the counter;
- * - a voluntary action resets its actor's strike count, and nobody else's changes
- *   (claims are checked in game.ts);
+ * - a voluntary action resets its actor's count of missed deadlines, and nobody else's
+ *   changes (claims are checked in game.ts);
  * - final blow (CONTRACT §8): a window opens only for a striker who can strike, and it
  *   always ends the game; a player who hits zero and can strike is never denied the
  *   window;
  * - how the game ended agrees with the move and the state: life (the winner has WP),
- *   landscapes, imagination, everyKind, deck, noLandscapes, concede, abandon, afk. And a
- *   turn that has passed on has ended none of the ways its end can;
+ *   landscapes, imagination, everyKind, deck, noLandscapes, concede, abandon, time, afk.
+ *   And a turn that has passed on has ended none of the ways its end can;
  * - the events: a gameOver exactly when the game ends, a timeout per claimed timeout.
  */
 export function stepFindings(prev: GameState, by: Uid, action: GameAction, next: GameState, events: readonly GameEvent[], ctx: StateCtx): Found {
@@ -242,16 +232,16 @@ export function stepFindings(prev: GameState, by: Uid, action: GameAction, next:
     else if (!rule || !rule(action, prev, by)) bad('cards', `${c.card.defId} ${id} appeared on ${action.t}`);
   }
 
-  // Strike counts: a voluntary action resets its actor's, and changes nobody else's.
+  // Missed deadlines: a voluntary action resets its actor's count, and changes nobody else's.
   if (action.t !== 'claimTimeout' && action.t !== 'claimAbandon') {
     for (const uid of [prev.player1, prev.player2]) {
       const was = prev.timeouts?.[uid] ?? 0;
       const is = next.timeouts?.[uid] ?? 0;
-      if (uid === by ? is !== 0 : is !== was) bad('strikes', `${action.t} by ${by}: ${uid}'s strikes ${was} → ${is}`);
+      if (uid === by ? is !== 0 : is !== was) bad('missed', `${action.t} by ${by}: ${uid}'s missed deadlines ${was} → ${is}`);
     }
   } else if (action.t === 'claimAbandon') {
     for (const uid of [prev.player1, prev.player2]) {
-      if ((prev.timeouts?.[uid] ?? 0) !== (next.timeouts?.[uid] ?? 0)) bad('strikes', `claimAbandon changed ${uid}'s strikes`);
+      if ((prev.timeouts?.[uid] ?? 0) !== (next.timeouts?.[uid] ?? 0)) bad('missed', `claimAbandon changed ${uid}'s missed deadlines`);
     }
   }
 
@@ -315,11 +305,20 @@ export function stepFindings(prev: GameState, by: Uid, action: GameAction, next:
       case 'abandon':
         if (action.t !== 'claimAbandon' || w !== by || !ctx.online) bad('end', `abandon ending on ${action.t} by ${by}, winner ${w}`);
         break;
-      case 'afk':
-        if (action.t !== 'claimTimeout' || !ctx.online || (next.timeouts?.[loser] ?? 0) < (next.cfg?.afkLimit ?? 3)) {
-          bad('end', `afk ending on ${action.t} by ${by}, the loser's strikes ${next.timeouts?.[loser] ?? 0}`);
+      case 'time':
+      case 'afk': {
+        // Only the timeout of the player who was asked, and only with their whole game clock used up by its deadline, or
+        // idleMs of being asked without an answer of their own (not in a final-blow window, which decides itself).
+        const wait = prev.deadline;
+        const clock = prev.clocks?.[loser];
+        const byTime = next.endReason === 'time';
+        const used = !wait || !clock ? -1 : wait.at + (byTime ? clock.game - wait.since! : clock.idle - Math.max(wait.since!, wait.from!));
+        const least = (byTime ? ctx.limits?.gameClockMs : ctx.limits?.idleMs) ?? Infinity;
+        if (action.t !== 'claimTimeout' || wait?.actors[0] !== loser || !(used >= least) || (!byTime && prev.finalBlow)) {
+          bad('end', `${next.endReason} ending on ${action.t} by ${by}: the loser ${loser} had used ${used} ms of ${least} (${show(wait)})`);
         }
         break;
+      }
       default:
         break;
     }

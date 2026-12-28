@@ -8,11 +8,11 @@
 // first, or the match moved on in any other way, nothing is written. There is one try per
 // seq, so a pass that was refused is the player's to make.
 //
-// It never plays for someone who has left. Any move of a player's resets their count of
-// missed deadlines (state.timeouts), and the match ends when that count reaches afkLimit:
-// passing for an absent player would set it back, and the opponent would wait longer for the
-// end. So it stops at the first missed deadline, until the player acts by hand. The switch
-// says so meanwhile (onHold).
+// It never plays for someone who has left. Any move of a player's, a pass too, sets back how
+// long the game has asked them without an answer (idle, game/clock.ts), and at idleMs they lose:
+// passing for an absent player would put that off, and the opponent would wait longer for the
+// end. So it stops at the first deadline they miss without having answered for a while
+// (missedDeadline), until they act by hand. The switch says so meanwhile (onHold).
 import type { GameState } from '../../types';
 import type { GameAction, Uid } from '../../game/actions/types';
 import { WINDOWS, stopReasons, type ResponseReason } from '../../game/legal';
@@ -53,7 +53,7 @@ export type AutoPassHold =
   | 'offline'
   /** The game waits on the opponent, or on a decision of the viewer's: a main phase, a final blow, a discard, ... */
   | 'not my window'
-  /** The viewer missed a deadline and has not acted since. */
+  /** The viewer missed a deadline and may have gone (missedDeadline). */
   | 'away'
   /** A pass was already sent at this seq. */
   | 'tried';
@@ -113,7 +113,7 @@ export interface AutoPassOptions {
   readonly onResult?: (seq: number, result: SubmitResult, quiet: boolean) => void;
   /**
    * Auto-pass is held, or no longer is: the setting is on and the match is being played, but the
-   * viewer has missed a deadline and not acted since, so every window of theirs gets 'away' until
+   * viewer has missed a deadline and may have gone, so every window of theirs gets 'away' until
    * they act by hand. Called on each change, the first time only when it is held.
    */
   readonly onHold?: (held: boolean) => void;

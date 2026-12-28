@@ -182,6 +182,7 @@ export const skinsPanel: LobbyPanel = {
       const skin = current();
       const { step, username } = account.state;
       const isSeen = skin === null || username !== null || locksOf(skin).length === 0;
+      panel.toggleAttribute('data-unfinished', skin !== account.state.skin); // not kept yet: no restart for an update (ui/UpdateBar.ts)
       picture.replaceChildren(skinPicture(skin, 5));
       picture.setAttribute('aria-label', skinName(skin));
       hand.replaceChildren(...Array.from({ length: 6 }, () => skinPicture(isSeen ? skin : null, 1)));

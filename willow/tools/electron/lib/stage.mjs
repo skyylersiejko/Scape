@@ -2,7 +2,8 @@
 // .e2e-dist/electron/ (ignored by git). Nothing outside that folder changes.
 //
 //   app/package.json          names electron/wrapper.cjs as the entry (the real one: main.cjs)
-//   app/electron/             main.cjs and preload.cjs as they are, plus wrapper.cjs and guard.cjs
+//   app/electron/             as it is, plus wrapper.cjs and guard.cjs
+//   app/node_modules/         what package.json's "dependencies" bring into the package (the updater)
 //   app/build/icons/          as they are
 //   app/dist/                 vite build --config vite.electron.config.ts, in emulator mode
 //
@@ -63,12 +64,21 @@ export function buildStage(project) {
   cpSync(join(GAME_DIR, 'electron'), join(APP, 'electron'), { recursive: true });
   cpSync(join(GAME_DIR, 'build', 'icons'), join(APP, 'build', 'icons'), { recursive: true });
   for (const file of ['wrapper.cjs', 'guard.cjs']) cpSync(join(HERE, file), join(APP, 'electron', file));
-  writeFileSync(join(APP, 'package.json'), `${JSON.stringify(stagedPackage(), null, 2)}\n`);
+  const read = (file) => JSON.parse(readFileSync(join(GAME_DIR, file), 'utf8'));
+  for (const folder of shippedModules(read('package-lock.json'))) cpSync(join(GAME_DIR, folder), join(APP, folder), { recursive: true });
+  writeFileSync(join(APP, 'package.json'), `${JSON.stringify(stagedPackage(read('package.json')), null, 2)}\n`);
 }
 
 /** The staged app's package.json. Its name keeps it away from the folders of the real app even without the wrapper. */
-export function stagedPackage() {
-  return { name: 'scape-electron-check', version: '0.0.0', private: true, main: 'electron/wrapper.cjs' };
+export function stagedPackage({ dependencies }) {
+  return { name: 'scape-electron-check', version: '0.0.0', private: true, main: 'electron/wrapper.cjs', dependencies };
+}
+
+/** The folders in node_modules that a player's app needs: everything in the lock file that is not for development alone. */
+export function shippedModules(lock) {
+  return Object.entries(lock.packages)
+    .filter(([folder, { dev, optional, devOptional }]) => folder.startsWith('node_modules/') && !dev && !optional && !devOptional)
+    .map(([folder]) => folder);
 }
 
 /**

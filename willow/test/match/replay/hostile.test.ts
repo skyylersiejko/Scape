@@ -13,13 +13,13 @@ import { opponentOf } from '../../../src/game/pending';
 import { canAttack, canBlock, powerOf, standingBeings, toughnessLeft } from '../../../src/game/rules';
 import { applyAction } from '../../../src/game/reducer';
 import { decodeAction } from '../../../src/game/actions/parse';
-import { actionEntries, actionKey, type ActionEntry, type MatchHead, type MatchSetup } from '../../../src/net/contract';
+import { actionEntries, actionKey, type MatchHead, type MatchSetup } from '../../../src/net/contract';
 import { stateDigest } from '../../../src/match/online/moves';
 import { replay } from '../../../src/match/online/replay';
 import { buildReplayModel, type ReplayModel } from '../../../src/match/replay/ReplayModel';
 import { seededRandom } from '../online/driver';
 import { hostileCases, type HostileCase } from '../../fuzz/lib/hostile';
-import { FuzzGame } from '../../fuzz/lib/game';
+import { FuzzGame, NOTES } from '../../fuzz/lib/game';
 import { T0 } from '../../fuzz/lib/model';
 import { playFuzzGame, specFor } from '../../fuzz/lib/play';
 import { throughJson } from '../../lib/state';
@@ -79,7 +79,7 @@ describe('the fuzz harness\'s hostile logs, stored', () => {
     let cases = 0;
     for (const s of games) {
       const { g } = s;
-      expect(g.violations.filter((v) => v.id !== 'roundtrip-order'), `seed ${g.spec.seed}`).toEqual([]);
+      expect(g.violations.filter((v) => !NOTES.has(v.id)), `seed ${g.spec.seed}`).toEqual([]);
       for (const c of hostileCases(g, seededRandom(Math.imul(g.spec.seed, 7) + 1))) {
         const label = `seed ${g.spec.seed}: ${c.kind} (${c.detail})`;
         const m = await judge(s, { head: c.head, actions: c.log, claim: c.claim });
@@ -87,7 +87,7 @@ describe('the fuzz harness\'s hostile logs, stored', () => {
         seen.set(c.kind, (seen.get(c.kind) ?? 0) + 1);
         expect(outcome(m), label).toEqual(c.expect);
         // The game's own replay of the same log: the same finding, and the same last state.
-        const r = replay(g.start!.state, c.log, { startAt: g.start!.at, limits: g.limits!, head: c.head ?? null, claim: c.claim ?? null });
+        const r = replay(g.start!.state, c.log, { limits: g.limits!, head: c.head ?? null, claim: c.claim ?? null });
         expect(m.lastGood, label).toBe(r.seq);
         expect(JSON.stringify(m.stateAt(r.seq)), label).toBe(JSON.stringify(r.state));
         if (c.expect.why === null) {
@@ -104,11 +104,14 @@ describe('the fuzz harness\'s hostile logs, stored', () => {
   it('cover every kind the fuzz suite checks', () => {
     const kinds = [...seen.keys()];
     for (const k of [
-      'wrong writer', 'illegal move', 'broken entry', 'wrong digest', 'early claim', 'claim on time', 'wrong window start',
-      'window claim on time', 'gap', 'pairs: forged copy first', 'pairs: honest copy first', 'claim: wrong winner',
+      'wrong writer', 'claim by the other player', 'illegal move', 'broken entry', 'wrong digest', 'early claim',
+      'early claim that the rules let through', 'claim on time', 'claim without the extra time', 'claim without the time added',
+      'claim without the delay', 'gap', 'pairs: forged copy first', 'pairs: honest copy first', 'claim: wrong winner',
       'claim: wrong reason', 'claim: wrong digest', 'claim: honest', 'move after the claim', 'head: wrong toAct', 'head: honest',
       'concede: claim names the conceder', 'concede: claim as a game won', 'concede: honest', 'duplicate', 'swap',
     ]) expect(kinds, k).toContain(k);
+    // A match lost by not being there, claimed as one lost by the game clock, or the other way round.
+    expect(kinds.some((k) => k === 'claim: afk as time' || k === 'claim: time as afk')).toBe(true);
   });
 
   it('a gap under the head the database holds is incomplete, at the last move before it', async () => {
@@ -116,10 +119,9 @@ describe('the fuzz harness\'s hostile logs, stored', () => {
     for (const s of games) {
       const gap = hostileCases(s.g, seededRandom(Math.imul(s.g.spec.seed, 7) + 1)).find((c) => c.kind === 'gap');
       if (!gap) continue;
-      const [seq, e] = (actionEntries(gap.log) as Array<[number, ActionEntry]>).pop()!;
+      const [seq] = actionEntries(gap.log).pop()!;
       if (seq === gap.expect.seq) continue; // the last move is the one missing: the log only ends sooner
-      const head: MatchHead = { seq, by: s.g.spec[e.by], at: e.at, toAct: '', h: e.h, na: 0, nb: 0, ws: 0 };
-      const m = await judge(s, { head, actions: gap.log });
+      const m = await judge(s, { head: s.g.heads[seq], actions: gap.log });
       expect(m.verdict.kind).toBe('incomplete');
       expect(m.lastGood).toBe(gap.expect.seq);
       checked += 1;
@@ -211,7 +213,7 @@ describe('a game whose state plays on differently after a JSON round trip', () =
   it('is such a game: from the state read back, the two lie in the yard the other way round', () => {
     const { g } = s;
     expect(deaths).toBeGreaterThan(0);
-    expect(g.violations.filter((v) => v.id !== 'roundtrip-order')).toEqual([]);
+    expect(g.violations.filter((v) => !NOTES.has(v.id))).toEqual([]);
     const e = g.entries[actionKey(deaths)];
     const action = decodeAction(e.a);
     if (!action.ok) throw new Error(action.reason);

@@ -19,6 +19,7 @@ import type { RulesTestEnvironment } from '@firebase/rules-unit-testing';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import type { GameState } from '../../../src/types';
 import type { GameAction, Uid } from '../../../src/game/actions/types';
+import { timeUp } from '../../../src/game/clock';
 import { attempt, stopReasons, type LegalCtx } from '../../../src/game/legal';
 import { getPending, opponentOf } from '../../../src/game/pending';
 import { applyAction } from '../../../src/game/reducer';
@@ -38,15 +39,16 @@ import {
 } from './emulator';
 import { instrument } from './instrument';
 
-/** Short waits, but long enough for what the tests do in one window; for whole games, the production bounds on moves and a turn window nobody fills. */
-const LONG_TURNS: Limits = Object.freeze({
-  ...TEST_LIMITS, turnShownMs: 4_000, turnMs: 5_000, abandonMs: 6_000, windowMs: 60_000, windowShownMs: 59_000,
-  maxSeq: LIMITS.maxSeq, maxActsPerPlayer: LIMITS.maxActsPerPlayer,
+/**
+ * For the tests that wait until a player's time is up. The turn clock starts after a window with nothing to do has gone
+ * by, as in production, so an automatic pass costs none of it. The bounds on a whole game are the production ones.
+ */
+const SHORT_CLOCKS: Limits = Object.freeze({
+  ...TEST_LIMITS, clockDelayMs: 1_000, turnClockMs: 1_500, answerClockMs: 1_500, idleMs: 4_000,
+  gameClockMs: LIMITS.gameClockMs, maxSeq: LIMITS.maxSeq, maxActsPerPlayer: LIMITS.maxActsPerPlayer,
 });
-/** The same for the tests that wait until the turn time has run out: shorter, but still more than twice as long as a window stays. */
-const SHORT_TURNS: Limits = Object.freeze({ ...LONG_TURNS, turnShownMs: TEST_LIMITS.turnShownMs, turnMs: TEST_LIMITS.turnMs });
-/** What the rules and the clients go by now. */
-let limits = LONG_TURNS;
+/** What the rules and the clients go by: the production limits, by which nobody's time runs out here, or SHORT_CLOCKS. */
+let limits: Limits = LIMITS;
 const PICKS = ['smoldering_volcano', 'nest_of_swarm'] as const;
 const PASS: GameAction = { t: 'passPriority' };
 /** Matches played for one test. */
@@ -56,8 +58,12 @@ const MAX_DEALS = 40;
 /** How often each is rehearsed, and the longest that the way to the position may take. */
 const REHEARSALS = 60;
 const LONGEST_MS = 2_500;
+/** The longest that the rest may take once a player has left: they lose at the end of their third turn clock or so (SHORT_CLOCKS). */
+const ALONE_MS = 10_000;
 /** About what a move takes, there and back. */
 const MOVE_MS = 15;
+/** How far a client's estimate of the server's clock may be off. */
+const CLOCK_MS = 100;
 const quiet = { warn: () => {}, info: () => {} };
 
 const ctx = (): LegalCtx => ({ now: Date.now(), online: true });
@@ -125,15 +131,16 @@ const handsOf = (seed: number): Hands => {
  */
 function rehearse(state: GameState, hands: Hands, here: Here, most: number, away?: Uid): { state: GameState; log: Played[]; ms: number } | null {
   const log: Played[] = [];
-  for (let ms = 0; ms < most;) {
+  const from = state.deadline!.since!;
+  for (let now = from; now - from < most;) {
     const by = toActOf(state);
-    if (by === '' || here(state, by, log.length)) return { state, log, ms };
+    if (by === '' || here(state, by, log.length)) return { state, log, ms: now - from };
     const passed = passable(state, by) && !missedDeadline(state, by);
     const action: GameAction = passed ? PASS : by === away ? { t: 'claimTimeout' } : hands(state, by);
-    const after = MOVE_MS + (passed ? delayOf(state, by) : by === away ? limits.turnShownMs : 0);
+    const after = MOVE_MS + (passed ? delayOf(state, by) : by === away ? state.deadline!.at - now : 0);
     log.push({ seq: log.length + 1, by, t: action.t, after, before: state });
-    state = attempt(state, by, action, ctx())!;
-    ms += after;
+    now += after;
+    state = attempt(state, by, action, { now, online: true })!;
   }
   return null;
 }
@@ -141,11 +148,11 @@ function rehearse(state: GameState, hands: Hands, here: Here, most: number, away
 /**
  * The seed whose hands bring a match from `start` to `here` soonest; null when none does within LONGEST_MS. With `leaves`
  * the player whom the game waits for there leaves: they have to lose by that, after a rest of the match as `leaves` wants
- * it, and the way to the end counts too, all but the time that runs out for them.
+ * it, and the way to the end counts too (ALONE_MS).
  */
 function soonest(start: GameState, here: Here, leaves?: Rest): number | null {
   let best: number | null = null;
-  let most = LONGEST_MS + (leaves ? limits.afkLimit * limits.turnShownMs : 0);
+  let most = LONGEST_MS + (leaves ? ALONE_MS : 0);
   for (let seed = 1; seed <= REHEARSALS; seed++) {
     const hands = handsOf(seed);
     const there = rehearse(start, hands, here, most);
@@ -180,7 +187,7 @@ describe.skipIf(!DB_HOST)(`auto-pass with two clients on the emulators (${PROJEC
   }
 
   beforeAll(async () => {
-    await goBy(LONG_TURNS);
+    await goBy(LIMITS);
     await rest('', 'PUT', null);
     const config = emulatorConfig();
     alice = await createPlayer(config, 'autopass-alice');
@@ -379,42 +386,47 @@ describe.skipIf(!DB_HOST)(`auto-pass with two clients on the emulators (${PROJEC
     }
   }, 240_000);
 
-  describe('missed deadlines (rules with a shorter turn time)', () => {
-    beforeAll(() => goBy(SHORT_TURNS), 60_000);
-    afterAll(() => goBy(LONG_TURNS), 60_000);
+  describe('missed deadlines (short clocks)', () => {
+    beforeAll(() => goBy(SHORT_CLOCKS), 60_000);
+    afterAll(() => goBy(LIMITS), 60_000);
 
-    it('a player who leaves is passed for until their first missed deadline, and loses by AFK with the third', async () => {
+    it('a player who leaves is passed for until their first missed deadline; then the game answers for them, until they lose by AFK', async () => {
       const { m, seq, me, opponent } = await reach('window on the opponent\'s turn',
         (state, actor) => stays(state, actor) && state.currentTurn !== actor,
         (log, uid) => log.filter((p) => p.by === uid && p.t === 'passPriority').length > 1);
       expect(await playUntil(m, () => false, me.uid)).toBeNull();
       const alone = (await history(m.mid)).slice(seq).filter((p) => p.by === me.uid || p.t === 'claimTimeout');
 
+      expect(alone.every((p) => p.by === me.uid), 'their own client does it all').toBe(true);
       expect(alone[0]).toMatchObject({ seq: seq + 1, t: 'passPriority' });
       const missed = alone.findIndex((p) => timeoutsOf(p.before, me.uid) > 0);
       expect(missed, 'this pass, another one, and the timeout').toBeGreaterThanOrEqual(3);
-      expect(alone.slice(0, missed).every((p) => ['passPriority', 'claimTimeout'].includes(p.t))).toBe(true);
+      expect(alone.slice(0, missed).map((p) => p.t)).toEqual([...Array<string>(missed - 1).fill('passPriority'), 'claimTimeout']);
       expect(new Set(alone.slice(missed).map((p) => p.t))).toEqual(new Set(['claimTimeout']));
+      // An automatic pass is an answer. From the first timeout on there is none, and that counts.
+      const timeouts = alone.slice(missed - 1);
+      expect(timeouts.map((p) => timeUp(p.before, true))).toEqual([...Array<string>(timeouts.length - 1).fill('answer'), 'afk']);
       expect(me.ctl.state).toMatchObject({ winner: opponent.uid, endReason: 'afk' });
-      expect(timeoutsOf(me.ctl.state, me.uid)).toBe(3);
       await until('both outcomes final', () => m.sides.every((s) => s.ctl.session.outcome.kind === 'final'));
       expect(me.ctl.session.outcome).toEqual({ kind: 'final', w: opponent.uid, why: 'afk' });
       nothingWrong(m);
     }, 240_000);
 
-    it('a player who has missed a deadline is not passed for: their windows run out, and they count', async () => {
-      // Leaves in the second play phase of their own turn: the next windows are the end of that turn and the opponent's, both with nothing to do.
+    it('a player who has missed a deadline is not passed for: their windows run out', async () => {
+      // Leaves in the second play phase of their own turn. In a later turn they have a full clock again, and a window with nothing to do.
+      const full = (p: Played) => p.before.deadline!.at - p.before.deadline!.since! >= limits.answerClockMs;
       const { m, seq, me, opponent } = await reach('second play phase',
         (state, actor) => state.phase === 'play2' && state.currentTurn === actor && getPending(state)!.kind === 'main',
-        (log, uid) => windowsOf(log, uid).length === 2);
+        (log, uid) => windowsOf(log, uid).some(full));
       const before = me.sent.length;
       expect(await playUntil(m, () => false, me.uid)).toBeNull();
       const windows = windowsOf((await history(m.mid)).slice(seq + 1), me.uid);
-      expect(windows).toHaveLength(2);
+      expect(windows.some(full)).toBe(true);
       for (const p of windows) {
         expect(timeoutsOf(p.before, me.uid)).toBeGreaterThan(0);
         expect(p.t).toBe('claimTimeout');
-        expect(p.after).toBeGreaterThanOrEqual(limits.turnShownMs);
+        // Where nothing is left of the turn clock that is at once.
+        expect(p.after, `seq ${p.seq}`).toBeGreaterThanOrEqual(p.before.deadline!.at - p.before.deadline!.since! - CLOCK_MS);
       }
       expect(me.sent).toHaveLength(before);
       expect(me.ctl.state).toMatchObject({ winner: opponent.uid, endReason: 'afk' });

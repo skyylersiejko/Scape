@@ -252,6 +252,8 @@ describe('days with a ranked win', () => {
     };
     p.world.put({ 'wallet/me1/fw': 20_001 });
     await later();
+    await later(); // nothing changes meanwhile: after the refusal it reads what is there
+    expect(keeper.counts.nights).toBe(5);
     p.world.put({ 'wallet/me1/fw': 20_002 });
     await later();
     expect(keeper.counts.nights).toBe(6);

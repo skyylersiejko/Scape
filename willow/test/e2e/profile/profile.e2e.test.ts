@@ -63,6 +63,7 @@ const PROFILE_ROWS = /^\/?(profiles|ratings|history|presence|wallet|shop|ach)\//
 /** Those that the player's SP are worked out from. */
 const SP_ROWS = /^\/?(wallet|shop)\//;
 const CUP_ROWS = /^\/?cup\//;
+const CUP_TABLE = /^\/?cup\/[\d-]+\/s$/;
 /** The last cup, six days ago, and the next one, in a day and 23 hours. */
 const LAST_CUP = cupFrom(Date.now() - 6 * DAY);
 const NEXT_CUP = cupFrom(Date.now() + DAY + 23 * HOUR);
@@ -327,8 +328,8 @@ describe.skipIf(!suiteEnabled(PROJECT, 'production'))(`profiles and the SP pill 
       // The Cup tab, from the banner's clock: when the next one starts, and how the last one ended.
       await press(page, '#btn-banner-cup');
       await until('the last cup\'s table', () => places(page), (rows) => rows.length === 12, 15_000);
-      expect([await text(page, '#cup-heading'), await text(page, '#cup-left'), await text(page, '#cup-winner'), await text(page, '#btn-cup-play')]).toEqual([
-        'The Saturday Cup starts in', expect.stringMatching(/^1d 22:\d\d:\d\d$/), 'Last winner: Thistle, 31 points', 'Create an account to play ranked',
+      expect([await text(page, '#cup-heading'), await text(page, '#cup-left'), await text(page, '#cup-winner'), await text(page, '#btn-cup-gate')]).toEqual([
+        'The Saturday Cup starts in', expect.stringMatching(/^1d 22:\d\d:\d\d$/), 'Last winner: Thistle, 31 points', 'Create an account to sign up for the cup',
       ]);
       expect(await text(page, '#btn-banner-cup')).toContain(await text(page, '#cup-left'));
       expect((await places(page)).slice(0, 2)).toEqual(['1 Thistle 8 31', '2 Moss 8 30']);
@@ -350,7 +351,7 @@ describe.skipIf(!suiteEnabled(PROJECT, 'production'))(`profiles and the SP pill 
       // has the smallest key and the oldest the greatest, the others' keys run against time too.
       const now = Date.now();
       const today = Math.floor(now / DAY);
-      const WHY: Record<number, string> = { 0: 'concede', 1: 'abandon', 3: 'afk', 5: 'ruled' };
+      const WHY: Record<number, string> = { 0: 'concede', 1: 'abandon', 3: 'afk', 5: 'ruled', 7: 'time' };
       const mine: Record<string, object> = {};
       let rating = 1312;
       for (let k = 0; k < 25; k++) {
@@ -411,12 +412,14 @@ describe.skipIf(!suiteEnabled(PROJECT, 'production'))(`profiles and the SP pill 
       const rows = await games(page);
       expect(rows).toHaveLength(20);
       expect(rows[0]).toMatch(/^Won \| Ann \| Opponent conceded \| \+16 \| 1312 \| 3\d min ago$/);
-      expect(rows.slice(1, 6)).toEqual([
+      expect(rows.slice(1, 8)).toEqual([
         'Won | Bob | Opponent left the match | +16 | 1296 | 1 h ago',
         'Won | Ann | Played to the end | +16 | 1280 | 2 h ago',
-        'Lost | Bob | Ran out of time | −16 | 1264 | 3 h ago',
+        'Lost | Bob | Stopped playing | −16 | 1264 | 3 h ago',
         'Won | Ann | Played to the end | +16 | 1280 | 4 h ago',
         'Won | Bob | Decided by an admin | +16 | 1264 | 5 h ago',
+        'Won | Ann | Played to the end | +16 | 1248 | 6 h ago',
+        'Lost | Bob | Ran out of time | −16 | 1232 | 7 h ago',
       ]);
       expect(rows[19]).toBe('Lost | Bob | Played to the end | −16 | 1136 | 19 h ago');
       expect(await page.locator(`#pf-games tr[data-mid="${LAST_KEY}"]`).count()).toBe(0); // the greatest key, the oldest game: not pinned
@@ -485,7 +488,7 @@ describe.skipIf(!suiteEnabled(PROJECT, 'production'))(`profiles and the SP pill 
       await ns.rest(`config/cups/${cup.k}`, 'PUT', JSON.stringify(cup.times));
       await press(page, '#lobby-tab-play');
       await until('the box', () => text(page, '#btn-lobby-cup .lobby-tile-title'), (now2) => now2 === 'The Saturday Cup is on');
-      await shots(page, 'cup-on-play', '#btn-lobby-cup', { scrollTo: '#btn-lobby-cup', sizes: ALL_SIZES });
+      await shots(page, 'cup-on-play', '#lobby-cup-box', { scrollTo: '#lobby-cup-box', sizes: ALL_SIZES });
       const table = frames.length;
       await press(page, '#btn-lobby-cup');
       await until('its table', () => places(page), (rows) => rows.length === 13, 15_000);
@@ -493,7 +496,8 @@ describe.skipIf(!suiteEnabled(PROJECT, 'production'))(`profiles and the SP pill 
         'The Saturday Cup ends in', expect.stringMatching(/^01:5\d:\d\d$/), 'You have 8 points: 2 won, 2 lost. The silver badge comes at 12.', 'Play ranked',
       ]);
       expect(await page.locator('#cup-table .is-me').allTextContents()).toEqual(['7Rowan28']); // before Sorrel, who had 8 points later
-      expect(listens(frames, table, CUP_ROWS).paths).toEqual([`/cup/${cup.k}/s`]);
+      expect([await text(page, '#cup-count'), await text(page, '#cup-is-in')]).toEqual(['13 players signed up', "You're in"]);
+      expect(listens(frames, table, CUP_ROWS).paths).toEqual([`/cup/${cup.k}/s`]); // who has signed up is followed for the banner already
       bytes['the cup: its table with 13 players, opened'] = listens(frames, table, CUP_ROWS);
       await shots(page, 'cup', '#lobby-cup', { sizes: ALL_SIZES });
       const another = frames.length;
@@ -506,7 +510,7 @@ describe.skipIf(!suiteEnabled(PROJECT, 'production'))(`profiles and the SP pill 
       expect(await page.locator('#lobby-tab-play').getAttribute('aria-selected')).toBe('true');
       await ns.rest(`${cupRowPath(cup.k, 'sample1')}/p`, 'PUT', '35');
       await sleep(500);
-      expect(listens(frames, left, CUP_ROWS).in, 'a tab that is closed costs nothing').toBeLessThan(120); // the answer to the end of the listen
+      expect(listens(frames, left, CUP_TABLE).in, 'a tab that is closed costs nothing').toBeLessThan(120); // the answer to the end of the listen
       await press(page, '#lobby-tab-profile');
 
       // Away to Play and back within the minute: what the page has, with no read.

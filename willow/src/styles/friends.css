@@ -82,6 +82,8 @@
   /* The rulebook's button comes along, from the lobby's bar to the end of the thread's. */
   .lobby-online:has(.friends-panel-thread:not([hidden])) .lobby-bar-end > #btn-rulebook { position: fixed; z-index: 1301; top: calc(6px + env(safe-area-inset-top)); right: calc(8px + env(safe-area-inset-right)); }
   .friends-panel-thread .dm-bar { padding-right: 60px; }
+  /* So does the number of players online, in the 20 px at the foot. */
+  .lobby-online:has(.friends-panel-thread:not([hidden])) .lobby-number { z-index: 1301; }
 }
 .friends-requests { border-bottom: 1px solid var(--border); }
 

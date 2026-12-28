@@ -1,22 +1,32 @@
 // cup/{k}: the Saturday Cup (CONTRACT.md §4.17). A player's own page hands in each ranked game of the
 // cup's hours after it was applied; ratings, history and the match prove all of it. The first place is
-// always the true best, and who got there first keeps it.
+// always the true best, and who got there first keeps it. How many have signed up is a number that
+// everybody reads and nobody can bend: each account that has is counted once, and nobody else is.
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
   CUP_QUERY_MAX,
+  CUP_SIGN_UP_GAP_MS,
   applyUpdate,
+  cupCountPath,
+  cupEntryPath,
   cupRowPath,
   cupRowsPath,
   cupScoreUpdate,
+  cupSignUpUpdate,
+  cupStampPath,
+  cupTakeBackUpdate,
   cupTopPath,
+  emailKey,
   historyRowPath,
+  inboxPath,
   metaPath,
+  profilePath,
   ratingPath,
   type ClaimWhy,
   type CupRow,
   type CupTimes,
 } from '../../src/net/contract';
-import { DB_EMU, L, SKEW, TS, assertFails, assertSucceeds, newMid, openSuite, uid, upd, type Db, type Suite } from './helpers';
+import { DB_EMU, L, SKEW, TS, assertFails, assertSucceeds, newMid, openSuite, uid, upd, type Db, type Player, type Suite } from './helpers';
 import { CONFIG, applyInputs, attempt, awayFromMidnight, byOtherSignIn, changed, endedMatch, rated, without, withConfig, type Rated } from './ranked-world';
 
 const HOUR = 3_600_000;
@@ -52,10 +62,14 @@ describe.skipIf(!DB_EMU)('the Saturday Cup', () => {
   };
   /** What the page of `p` writes after that game. */
   const score = async (k: string, p: Rated): Promise<Record<string, any>> =>
-    cupScoreUpdate({ k, uid: p.uid, name: p.n, row: await s.get(cupRowPath(k, p.uid)), top: await s.get(cupTopPath(k)), rating: await s.get(ratingPath(p.uid)), points: CONFIG.cup }, TS);
+    cupScoreUpdate({
+      k, uid: p.uid, name: p.n, row: await s.get(cupRowPath(k, p.uid)), top: await s.get(cupTopPath(k)), signedUp: (await entryOf(k, p)) !== null,
+      rating: await s.get(ratingPath(p.uid)), points: CONFIG.cup,
+    }, TS);
   const send = (db: Db, update: Record<string, unknown>) => attempt(upd(db, update));
   const handIn = async (k: string, p: Rated) => send(p.db, await score(k, p));
   const rowOf = async (k: string, p: Rated): Promise<CupRow | null> => s.get(cupRowPath(k, p.uid));
+  const entryOf = async (k: string, p: Player): Promise<number | null> => s.get(cupEntryPath(k, p.uid));
   /** A row as if the player had already played in this cup. */
   const had = (k: string, p: Rated, row: Partial<CupRow>) => s.put(cupRowPath(k, p.uid), { n: p.n, p: 0, w: 0, l: 0, g: p.rating.g, at: 1, ...row });
 
@@ -111,7 +125,7 @@ describe.skipIf(!DB_EMU)('the Saturday Cup', () => {
 
   it('a loss brings its point only when the game was played to its end', async () => {
     const k = await newCup();
-    for (const why of ['concede', 'afk', 'abandon', 'noreveal', 'noancient', 'ruled'] as const) {
+    for (const why of ['concede', 'afk', 'time', 'abandon', 'noreveal', 'noancient', 'ruled'] as const) {
       const p = await rated(s, 'loser');
       await played(p, -1, { why });
       expect([why, await handIn(k, p)]).toEqual([why, 'denied']);
@@ -128,7 +142,7 @@ describe.skipIf(!DB_EMU)('the Saturday Cup', () => {
     await played(p, 1);
     expect(await send(p.db, { [row]: { ...(await rowOf(k, p)), p: 2 * loss, l: 2, g: p.rating.g + 2, at: TS }, [cupTopPath(k)]: { u: p.uid, n: p.n, p: 2 * loss } })).toBe('denied');
     // A win counts however the game ended.
-    for (const why of ['concede', 'afk', 'abandon', 'ruled'] as const) {
+    for (const why of ['concede', 'afk', 'time', 'abandon', 'ruled'] as const) {
       await played(p, 1, { why });
       expect([why, await handIn(k, p)]).toEqual([why, 'accepted']);
     }
@@ -196,7 +210,7 @@ describe.skipIf(!DB_EMU)('the Saturday Cup', () => {
     // As many points: the first one stays. One point less for the other way round.
     await played(b, 1);
     const same = await score(k, b);
-    expect(Object.keys(same)).toEqual([cupRowPath(k, b.uid)]);
+    expect(Object.keys(same)).not.toContain(top);
     expect(await send(b.db, { ...same, [top]: { u: b.uid, n: b.n, p: win } })).toBe('denied');
     expect(await send(b.db, same)).toBe('accepted');
 
@@ -300,5 +314,293 @@ describe.skipIf(!DB_EMU)('the Saturday Cup', () => {
     expect(await rowOf(k, g.a)).toMatchObject({ p: win, w: 1, l: 0 });
     expect(await rowOf(k, g.b)).toMatchObject({ p: loss, w: 0, l: 1 });
     expect(await s.get(cupTopPath(k))).toEqual({ u: g.a.uid, n: g.a.n, p: win });
+  });
+
+  // ── Signing up ──────────────────────────────────────────────────────────────
+
+  const player = (name: string) => s.seedPlayer(uid(name));
+  const players = (...names: string[]) => Promise.all(names.map(player));
+  const signUp = (k: string, p: Player) => send(p.db, cupSignUpUpdate(k, p.uid, TS));
+  const takeBack = (k: string, p: Player) => send(p.db, cupTakeBackUpdate(k, p.uid));
+  const count = async (k: string): Promise<number | null> => s.get(cupCountPath(k));
+  /** The number, and that it is how many rows there are. */
+  const counted = async (k: string): Promise<number | null> => {
+    const n = await count(k);
+    expect(Object.keys((await s.get(`cup/${k}/in`)) ?? {})).toHaveLength(n ?? 0);
+    return n;
+  };
+  /** The player's last sign-up was so long ago. */
+  const signedUpAgo = (p: Player, ms: number) => s.put(cupStampPath(p.uid), { at: Date.now() - ms });
+  /** That many others have signed up. */
+  const others = async (k: string, n: number) => s.patch({ ...Object.fromEntries(Array.from({ length: n }, () => [cupEntryPath(k, uid('other')), 1])), [cupCountPath(k)]: n });
+
+  it('signing up: a row with the server\'s time, and one more for everybody to see; taking it back: one less', async () => {
+    const k = await newCup();
+    const [a, b] = await players('alice', 'bob');
+    expect(await signUp(k, a)).toBe('accepted');
+    expect(Math.abs((await entryOf(k, a))! - Date.now())).toBeLessThan(10_000);
+    expect(await s.get(cupStampPath(a.uid))).toEqual({ at: await entryOf(k, a) });
+    expect(await counted(k)).toBe(1);
+    expect(await signUp(k, b)).toBe('accepted');
+    expect(await counted(k)).toBe(2);
+    expect(await takeBack(k, a)).toBe('accepted');
+    expect([await entryOf(k, a), await counted(k)]).toEqual([null, 1]);
+    expect(await takeBack(k, b)).toBe('accepted');
+    expect(await counted(k)).toBe(0);
+    await signedUpAgo(a, CUP_SIGN_UP_GAP_MS);
+    expect(await signUp(k, a)).toBe('accepted'); // from 0, too
+    expect(await counted(k)).toBe(1);
+  });
+
+  it('the number moves by one, with the player\'s own row, and in no other way', async () => {
+    const k = await newCup();
+    const [p, isIn] = await players('alice', 'bob');
+    await others(k, 3);
+    expect(await signUp(k, isIn)).toBe('accepted');
+    const [n, rowPath] = [cupCountPath(k), cupEntryPath(k, p.uid)];
+
+    // The number alone: by who is in, by who isn't, by a guest and by an admin.
+    for (const [who, db] of Object.entries({ 'who is in': isIn.db, 'who is not': p.db, guest: s.asGuest(uid('guy')), nobody: s.anon(), admin: await s.asAdmin(uid('boss')) })) {
+      for (const value of [5, 3, 0, 99, 4, null, '5', { x: 5 }, { '.sv': { increment: 1 } }, { '.sv': { increment: -1 } }]) {
+        expect([who, value, await attempt(db.ref(n).set(value))]).toEqual([who, value, 'denied']);
+      }
+    }
+    // With a new row: only one more.
+    const comes = cupSignUpUpdate(k, p.uid, TS);
+    expect(await send(p.db, without(comes, n))).toBe('denied');
+    for (const value of [4, 6, 3, 1, 0, -1, 4.5, null, '5', '41', true, { x: 5 }, { '.sv': { increment: 2 } }, { '.sv': { increment: -1 } }]) {
+      expect([value, await send(p.db, { ...comes, [n]: value })]).toEqual([value, 'denied']);
+    }
+    expect(await send(p.db, without(comes, rowPath))).toBe('denied');
+    expect(await send(p.db, { ...comes, [n]: 5 })).toBe('accepted'); // who knows the number may write it itself
+    expect(await counted(k)).toBe(5);
+
+    // Without it: only one less.
+    const goes = cupTakeBackUpdate(k, p.uid);
+    expect(await send(p.db, without(goes, n))).toBe('denied');
+    for (const value of [5, 3, 6, 0, -1, null, '4', { '.sv': { increment: 1 } }, { '.sv': { increment: -2 } }]) {
+      expect([value, await send(p.db, { ...goes, [n]: value })]).toEqual([value, 'denied']);
+    }
+    expect(await send(p.db, without(goes, rowPath))).toBe('denied');
+    await signedUpAgo(p, CUP_SIGN_UP_GAP_MS);
+    expect(await send(p.db, { ...comes, ...goes, [n]: 6 })).toBe('denied'); // one more for a row that goes, with a good stamp
+    expect(await send(p.db, { ...goes, [n]: 4 })).toBe('accepted');
+    expect(await counted(k)).toBe(4);
+    // The first one of all makes it 1, whatever it says.
+    const fresh = await newCup();
+    await signedUpAgo(p, CUP_SIGN_UP_GAP_MS);
+    for (const value of [0, 2, null]) expect([value, await send(p.db, { ...cupSignUpUpdate(fresh, p.uid, TS), [cupCountPath(fresh)]: value })]).toEqual([value, 'denied']);
+    expect(await signUp(fresh, p)).toBe('accepted');
+  });
+
+  it('once: neither twice in, nor twice out', async () => {
+    const k = await newCup();
+    const [p] = await players('alice');
+    await others(k, 2);
+    expect(await takeBack(k, p)).toBe('denied'); // not in yet
+    expect(await signUp(k, p)).toBe('accepted');
+    await signedUpAgo(p, CUP_SIGN_UP_GAP_MS);
+    expect(await signUp(k, p)).toBe('denied');
+    expect(await send(p.db, without(cupSignUpUpdate(k, p.uid, TS), cupCountPath(k)))).toBe('denied'); // nor with a later time
+    expect(await attempt(p.db.ref(cupEntryPath(k, p.uid)).remove())).toBe('denied');
+    expect(await takeBack(k, p)).toBe('accepted');
+    expect(await takeBack(k, p)).toBe('denied');
+    expect(await counted(k)).toBe(2);
+  });
+
+  it('only the own row, with the server\'s time', async () => {
+    const k = await newCup();
+    const [p, other] = await players('alice', 'bob');
+    expect(await signUp(k, other)).toBe('accepted');
+    const [comes, goes] = [cupSignUpUpdate(k, p.uid, TS), cupTakeBackUpdate(k, other.uid)];
+    const foreign = without(comes, cupStampPath(p.uid));
+    for (const [who, db, uidOf] of [['other player', other.db, other.uid], ['admin', await s.asAdmin(uid('boss')), null], ['nobody', s.anon(), null]] as const) {
+      expect([who, await send(db, comes)]).toEqual([who, 'denied']);
+      if (uidOf) await signedUpAgo(other, CUP_SIGN_UP_GAP_MS);
+      expect([who, await send(db, { ...foreign, ...(uidOf && { [cupStampPath(uidOf)]: { at: TS } }) })]).toEqual([who, 'denied']);
+      if (db !== other.db) expect([who, await send(db, goes)]).toEqual([who, 'denied']);
+    }
+    expect(await send(p.db, goes)).toBe('denied');
+    // Nor along with the own one, when the number is right for one of them.
+    const [third] = await players('carol');
+    expect(await send(p.db, { ...comes, [cupEntryPath(k, third.uid)]: TS })).toBe('denied');
+    expect(await signUp(k, third)).toBe('accepted');
+    expect(await send(third.db, { ...cupTakeBackUpdate(k, third.uid), ...without(goes, cupCountPath(k)) })).toBe('denied');
+    expect(await takeBack(k, third)).toBe('accepted');
+    for (const path of [`cup/${k}`, `cup/${k}/in`]) {
+      for (const value of [null, { [p.uid]: TS }, { in: { [p.uid]: TS }, n: 1 }]) expect([path, value, await attempt(other.db.ref(path).set(value))]).toEqual([path, value, 'denied']);
+    }
+    const row = cupEntryPath(k, p.uid);
+    for (const value of [Date.now() - SKEW, Date.now() + SKEW, 1, true, 'x', { at: TS }]) expect([value, await send(p.db, { ...comes, [row]: value })]).toEqual([value, 'denied']);
+    expect(await send(p.db, comes)).toBe('accepted');
+    expect(await counted(k)).toBe(2);
+  });
+
+  it('who may: an account that may play ranked, with a username, and not while it is banned', async () => {
+    const k = await newCup();
+    const [p, other] = await players('alice', 'bob');
+    const comes = cupSignUpUpdate(k, p.uid, TS);
+    for (const [who, db] of Object.entries({
+      guest: s.asGuest(p.uid),
+      'not verified': s.asAccount(p.uid, { verified: false, email: p.email }),
+      'without an address': s.asAccount(p.uid, { email: null }),
+      'another address': s.asAccount(p.uid, { email: 'somebody@test.invalid' }),
+      'another sign-in': byOtherSignIn(s, p),
+    })) expect([who, await send(db, comes)]).toEqual([who, 'denied']);
+    for (const [what, path, value] of [
+      ['the inbox of somebody else', inboxPath(emailKey(p.email)), other.uid],
+      ['no inbox', inboxPath(emailKey(p.email)), null],
+      ['no username', profilePath(p.uid), null],
+      ['a ban', `mod/rb/${p.uid}`, { until: Date.now() + HOUR }],
+    ] as const) {
+      const before = await s.get(path);
+      await s.put(path, value);
+      expect([what, await send(p.db, comes)]).toEqual([what, 'denied']);
+      await s.put(path, before);
+    }
+    await s.put(`mod/rb/${p.uid}`, { until: Date.now() - SKEW }); // it is over
+    expect(await send(p.db, comes)).toBe('accepted');
+    // Whoever is in may take it back, whatever has changed meanwhile.
+    await s.put(`mod/rb/${p.uid}`, { until: Date.now() + HOUR });
+    expect(await takeBack(k, p)).toBe('accepted');
+  });
+
+  it('for a cup of the calendar, from the day it stands there until its hours are over', async () => {
+    const now = Date.now();
+    for (const [what, times, want] of [
+      ['in a month', { from: now + 700 * HOUR, to: now + 703 * HOUR, end: now + 704 * HOUR }, 'accepted'],
+      ['while it is on', {}, 'accepted'],
+      ['its hours are over', { to: now - SKEW }, 'denied'],
+      ['all is over', { to: now - 2 * HOUR, end: now - HOUR }, 'denied'],
+      ['no close', { to: null }, 'denied'],
+      ['a close in quotes', { to: String(now + HOUR) }, 'denied'],
+    ] as const) {
+      const k = await newCup(times as Partial<CupTimes>);
+      const [comes, goes] = await players('alice', 'bob');
+      await s.patch({ [cupEntryPath(k, goes.uid)]: now - HOUR, [cupCountPath(k)]: 1 });
+      expect([what, await signUp(k, comes)]).toEqual([what, want]);
+      expect([what, await takeBack(k, goes)]).toEqual([what, want]);
+    }
+    const [p] = await players('alice');
+    expect(await signUp('2030-12-31', p)).toBe('denied'); // not in the calendar
+    expect(await signUp(await newCup(), p)).toBe('accepted');
+  });
+
+  it('again only after a minute, and the stamp that says so can\'t be left out, bent or taken away', async () => {
+    const [k, next] = [await newCup(), await newCup()];
+    const [p] = await players('alice');
+    const [comes, stamp] = [cupSignUpUpdate(k, p.uid, TS), cupStampPath(p.uid)];
+    expect(await send(p.db, without(comes, stamp))).toBe('denied');
+    for (const value of [null, true, { at: 1 }, { at: Date.now() - SKEW }, { at: Date.now() + SKEW }, { at: TS, x: 1 }, { x: 1 }]) {
+      expect([value, await send(p.db, { ...comes, [stamp]: value })]).toEqual([value, 'denied']);
+    }
+    expect(await send(p.db, { ...without(comes, stamp), [`rate/${p.uid}/q`]: { at: TS } })).toBe('denied'); // another stamp
+    expect(await send(p.db, comes)).toBe('accepted');
+
+    // Out at once, but not in again, for this cup or another one.
+    expect(await takeBack(k, p)).toBe('accepted');
+    expect([await signUp(k, p), await signUp(next, p)]).toEqual(['denied', 'denied']);
+    expect([await attempt(p.db.ref(stamp).remove()), await attempt(p.db.ref(stamp).set({ at: 1 })), await attempt(p.db.ref(stamp).set({ at: TS }))]).toEqual(['denied', 'denied', 'denied']);
+    await signedUpAgo(p, CUP_SIGN_UP_GAP_MS - 5_000);
+    expect(await signUp(k, p)).toBe('denied');
+    await signedUpAgo(p, CUP_SIGN_UP_GAP_MS);
+    expect(await signUp(k, p)).toBe('accepted');
+    // Nobody writes somebody else's.
+    const [other] = await players('bob');
+    expect(await attempt(other.db.ref(stamp).set({ at: TS }))).toBe('denied');
+  });
+
+  it('one stamp, one sign-up: another one of the same millisecond can\'t use it too', async () => {
+    const [k, next] = [await newCup(), await newCup()];
+    const [p] = await players('alice');
+    const [first, second] = [cupSignUpUpdate(k, p.uid, TS), without(cupSignUpUpdate(next, p.uid, TS), cupStampPath(p.uid))];
+    for (let i = 0; i < 25; i += 1) {
+      // Back to back on one connection, most such pairs are handled within one millisecond.
+      expect(await Promise.all([first, second].map((update) => attempt(p.db.ref().update(update))))).toEqual(['accepted', 'denied']);
+      await s.patch({ [`cup/${k}`]: null, [cupStampPath(p.uid)]: null });
+    }
+  });
+
+  it('a game that is handed in signs its player up, until the cup\'s end, and only once', async () => {
+    const [k, p, b] = [await newCup(), await rated(s, 'alice'), await rated(s, 'bob')];
+    const [n, row] = [cupCountPath(k), cupEntryPath(k, p.uid)];
+    await others(k, 2);
+    await played(p, 1);
+    const first = await score(k, p);
+    expect(first).toMatchObject({ [row]: TS, [n]: { '.sv': { increment: 1 } } });
+    for (const part of [n, row]) expect([part, await send(p.db, without(first, part))]).toEqual([part, 'denied']);
+    expect(await send(p.db, without(first, n, row))).toBe('denied'); // as pages did before anybody could sign up
+    expect(await send(p.db, { ...first, [n]: 5 })).toBe('denied');
+    expect(await send(p.db, first)).toBe('accepted'); // no stamp: a game is no flood
+    expect([await entryOf(k, p), await counted(k)]).toEqual([expect.any(Number), 3]);
+
+    // Who is in already hands in the game alone.
+    await played(p, 2);
+    const second = await score(k, p);
+    expect(Object.keys(second)).toEqual([cupRowPath(k, p.uid), cupTopPath(k)]);
+    expect(await send(p.db, { ...second, [n]: 4 })).toBe('denied');
+    expect(await send(p.db, { ...second, [row]: TS, [n]: 4 })).toBe('denied');
+    expect(await send(p.db, second)).toBe('accepted');
+    expect(await counted(k)).toBe(3);
+
+    // The hours are over, the results still count.
+    await s.patch({ [`config/cups/${k}/to`]: Date.now() - SKEW });
+    await played(b, 1);
+    expect(await signUp(k, b)).toBe('denied');
+    expect(await handIn(k, b)).toBe('accepted');
+    expect(await counted(k)).toBe(4);
+    // Only with a game: points that were there before don't open it.
+    const c = await rated(s, 'carol');
+    await had(k, c, { p: 3, w: 1 });
+    expect(await signUp(k, c)).toBe('denied');
+    expect(await counted(k)).toBe(4);
+  });
+
+  it('who has points stays in', async () => {
+    const [k, p] = [await newCup(), await rated(s, 'alice')];
+    expect(await signUp(k, p)).toBe('accepted');
+    await played(p, 1);
+    const game = await score(k, p);
+    expect(await send(p.db, { ...game, ...cupTakeBackUpdate(k, p.uid) })).toBe('denied'); // nor with the game itself
+    expect(await send(p.db, game)).toBe('accepted');
+    expect(await takeBack(k, p)).toBe('denied');
+    await s.put(cupRowPath(k, p.uid), null); // staff took the points away
+    expect(await takeBack(k, p)).toBe('accepted');
+    expect(await counted(k)).toBe(0);
+  });
+
+  it('at the same moment: a number that somebody read before is refused, the server\'s own count takes everybody', async () => {
+    const k = await newCup();
+    const [a, b, ...more] = await players('alice', 'bob', ...Array.from({ length: 10 }, () => 'more'));
+    const byHand = async (p: Player) => ({ ...cupSignUpUpdate(k, p.uid, TS), [cupCountPath(k)]: ((await count(k)) ?? 0) + 1 });
+    const both = [await byHand(a), await byHand(b)]; // neither knows of the other
+    const answers = await Promise.all([send(a.db, both[0]), send(b.db, both[1])]);
+    expect([...answers].sort()).toEqual(['accepted', 'denied']);
+    expect(await counted(k)).toBe(1);
+    const late = answers[0] === 'denied' ? a : b;
+    expect(await send(late.db, await byHand(late))).toBe('accepted'); // it reads again
+    expect(await counted(k)).toBe(2);
+
+    expect(new Set(await Promise.all(more.map((p) => signUp(k, p))))).toEqual(new Set(['accepted']));
+    expect(await counted(k)).toBe(12);
+    // Some leave while others come.
+    const comers = await players(...Array.from({ length: 5 }, () => 'late'));
+    expect(new Set(await Promise.all([...more.slice(0, 7).map((p) => takeBack(k, p)), ...comers.map((p) => signUp(k, p))]))).toEqual(new Set(['accepted']));
+    expect(await counted(k)).toBe(10);
+  });
+
+  it('read: the number by anyone signed in, a row only by its player', async () => {
+    const k = await newCup();
+    const [p, other] = await players('alice', 'bob');
+    expect(await signUp(k, p)).toBe('accepted');
+    expect((await assertSucceeds(s.asGuest(uid('guy')).ref(cupCountPath(k)).once('value'))).val()).toBe(1);
+    await assertFails(s.anon().ref(cupCountPath(k)).once('value'));
+    await assertSucceeds(p.db.ref(cupEntryPath(k, p.uid)).once('value'));
+    await assertSucceeds(other.db.ref(cupEntryPath(k, other.uid)).once('value')); // there is none
+    for (const [who, db] of Object.entries({ 'other player': other.db, admin: await s.asAdmin(uid('boss')), nobody: s.anon() })) {
+      expect([who, await attempt(db.ref(cupEntryPath(k, p.uid)).once('value'))]).toEqual([who, 'denied']);
+      expect([who, await attempt(db.ref(`cup/${k}/in`).once('value'))]).toEqual([who, 'denied']);
+      expect([who, await attempt(db.ref(`cup/${k}/in`).orderByKey().limitToFirst(1).once('value'))]).toEqual([who, 'denied']);
+    }
   });
 });

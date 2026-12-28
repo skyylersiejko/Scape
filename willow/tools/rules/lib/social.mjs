@@ -1,7 +1,8 @@
 // Rate stamps, friends, friend requests, blocks and preferences.
 // SOCIAL.md §4.1, §4.6 and §4.7.
+import { CUP_SIGN_UP_GAP_MS, QUEUE_JOIN_GAP_MS } from '../../../src/net/contract.ts';
 import { AUTH, BUMPED, CFG_AT, DAY, IS_NOW, IS_NUMBER, NAME, NEW, NR, OLD, OTHER_FALSE, POSTER, STRING, UID, and, oneOf, or, queryLast, tern } from './expr.mjs';
-import { queueStampRules } from './lobby.mjs';
+import { stampRules } from './lobby.mjs';
 
 /**
  * rate/{uid}/{kind} = {at, d, n, x?}: the player's last act of a kind, its UTC
@@ -14,8 +15,9 @@ export function rateRules(p) {
   return {
     $uid: {
       '.read': and(AUTH, 'auth.uid === $uid'),
-      // The casual queue's stamp, which is no rate kind: lobby.mjs.
-      q: queueStampRules(),
+      // The stamps of the casual queue and of a sign-up for the cup, which are no rate kinds: lobby.mjs.
+      q: stampRules(QUEUE_JOIN_GAP_MS),
+      cup: stampRules(CUP_SIGN_UP_GAP_MS),
       $kind: {
         '.write': and(AUTH, 'auth.uid === $uid', 'newData.exists()', `$kind.matches(${oneOf(p.vocab.rateKinds)})`),
         '.validate': and(

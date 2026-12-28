@@ -112,6 +112,8 @@ describe.skipIf(!DB_HOST)(`a connection lost in a match (${PROJECT_ID})`, () => 
     await until('her page to have it', () => a.seq() === before + 1 && !a.state()!.winner);
     expect(a.head()).toEqual((await readMatch(mid)).head);
     expect(a.digestLog()).toEqual(b.digestLog());
+    // The clocks go by that time.
+    expect(a.state()).toEqual(b.state());
     expect(relay.frames.length).toBeGreaterThan(from);
 
     await playTo(a, b, before + 6, alice);

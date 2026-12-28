@@ -1,18 +1,21 @@
 // The Saturday Cup in the lobby: its tab with the clock, the player's points, the rules and the table,
-// and on the Play tab a small box that leads there. Which cup is on and what the player has comes from
-// net/cup.ts, which also hands in their games. The table, the 50 best, is followed only while the tab
-// is on screen. Its names are no links: another screen would end a search for the next game.
+// and on the Play tab a small box that leads there. Both say how many have signed up, and let the player
+// (CupSignUp.ts). Which cup is on and what the player has comes from net/cup.ts, which also hands in their
+// games. The table, the 50 best, is followed only while the tab is on screen. Its names are no links:
+// another screen would end a search for the next game.
 
 import '../../styles/cup.css';
 import { watchMissing, type Missing } from '../../net/account';
 import { configOf } from '../../net/config';
 import { CUP_BADGES, CUP_CROWN_MIN, CUP_QUERY_MAX, cupRowsPath, type ConfigCup, type CupRow } from '../../net/contract';
 import { cupOf, cupRowOf } from '../../net/cup';
+import { cupToJoin } from '../../net/cupSignUp';
 import { CUPS_FILE, CUP_CLOCK_TEXT, cupClock, cupDay, cupHours, cupsFile, followCupClock, hourText, leftText, type CupClock } from '../../ui/cup';
 import { el } from '../../ui/dom';
 import { download } from '../../ui/download';
 import { emblem, type EmblemName } from '../../ui/emblem';
 import { displayText } from '../../ui/sanitize';
+import { cupSignUp, line } from './CupSignUp';
 import { drawnFrom, type LobbyPanel, type LobbyPanelContext } from './panels';
 
 const pointsText = (n: number) => `${n} ${n === 1 ? 'point' : 'points'}`;
@@ -57,12 +60,6 @@ function mineText(mine: CupRow | null | undefined, state: CupClock['state'] | un
   return next && state === 'on' ? `${CUP_TEXT.points(mine)} ${CUP_TEXT.nextBadge(...next)}` : CUP_TEXT.points(mine);
 }
 
-/** A line that is gone while it has nothing to say. */
-function line(node: HTMLElement, text: string): void {
-  node.textContent = text;
-  node.hidden = text === '';
-}
-
 /** The table of one cup: the best first, and of several with as many points the one who had them first. */
 interface Table {
   readonly k: string;
@@ -97,6 +94,7 @@ export const cupPanel: LobbyPanel = {
       attrs: { id: 'btn-cup-play', type: 'button' },
       on: { click: () => (missing?.route ? ctx.navigate(missing.route) : ctx.openTab('play')) },
     });
+    const signUp = cupSignUp(ctx, 'cup');
     const rules = el('ul', { class: 'cup-rules' });
     const calendar = el('button', { class: 'btn-flat btn-gold', attrs: { id: 'btn-cup-calendar', type: 'button' }, on: { click: () => save() } }, CUP_TEXT.calendar);
     const saved = el('p', { attrs: { id: 'cup-saved', role: 'status' } });
@@ -106,7 +104,7 @@ export const cupPanel: LobbyPanel = {
     const table = el('table', { attrs: { id: 'cup-table', 'aria-labelledby': 'cup-table-heading' } },
       el('thead', null, el('tr', null, ['Place', 'Player', 'Won', 'Points'].map((name) => el('th', { attrs: { scope: 'col' } }, name)))), places);
     const panel = el('div', { class: 'cup', attrs: { id: 'lobby-cup' } },
-      el('div', { class: 'cup-about' }, heading, left, hours, winner, mine, play, rules, calendar, saved),
+      el('div', { class: 'cup-about' }, heading, left, hours, winner, mine, play, signUp.el, rules, calendar, saved),
       el('div', { class: 'cup-places' }, tableHeading, tableState, table));
 
     // ── The table ───────────────────────────────────────────────────────────
@@ -146,12 +144,15 @@ export const cupPanel: LobbyPanel = {
 
     // ── What stands beside it ───────────────────────────────────────────────
 
-    /** The way to a ranked game while the cup is on, or at any time to what this player still lacks for one. */
+    /**
+     * The way to a ranked game while the cup is on, or to what this player still lacks for one: that is where
+     * signing up leads, too, so with a cup to sign up for one button is enough.
+     */
     function drawPlay(): void {
       const { phase } = ctx.mm.state();
       const free = phase === 'idle' || phase === 'error'; // neither searching nor on the way to a match
       const route = missing?.route ?? null;
-      play.hidden = !free || (route === null && cupClock(cup.now, ctx.serverNow())?.state !== 'on');
+      play.hidden = !free || (route === null ? cupClock(cup.now, ctx.serverNow())?.state !== 'on' : cupToJoin(cup.now, ctx.serverNow()) !== null);
       play.textContent = route === null ? CUP_TEXT.play : missing!.text;
     }
 
@@ -189,6 +190,7 @@ export const cupPanel: LobbyPanel = {
     // The lobby calls it once everything is in its place, and whenever the tab comes or goes.
     function update(): void {
       item.update?.();
+      signUp.update?.();
       drawPlay();
       followTable(ctx.visible ? cup.now.begun?.k ?? null : null);
     }
@@ -198,35 +200,45 @@ export const cupPanel: LobbyPanel = {
       dispose() {
         for (const off of offs) off();
         followTable(null);
+        signUp.dispose();
         item.dispose();
       },
     };
   },
 };
 
-/** "The Saturday Cup is on", on the Play tab: the way to its tab. */
+/** "The Saturday Cup is on", on the Play tab, before the other small boxes: the way to its tab, and signing up. */
 export const cupTile: LobbyPanel = {
   id: 'cup-tile',
   place: 'play',
-  order: 40,
+  order: 5,
   mount(ctx: LobbyPanelContext) {
     const cup = cupOf(ctx);
-    const tile = el('button', {
-      class: 'lobby-tile is-button',
-      attrs: { id: 'btn-lobby-cup', type: 'button' },
-      on: { click: () => ctx.openTab('cup') },
-    });
-    return drawnFrom(ctx, tile, [cup], () => {
+    const lead = el('button', { class: 'cup-lead', attrs: { id: 'btn-lobby-cup', type: 'button' }, on: { click: () => ctx.openTab('cup') } });
+    const signUp = cupSignUp(ctx, 'cup-box');
+    const box = el('section', { class: 'lobby-tile', attrs: { id: 'lobby-cup-box', 'aria-labelledby': 'btn-lobby-cup' } }, lead, signUp.el);
+    const item = drawnFrom(ctx, box, [cup], () => {
       const clock = cupClock(cup.now, ctx.serverNow());
-      tile.hidden = clock === null;
+      box.hidden = clock === null;
       if (!clock) return;
       const isOn = clock.state === 'on';
-      tile.replaceChildren(
+      lead.replaceChildren(
         emblem('crown', 3),
         el('span', { class: 'lobby-tile-text' },
           el('span', { class: 'lobby-tile-title' }, isOn ? CUP_TEXT.boxOn : CUP_TEXT.box),
           el('span', { class: 'lobby-tile-note' }, isOn ? CUP_TEXT.boxOnUntil(hourText(clock.cup.to))
             : clock.state === 'next' ? cupHours(clock.cup) : CUP_TEXT.closing(hourText(clock.cup.to)))));
     });
+    return {
+      el: box,
+      update() {
+        item.update?.();
+        signUp.update?.();
+      },
+      dispose() {
+        signUp.dispose();
+        item.dispose();
+      },
+    };
   },
 };

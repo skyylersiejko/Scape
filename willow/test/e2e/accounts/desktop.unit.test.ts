@@ -18,8 +18,7 @@ let MAIN = '';
 
 beforeAll(() => {
   dir = realpathSync(mkdtempSync(join(tmpdir(), 'scape-main-')));
-  mkdirSync(join(dir, 'electron'));
-  cpSync(fileURLToPath(new URL('../../../electron/main.cjs', import.meta.url)), join(dir, 'electron', 'main.cjs'));
+  cpSync(fileURLToPath(new URL('../../../electron', import.meta.url)), join(dir, 'electron'), { recursive: true });
   mkdirSync(join(dir, 'dist', 'cards'), { recursive: true });
   writeFileSync(join(dir, 'dist', 'index.html'), '<title>Scape</title>');
   writeFileSync(join(dir, 'dist', 'cards', 'a b.png'), 'png');
@@ -79,7 +78,9 @@ async function start({ platform = 'darwin', alone = true, minimized = false, dev
       return alone;
     },
     whenReady: () => Promise.resolve(),
+    getPath: () => dir,
   });
+  const ipcMain = { handle: () => {} }; // the app's own update: test/electron
   const shell = { openExternal: (url: string) => void opened.push(url) };
   const Menu = { buildFromTemplate: (template: unknown) => template, setApplicationMenu: (menu: unknown) => menus.push(menu) };
   const protocol = {
@@ -90,7 +91,7 @@ async function start({ platform = 'darwin', alone = true, minimized = false, dev
 
   const loader = Module as unknown as { _load: (request: string, ...rest: unknown[]) => unknown };
   const load = loader._load;
-  loader._load = (request, ...rest) => (request === 'electron' ? { app, BrowserWindow, Menu, net, protocol, shell } : load.call(Module, request, ...rest));
+  loader._load = (request, ...rest) => (request === 'electron' ? { app, BrowserWindow, ipcMain, Menu, net, protocol, shell } : load.call(Module, request, ...rest));
   delete require.cache[MAIN];
   try {
     require(MAIN);

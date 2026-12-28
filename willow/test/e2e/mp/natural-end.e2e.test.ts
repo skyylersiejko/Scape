@@ -13,7 +13,7 @@ import { eventsOf, rebuild } from './replay.ts';
 /**
  * Scenario 1 of the online suite: a whole online match to a natural end,
  * through the UI of two browsers, on the production rules (database.rules.json) and the
- * production limits (maxSeq 3000; each decision inside the 30 s turn window).
+ * production limits (maxSeq 3000; each turn inside its turn clock).
  *
  * Two guests meet in the lobby (Play Online), both pick Nest of Swarm, and the Willow
  * suite's scripted player (sp/willow/policy.ts, read through its DOM probe) plays each side

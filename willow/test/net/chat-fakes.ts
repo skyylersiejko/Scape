@@ -17,7 +17,7 @@ import type { FirebaseClient } from '../../src/net/firebase';
 import { RINGS, SANCTION_FOREVER, isSlowMode, premiumPath, type Rings } from '../../src/net/social-contract';
 import { fakePresence, type FakePresence } from '../screens/lobby-fakes';
 import { FakeWorld, denied } from './account-fakes';
-import { SERVER_TS, snapshot } from './fakes';
+import { SERVER_TS, serverValue, snapshot } from './fakes';
 
 type Json = Record<string, unknown>;
 export type Updates = Json;
@@ -49,17 +49,12 @@ function updated(tree: Json, updates: Updates, now: number): Json {
     const keys = path.split('/');
     const parents: Json[] = [out];
     for (const key of keys.slice(0, -1)) parents.push((parents.at(-1)![key] ??= {}) as Json);
-    if (value === null) delete parents.at(-1)![keys.at(-1)!];
-    else parents.at(-1)![keys.at(-1)!] = stamped(value, now);
+    const [parent, last] = [parents.at(-1)!, keys.at(-1)!];
+    if (value === null) delete parent[last];
+    else parent[last] = serverValue(value, parent[last], now);
     for (let i = keys.length - 2; i >= 0; i--) if (Object.keys(parents[i + 1]).length === 0) delete parents[i][keys[i]];
   }
   return out;
-}
-
-function stamped(value: unknown, now: number): unknown {
-  if (value === SERVER_TS) return now;
-  if (value === null || typeof value !== 'object') return value;
-  return Object.fromEntries(Object.entries(value).map(([key, inner]) => [key, stamped(inner, now)]));
 }
 
 export class FakeServer {

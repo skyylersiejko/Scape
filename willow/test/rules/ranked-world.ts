@@ -26,7 +26,7 @@ import {
 } from '../../src/net/contract';
 import { rankedStakes } from '../../src/net/elo';
 import { testConfig } from '../../tools/config/lib/config.mjs';
-import { TS, V, dig, matchNode, newMid, sleep, uid, type Db, type Player, type Stage, type Suite } from './helpers';
+import { TS, V, dig, fresh, matchNode, newMid, sleep, uid, type Db, type Player, type Stage, type Suite } from './helpers';
 
 /** /config as seedConfig() writes it. */
 export const CONFIG = testConfig();
@@ -185,7 +185,7 @@ export async function endedMatch(s: Suite, o: RankedSeed & ClaimSeed = {}): Prom
   const at = Date.now() - (o.age ?? 0);
   const by = g[o.by ?? 'a'].uid;
   await s.patch({
-    [headPath(g.mid)]: { seq: 4, by, at, toAct: '', h: dig('s4'), na: 2, nb: 2, ws: at },
+    [headPath(g.mid)]: { seq: 4, by, at, toAct: '', h: dig('s4'), na: 2, nb: 2, ...fresh(at) },
     [claimPath(g.mid)]: { w: g[o.w ?? 'a'].uid, why: o.why ?? 'game', by, at, seq: 4, h: dig('s4') },
   });
   return g;

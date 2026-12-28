@@ -1,6 +1,6 @@
 // Match resilience in one call (CONTRACT.md §6.8, §6.9): the turn-deadline and
-// abandon watchers on a running OnlineMatchSession, one read model for the UI,
-// and one disposer.
+// abandon watchers on a running OnlineMatchSession, the abandon watcher's read
+// model for the UI, and one disposer.
 //
 //   const session = new OnlineMatchSession({ client, mid, uid, presence });
 //   const resilience = attachResilience(session, { client });
@@ -13,33 +13,31 @@
 // start(): the watchers follow the session's changes and act only while its
 // phase is 'playing'. The result has dispose(), so `(s) => attachResilience(s,
 // {client})` fits OnlineMatchController's attach option. While attached, these
-// watchers send every online claimTimeout (the viewer's own, early steps
-// included, and the waiting player's): no screen timer may send one too. They
-// render nothing and never disconnect anything.
+// watchers send every online claimTimeout (the viewer's own and the waiting
+// player's): no screen timer may send one too. They render nothing and never
+// disconnect anything.
 //
 // The two work together. While the abandon claim is pending, the viewer's own
-// claim that would end the match by AFK, or decline its final blow, is held
+// claim by which they would lose on time, or decline their final blow, is held
 // (deadlines.ts), so a player who stays never loses by their own timeout to an
 // opponent who left. And the abandon watcher runs first on every change, so
 // when both claims are due at once (a resume, a reconnect), claimAbandon is
 // queued ahead of the claimTimeout decided on the same head.
 import { watchAbandon, type AbandonSession, type AbandonView } from '../abandon';
-import { watchTurnDeadlines, type TurnDeadlineSession, type TurnDeadlineView } from '../deadlines';
+import { watchTurnDeadlines, type TurnDeadlineSession } from '../deadlines';
 import type { WatchOptions } from './watch';
 
 /** The OnlineMatchSession members both watchers use. */
 export type ResilienceSession = TurnDeadlineSession & AbandonSession;
 
-/** Both read models. */
 export interface ResilienceView {
-  readonly turn: TurnDeadlineView;
   readonly abandon: AbandonView;
 }
 
 export interface Resilience {
   /** The current read model. */
   view(): ResilienceView;
-  /** Called whenever either view changes (not at once: read view() first). Returns the unsubscribe function. */
+  /** Called whenever the view changes (not at once: read view() first). Returns the unsubscribe function. */
   subscribe(listener: () => void): () => void;
   /**
    * The disposer: stops both watchers (the session keeps running; dispose it
@@ -62,13 +60,8 @@ export function attachResilience(session: ResilienceSession, options: WatchOptio
   const abandon = watchAbandon(session, options);
   const turn = watchTurnDeadlines(session, abandon, options);
   return {
-    view: () => ({ turn: turn.view(), abandon: abandon.view() }),
-    subscribe(listener) {
-      const offs = [abandon.subscribe(() => listener()), turn.subscribe(() => listener())];
-      return () => {
-        for (const off of offs) off();
-      };
-    },
+    view: () => ({ abandon: abandon.view() }),
+    subscribe: (listener) => abandon.subscribe(() => listener()),
     dispose() {
       turn.dispose();
       abandon.dispose();

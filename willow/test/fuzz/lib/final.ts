@@ -1,6 +1,6 @@
 // The checks that need the whole game (not a test file): the replay of the log, the
-// same game played twice, nothing accepted after the end, and the AFK bound of a
-// player who does nothing at all.
+// same game played twice, nothing accepted after the end, and how long the game waits for
+// a player who does nothing at all.
 import type { GameState } from '../../../src/types';
 import type { GameAction } from '../../../src/game/actions/types';
 import { applyAction } from '../../../src/game/reducer';
@@ -20,7 +20,7 @@ import { abandonAt } from './play';
  */
 function checkReplay(g: FuzzGame): void {
   if (!g.online || !g.start) return;
-  const r = replay(g.start.state, g.entries, { startAt: g.start.at, limits: g.limits!, head: g.head, claim: g.claim });
+  const r = replay(g.start.state, g.entries, { limits: g.limits!, head: g.head, claim: g.claim });
   const n = g.steps.length;
   if (!r.ok || r.finding) {
     g.violate('replay', `the honest log fails its replay: ${show(r.finding)}`, r.finding?.seq ?? n);
@@ -37,7 +37,7 @@ function checkReplay(g: FuzzGame): void {
   if (JSON.stringify(r.state) !== JSON.stringify(g.state)) g.violate('replay', 'the replayed state differs from the live one', n);
   // The same log as [n, entry] pairs, in any order, replays the same.
   const shuffled = actionEntries(g.entries).reverse();
-  const r2 = replay(g.start.state, shuffled, { startAt: g.start.at, limits: g.limits! });
+  const r2 = replay(g.start.state, shuffled, { limits: g.limits! });
   if (!r2.ok || r2.seq !== n || r2.digests[n] !== r.digests[n]) g.violate('replay', 'the log as unordered pairs replays differently', n);
 }
 
@@ -96,22 +96,22 @@ function checkAfterEnd(g: FuzzGame): void {
 }
 
 /**
- * A player who does nothing at all, and whose client claims nothing, keeps the other one
- * waiting for three timeouts and no more (CONTRACT §6.8): each comes `turnMs` after the last
- * move, and the third ends the match. One more may take no strike: when the player had acted
- * in the window that was running as they stopped, and that window cut the wait short. The
- * opponent claims each timeout as soon as the rules allow, 1 ms later at most.
+ * A player who does nothing at all, and whose client claims nothing, keeps the other one waiting for so long and no
+ * more (CONTRACT §6.8). They lose with the first turn clock that runs out once they have been asked for idleMs. So
+ * before the last wait it is less than that and one grace more, for the opponent claims each timeout as soon as it
+ * counts, 1 ms later at most; and the last one takes no longer than what they had left as it began, and the grace. (A
+ * final-blow window decides itself: its waits are not in here.)
  */
 function checkIdleBound(g: FuzzGame): void {
   const idle = g.spec.idle;
   if (!g.online || !idle || idle.kind !== 'silent' || g.idleSince === null) return;
-  const { afkLimit, turnMs } = g.limits!;
+  const { idleMs, turnGraceMs } = g.limits!;
   const s = g.state;
-  if (g.idleWaited >= afkLimit * turnMs || s.endReason === 'afk') g.stats.bounds.afk += 1;
-  const bound = (afkLimit + 1) * (turnMs + 1);
-  if (g.idleWaited > bound) {
+  if (g.idleRan >= idleMs || s.endReason === 'afk') g.stats.bounds.idle += 1;
+  const bound = idleMs + g.idleLongest + 2 * (turnGraceMs + 1);
+  if (g.idleRan > bound) {
     const how = s.winner ? `ended as ${s.endReason}` : 'still runs';
-    g.violate('afk-bound', `${idle.who} did nothing from ${g.idleSince}, the game waited ${g.idleWaited} ms for it since (bound ${bound} ms), and ${how}`);
+    g.violate('idle-bound', `${idle.who} did nothing from ${g.idleSince}, their clock ran for ${g.idleRan} ms since (bound ${bound} ms), and the game ${how}`);
   }
 }
 

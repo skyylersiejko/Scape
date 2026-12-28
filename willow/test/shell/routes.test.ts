@@ -100,6 +100,10 @@ vi.mock('../../src/net/cup', async (importOriginal) => {
   const { noCup } = await import('../screens/lobby-fakes');
   return { ...(await importOriginal<typeof import('../../src/net/cup')>()), cupOf: noCup };
 });
+vi.mock('../../src/net/cupSignUp', async (importOriginal) => {
+  const { noSignUps } = await import('../screens/lobby-fakes');
+  return { ...(await importOriginal<typeof import('../../src/net/cupSignUp')>()), cupSignUpOf: noSignUps };
+});
 vi.mock('../../src/net/achievementRows', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../src/net/achievementRows')>()),
   accountAchievementsOf: ({ uid }: { uid: string }) => { state.achievementsOf.push(uid); },

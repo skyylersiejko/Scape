@@ -24,3 +24,25 @@
   .cup { grid-template-columns: minmax(0, 1fr); }
   .cup .cup-left { font-size: 20px; }
 }
+
+/* ── Signing up (CupSignUp.ts): in the tab, and in the cup's box on the Play tab ── */
+
+.cup-sign-up { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.cup-sign-up > :is(p, .gate) { flex: 1 1 100%; }
+/* The number's room doesn't depend on its words, so the button stays where it is when somebody else signs up. Beside
+   it the number takes all that is left; on a line of its own the button is as wide as the box. */
+.cup-sign-up > .cup-count { flex: 1000 1 150px; }
+.cup-sign-up > .btn-gold { flex: 1 0 auto; }
+.cup-in { display: flex; align-items: center; gap: 12px; min-height: 40px; }
+.cup .cup-sign-up { margin-top: 16px; padding: 12px 14px; background: var(--box); border: 2px solid #000; box-shadow: inset 0 0 0 2px var(--bevel); }
+.lobby-online .cup-sign-up .cup-count { font-size: 15px; line-height: 1.3; text-wrap: balance; color: var(--gold); }
+.lobby-online .cup-sign-up .cup-is-in { font-size: 14px; color: var(--sage-l); }
+.lobby-online .cup-sign-up button { width: auto; margin: 0; }
+/* The small way back: no more than a way back. */
+.lobby-online .cup-sign-up .cup-back { min-height: 36px; padding: 2px 12px; font-size: 13px; color: var(--text-dim); }
+@media (pointer: coarse) { .lobby-online .cup-sign-up .cup-back { min-height: 44px; } }
+.lobby-online .cup-sign-up .gate { padding: 0; }
+
+/* The box: what leads to the tab, and signing up under it, or beside it where there is room. */
+.lobby-online .lobby-tile .cup-lead { display: flex; flex: 1 1 220px; align-items: center; gap: 14px; min-width: 0; min-height: 44px; padding: 0; text-align: left; background: none; border: 0; box-shadow: none; }
+.lobby-tile .cup-sign-up { flex: 1 1 220px; }

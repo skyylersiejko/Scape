@@ -1,7 +1,8 @@
-const { app, BrowserWindow, Menu, net, protocol, shell } = require('electron');
+const { app, BrowserWindow, ipcMain, Menu, net, protocol, shell } = require('electron');
 const fs = require('fs');
 const path = require('path');
 const { pathToFileURL } = require('url');
+const { answerPage, createLog, createUpdates, placeOfBundle } = require('./updates.cjs');
 
 const isDev = process.env.ELECTRON_DEV === 'true';
 const VITE_DEV_URL = 'http://localhost:5173/willow/';
@@ -105,6 +106,25 @@ function createWindow() {
   }
 }
 
+/**
+ * The app's updates (updates.cjs), for the installed app only: one that was started from the source code
+ * has nothing to replace, and there is no release for Linux. Which releases they are is in the package,
+ * from package.json's "build.publish".
+ */
+function makeUpdates() {
+  const isMac = process.platform === 'darwin';
+  const isInstalled = app.isPackaged && (isMac || process.platform === 'win32');
+  return createUpdates({
+    load: isInstalled
+      ? () => ({ updater: require('electron-updater').autoUpdater, squirrel: isMac ? require('electron').autoUpdater : null })
+      : null,
+    place: () => (isMac ? placeOfBundle(path.join(process.execPath, '..', '..', '..')) : 'here'),
+    tell: (state) => BrowserWindow.getAllWindows().forEach((win) => win.webContents.send('update:changed', state)),
+    quit: () => app.quit(),
+    log: createLog(path.join(app.getPath('userData'), 'updates.log')),
+  });
+}
+
 function openWindow() {
   const [win] = BrowserWindow.getAllWindows();
   if (!win) {
@@ -130,13 +150,19 @@ if (!app.requestSingleInstanceLock()) {
 
   app.on('second-instance', openWindow);
 
+  const updates = makeUpdates();
+  answerPage(ipcMain, updates, isOwn);
+
   app.whenReady().then(() => {
     protocol.handle(SCHEME, serveGame);
     createWindow();
+    updates.start();
   });
 
   app.on('window-all-closed', () => {
-    app.quit();
+    // A restart for an update closes the window first, and then the app: quitting here as well could
+    // come before it, and the app would not open again.
+    if (!updates.isRestarting()) app.quit();
   });
 
   app.on('activate', () => {

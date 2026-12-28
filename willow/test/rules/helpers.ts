@@ -225,6 +225,11 @@ export interface MatchSeed {
   toAct?: string;
 }
 
+/** What a head says about the clocks (CONTRACT.md §4.7): the two last waits began at ws and pw, the ones before took ta and tb. */
+export interface Times { ws: number; pw: number; ta: number; tb: number }
+/** The clocks of a head whose first wait began at `at`: nobody has been asked before. */
+export const fresh = (at: number): Times => ({ ws: at, pw: at, ta: 0, tb: 0 });
+
 /** A match node in the given stage, as the owner seeds it. */
 export function matchNode(s: MatchSeed): Record<string, any> {
   const now = Date.now();
@@ -242,7 +247,7 @@ export function matchNode(s: MatchSeed): Record<string, any> {
     setup.anc = { [s.a]: { d: ANC_A, at: at('picked') }, [s.b]: { d: ANC_B, at: at('picked') } };
   }
   if (Object.keys(setup).length) node.setup = setup;
-  if (upTo('started')) node.head = { seq: 0, by: s.a, at: at('started'), toAct: s.toAct ?? s.a, h: dig('start'), na: 0, nb: 0, ws: at('started') };
+  if (upTo('started')) node.head = { seq: 0, by: s.a, at: at('started'), toAct: s.toAct ?? s.a, h: dig('start'), na: 0, nb: 0, ...fresh(at('started')) };
   if (s.presence) {
     node.presence = {};
     for (const who of ['a', 'b'] as const) {
@@ -251,6 +256,12 @@ export function matchNode(s: MatchSeed): Record<string, any> {
     }
   }
   return node;
+}
+
+/** When the later of the two picks was made: the first wait begins with it. Undefined while nobody has picked. */
+export async function laterPick(suite: Suite, mid: string): Promise<number | undefined> {
+  const picks: Array<{ at: number }> = Object.values((await suite.get(`matches/${mid}/setup/anc`)) ?? {});
+  return picks.length ? Math.max(...picks.map((p) => p.at)) : undefined;
 }
 
 /** Seeds matches/{mid} (and the active locks) through the owner. */
@@ -279,17 +290,27 @@ export interface MoveOpts {
   na?: unknown;
   nb?: unknown;
   ws?: unknown;
+  pw?: unknown;
+  ta?: unknown;
+  tb?: unknown;
 }
+
+const COUNTERS = ['na', 'nb', 'ws', 'pw', 'ta', 'tb'] as const;
 
 /** The writer's seat, or a counter of the head: move() doesn't know the match it goes into, so upd() works it out. */
 class Open {
-  constructor(readonly mid: string, readonly by: string, readonly toAct: string, readonly field: 'seat' | 'na' | 'nb' | 'ws') {}
+  constructor(readonly mid: string, readonly by: string, readonly toAct: string, readonly field: 'seat' | (typeof COUNTERS)[number]) {}
   /** Worked out from the match as it is stored (CONTRACT.md §4.7, §4.8). */
   from({ meta, head }: { meta: { a: string; b: string }; head?: Record<string, any> }): unknown {
-    if (this.field === 'seat') return this.by === meta.a ? 'a' : 'b';
-    const old = head ?? { na: 0, nb: 0 };
-    if (this.field === 'ws') return this.toAct === old.toAct ? old.ws : TS;
-    return old[this.field] + (this.by === (this.field === 'na' ? meta.a : meta.b) ? 1 : 0);
+    const { field } = this;
+    if (field === 'seat') return this.by === meta.a ? 'a' : 'b';
+    const old = head ?? { na: 0, nb: 0, ...fresh(0) };
+    if (field === 'na' || field === 'nb') return old[field] + (this.by === (field === 'na' ? meta.a : meta.b) ? 1 : 0);
+    if (this.toAct === old.toAct) return old[field]; // the wait goes on
+    if (field === 'ws') return TS;
+    if (field === 'pw') return old.ws;
+    // Whoever is asked now had their last wait from pw to ws.
+    return old[field] + (this.toAct === (field === 'ta' ? meta.a : meta.b) ? old.ws - old.pw : 0);
   }
 }
 
@@ -316,7 +337,7 @@ export function move(mid: string, seq: number, by: string, toAct: string, o: Mov
       at: o.headAt ?? o.at ?? TS,
       toAct,
       h: o.headH ?? h,
-      ...Object.fromEntries((['na', 'nb', 'ws'] as const).map((f) => [f, o[f] === undefined ? open(f) : o[f]])),
+      ...Object.fromEntries(COUNTERS.map((f) => [f, o[f] === undefined ? open(f) : o[f]])),
     },
   };
   if (o.claim) out[`matches/${mid}/result/claim`] = o.claim;

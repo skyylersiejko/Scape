@@ -3,11 +3,15 @@
 // mover writes that head; a peer that was offline (a reload, a reconnect) never
 // sees the heads in between. So replay checks every entry's writer against
 // toActOf of the state before it, with the rules' exceptions (§4.7 rules 2-4):
-// concede, claimAbandon, and the waiting player's claimTimeout at least turnMs
-// after the previous entry (for entry 1, after the later Ancient pick).
+// concede, claimAbandon, and the waiting player's claimTimeout at least
+// turnGraceMs after the pending player's deadline (§6.8). Of that deadline the
+// rules know the game clock alone (game-clock.test.ts runs them beside the replay).
+// And it takes no move of the pending player once the same grace after the end of
+// their game clock is over.
 import { describe, expect, it } from 'vitest';
 import type { GameState } from '../../../src/types';
 import type { Uid } from '../../../src/game/actions/types';
+import { ADDED } from '../../../src/game/clock';
 import { applyAction } from '../../../src/game/reducer';
 import { getPending } from '../../../src/game/pending';
 import { getPlayerState } from '../../../src/game/engine';
@@ -16,74 +20,127 @@ import { applyEntry, checkTip, checkTurn, replay } from '../../../src/match/onli
 import { prepareMove, stateDigest, toActOf } from '../../../src/match/online/moves';
 import type { AppliedMove } from '../../../src/match/online/types';
 import { seatOf } from '../../lib/log';
-import { P1, P2, T0 as RT0, baseState, cid } from '../../reducer/fixtures';
-import { Match, honestStep } from './turn-driver';
+import { P1, P2, T0 as RT0, baseState, cid, waiting } from '../../reducer/fixtures';
+import { Match, T0, honestStep } from './turn-driver';
 
 const SEED = '00000000000000000000000000000000';
-const TURN = LIMITS.turnMs;
+const GRACE = LIMITS.turnGraceMs;
+const CLAIM = { t: 'claimTimeout' } as const;
 const other = (s: GameState, uid: Uid): Uid => (uid === s.player1 ? s.player2 : s.player1);
 /** Three cards of `uid`'s hand for a new one: a move that the reducer alone would take from either player at any time. */
 const threeForOne = (s: GameState, uid: Uid) => ({ t: 'discardThree', cardIds: getPlayerState(s, uid).hand.slice(0, 3).map(c => c.id) });
 const replayOf = (m: Match, extra: { head?: MatchHead; upTo?: number } = {}) =>
-  replay(m.s0, m.log, { startAt: m.startAt, limits: LIMITS, head: m.head, ...extra });
+  replay(m.s0, m.log, { limits: LIMITS, head: m.head, ...extra });
+/** What the turn check says of a claim that comes `late` ms after the deadline of `asked`. */
+const tooEarly = (by: Uid, late: number, asked: Uid) =>
+  `claimTimeout by ${by}, ${late} ms after ${asked}'s deadline; the waiting player needs ${GRACE} ms`;
 
 describe('checkTurn', () => {
-  // P1's main phase: P1 is to act, P2 waits.
-  const s = baseState();
-  const clock = { prevAt: 1_000, turnMs: TURN };
-  const move = (by: Uid, t: string, at = 2_000): AppliedMove =>
+  // P1's main phase: P1 is to act since RT0, P2 waits.
+  const s = waiting(baseState());
+  const move = (by: Uid, t: string, at = RT0 + 1_000): AppliedMove =>
     ({ seq: 7, by, action: { t } as AppliedMove['action'], at });
 
   it('passes any action of the player who is to act, and concede and claimAbandon from either player', () => {
     for (const t of ['endTurn', 'useAncient', 'claimTimeout', 'concede', 'claimAbandon']) {
-      expect(checkTurn(s, move(P1, t), clock), t).toBeNull();
+      expect(checkTurn(s, move(P1, t), LIMITS), t).toBeNull();
     }
-    expect(checkTurn(s, move(P2, 'concede'), clock)).toBeNull();
-    expect(checkTurn(s, move(P2, 'claimAbandon'), clock)).toBeNull();
+    expect(checkTurn(s, move(P2, 'concede'), LIMITS)).toBeNull();
+    expect(checkTurn(s, move(P2, 'claimAbandon'), LIMITS)).toBeNull();
   });
 
   it('finds any other action of the waiting player (toAct)', () => {
     for (const t of ['useAncient', 'sacrificeLandscape', 'discardThree', 'ritualAdd', 'ritualRemove', 'reselectAncient', 'passPriority', 'endTurn']) {
-      expect(checkTurn(s, move(P2, t), clock), t).toEqual({ seq: 7, why: 'toAct', detail: `${t} by ${P2}, but ${P1} is to act` });
+      for (const at of [RT0 + 1_000, s.deadline!.at + GRACE]) {
+        expect(checkTurn(s, move(P2, t, at), LIMITS), t).toEqual({ seq: 7, why: 'toAct', detail: `${t} by ${P2}, but ${P1} is to act` });
+      }
     }
   });
 
-  it('passes the waiting player\'s claimTimeout from turnMs after the previous entry, not 1 ms before', () => {
-    expect(checkTurn(s, move(P2, 'claimTimeout', clock.prevAt + TURN), clock)).toBeNull();
-    expect(checkTurn(s, move(P2, 'claimTimeout', clock.prevAt + TURN + 60_000), clock)).toBeNull();
-    expect(checkTurn(s, move(P2, 'claimTimeout', clock.prevAt + TURN - 1), clock)).toMatchObject({ seq: 7, why: 'toAct' });
-    expect(checkTurn(s, move(P2, 'claimTimeout', clock.prevAt + 30_000), clock)?.detail).toMatch(/30000 ms/);
+  it('passes the waiting player\'s claimTimeout from turnGraceMs after the deadline, not 1 ms before', () => {
+    const { at } = s.deadline!;
+    expect(at).toBe(RT0 + LIMITS.clockDelayMs + LIMITS.turnClockMs);
+    for (const late of [GRACE, GRACE + 1, GRACE + 60_000]) {
+      expect(checkTurn(s, move(P2, 'claimTimeout', at + late), LIMITS), `${late}`).toBeNull();
+    }
+    for (const late of [GRACE - 1, 1, 0, -1, RT0 + GRACE - at]) {
+      expect(checkTurn(s, move(P2, 'claimTimeout', at + late), LIMITS)).toEqual({ seq: 7, why: 'toAct', detail: tooEarly(P2, late, P1) });
+    }
+  });
+
+  it('passes the pending player\'s own claimTimeout at any time', () => {
+    for (const at of [RT0, RT0 + 1, s.deadline!.at - 1, s.deadline!.at, s.deadline!.at + GRACE - 1, s.deadline!.at + 3_600_000]) {
+      expect(checkTurn(s, move(P1, 'claimTimeout', at), LIMITS), `${at}`).toBeNull();
+    }
+  });
+
+  it('measures a claim against somebody with nothing left from the moment they were asked', () => {
+    const spent = waiting(baseState(), RT0, { [P1]: { used: LIMITS.turnClockMs } });
+    expect(spent.deadline).toMatchObject({ at: RT0, since: RT0 });
+    expect(checkTurn(spent, move(P2, 'claimTimeout', RT0 + GRACE - 1), LIMITS)?.detail).toBe(tooEarly(P2, GRACE - 1, P1));
+    expect(checkTurn(spent, move(P2, 'claimTimeout', RT0 + GRACE), LIMITS)).toBeNull();
+  });
+
+  it('gives no new grace to a player whose game clock was over when they were asked', () => {
+    const past = (ms: number) => waiting(baseState(), RT0, { [P1]: { game: LIMITS.gameClockMs + ms } });
+    expect(checkTurn(past(5_000), move(P2, 'claimTimeout', RT0 + GRACE - 5_001), LIMITS)?.detail).toBe(tooEarly(P2, GRACE - 1, P1));
+    expect(checkTurn(past(5_000), move(P2, 'claimTimeout', RT0 + GRACE - 5_000), LIMITS)).toBeNull();
+    expect(checkTurn(past(GRACE - 1), move(P2, 'claimTimeout', RT0), LIMITS)?.detail).toBe(tooEarly(P2, GRACE - 1, P1));
+    expect(checkTurn(past(GRACE), move(P2, 'claimTimeout', RT0), LIMITS)).toBeNull();
+  });
+
+  it('takes the pending player\'s moves until turnGraceMs after the end of their game clock, their own claimTimeout at any time', () => {
+    const over = RT0 + LIMITS.gameClockMs;
+    const low = waiting(baseState(), RT0, { [P1]: { game: LIMITS.gameClockMs - 5_000 } });
+    for (const [state, end] of [[s, over], [low, RT0 + 5_000]] as const) {
+      expect(checkTurn(state, move(P1, 'endTurn', end + GRACE - 1), LIMITS)).toBeNull();
+      expect(checkTurn(state, move(P1, 'endTurn', end + GRACE), LIMITS))
+        .toEqual({ seq: 7, why: 'toAct', detail: `endTurn by ${P1}, ${GRACE} ms after the end of their game clock` });
+      for (const t of ['claimTimeout', 'concede']) expect(checkTurn(state, move(P1, t, end + GRACE), LIMITS), t).toBeNull();
+      for (const [by, t] of [[P2, 'claimTimeout'], [P2, 'claimAbandon'], [P2, 'concede']] as const) {
+        expect(checkTurn(state, move(by, t, end + GRACE), LIMITS), t).toBeNull();
+      }
+    }
+    // A game without clocks has no end of one.
+    const { clocks: _clocks, ...none } = s;
+    expect(checkTurn(none as GameState, move(P1, 'endTurn', over + 3_600_000), LIMITS)).toBeNull();
+  });
+
+  it('finds every claim of the waiting player where no deadline runs', () => {
+    expect(checkTurn({ ...s, deadline: null }, move(P2, 'claimTimeout', RT0 + 3_600_000), LIMITS)).toMatchObject({ seq: 7, why: 'toAct' });
   });
 
   it('leaves an entry after the end of the game to applyAction', () => {
-    expect(checkTurn({ ...s, winner: P1 }, move(P2, 'endTurn'), clock)).toBeNull();
     const ended = { ...s, winner: P1 };
-    const entry = { by: 'b', a: '{"t":"endTurn"}', at: 2_000, h: 'abc' };
-    const r = applyEntry(ended, 1, entry, clock);
+    expect(checkTurn(ended, move(P2, 'endTurn'), LIMITS)).toBeNull();
+    const entry = { by: 'b', a: '{"t":"endTurn"}', at: RT0 + 1_000, h: 'abc' };
+    const r = applyEntry(ended, 1, entry, LIMITS);
     expect(r.ok ? null : r.finding).toMatchObject({ seq: 1, why: 'illegal' });
   });
 });
 
 describe('replay: honest logs pass the turn check', () => {
-  it('the waiting player\'s claimTimeout at turnMs, and later; the pending player\'s own at once; then a concede by the waiting player', () => {
+  it('the waiting player\'s claimTimeout the grace after the deadline, and later; the pending player\'s own at once; then a concede by the waiting player', () => {
     const m = new Match(SEED);
     const x = toActOf(m.state) as Uid;
     const y = other(m.state, x);
-    m.write(y, { t: 'claimTimeout' }, undefined, TURN); // entry 1: measured from the later pick
+    expect(m.untilClaim()).toBe(LIMITS.clockDelayMs + LIMITS.turnClockMs + GRACE); // entry 1: from the later pick
+    m.write(y, CLAIM, undefined, m.untilClaim());
     expect(toActOf(m.state)).toBe(y); // the default is x's pass
     honestStep(m);
     expect(toActOf(m.state)).toBe(x);
-    m.write(y, { t: 'claimTimeout' }, undefined, TURN + 5_000);
+    expect(m.untilClaim()).toBe(GRACE); // nothing is left of x's turn clock
+    m.write(y, CLAIM, undefined, m.untilClaim() + 5_000);
     honestStep(m);
     expect(m.state.timeouts?.[x]).toBe(2);
-    honestStep(m); // x is back: a third timeout in a row would lose
+    honestStep(m); // x is back
     expect(m.state.timeouts?.[x]).toBe(0);
-    m.write(toActOf(m.state) as Uid, { t: 'claimTimeout' }, undefined, 1); // the pending player's own default, at any time
+    m.write(toActOf(m.state) as Uid, CLAIM, undefined, 1); // the pending player's own default, at any time
     honestStep(m);
     honestStep(m);
-    const waiting = other(m.state, toActOf(m.state) as Uid);
-    m.write(waiting, { t: 'concede' }, undefined, 1);
-    expect(m.state.winner).toBe(other(m.state, waiting));
+    const last = other(m.state, toActOf(m.state) as Uid);
+    m.write(last, { t: 'concede' }, undefined, 1);
+    expect(m.state.winner).toBe(other(m.state, last));
     const r = replayOf(m);
     expect(r.finding).toBeNull();
     expect(r.seq).toBe(m.seq);
@@ -113,6 +170,36 @@ describe('replay: honest logs pass the turn check', () => {
   });
 });
 
+describe('replay: claims that come too soon, which the rules can\'t tell', () => {
+  it('one while the turn clock still runs: the rules know only that the last entry is the grace old', () => {
+    const m = new Match(SEED);
+    const x = toActOf(m.state) as Uid;
+    const y = other(m.state, x);
+    const { at } = m.state.deadline!;
+    // For y's own client the time is over: it was changed, or its clock is wrong.
+    expect(m.tryWrite(y, CLAIM, undefined, GRACE - 1, at)).toBe('rules: permission denied');
+    expect(m.tryWrite(y, CLAIM, undefined, GRACE, at)).toBeNull();
+    const r = replayOf(m);
+    expect(r).toMatchObject({ ok: false, seq: 0, finding: { seq: 1, why: 'toAct' } });
+    expect(r.finding?.detail).toBe(tooEarly(y, m.now - at, x));
+  });
+
+  it('one as soon as the time is up: until the grace is over it is the pending player\'s own', () => {
+    const m = new Match(SEED);
+    const x = toActOf(m.state) as Uid;
+    m.write(x, { t: 'endTurn' });
+    const y = toActOf(m.state) as Uid;
+    const wait = m.state.deadline!.at - m.now;
+    // The turn went past its second play phase, whose time y gets all the same.
+    expect(wait).toBe(LIMITS.clockDelayMs + LIMITS.answerClockMs + ADDED.second * 1_000);
+    m.write(x, CLAIM, undefined, wait); // the reducer takes it too: the deadline has passed
+    expect(m.state.timeouts?.[y]).toBe(1);
+    const r = replayOf(m);
+    expect(r).toMatchObject({ ok: false, seq: 1, finding: { seq: 2, why: 'toAct' } });
+    expect(r.finding?.detail).toBe(tooEarly(x, 0, y));
+  });
+});
+
 describe('replay: entries the rules took only under a false head.toAct', () => {
   it('a forged log is found at its first out-of-turn entry (toAct), whatever the later heads say', () => {
     const m = new Match(SEED);
@@ -128,19 +215,16 @@ describe('replay: entries the rules took only under a false head.toAct', () => {
     expect(r.state).toEqual(m.states[1]);
   });
 
-  it('the waiting player\'s claimTimeout before turnMs is found, also once the engine deadline has passed', () => {
+  it('a claimTimeout right after the hand-over is found: under the lie the rules take the waiting player\'s claim at any time', () => {
     const m = new Match(SEED);
     const x = toActOf(m.state) as Uid;
     m.write(x, { t: 'endTurn' }, x);
     const y = toActOf(m.state) as Uid;
-    const engineWait = m.state.deadline!.at - m.now;
-    expect(engineWait).toBe(LIMITS.turnShownMs);
-    // The reducer accepts it (the engine deadline passed); the rules took it under the lie.
-    m.write(x, { t: 'claimTimeout' }, x, engineWait);
-    expect(m.state.timeouts?.[y]).toBe(1);
+    const { at } = m.state.deadline!;
+    expect(m.tryWrite(x, CLAIM, x, 1, at)).toBeNull();
     const r = replayOf(m);
     expect(r).toMatchObject({ ok: false, seq: 1, finding: { seq: 2, why: 'toAct' } });
-    expect(r.finding?.detail).toMatch(new RegExp(`${engineWait} ms after the previous entry`));
+    expect(r.finding?.detail).toBe(tooEarly(x, m.now - at, y));
   });
 
   it('entry 1 is measured from the later Ancient pick: a claim under a false start marker is found', () => {
@@ -148,23 +232,25 @@ describe('replay: entries the rules took only under a false head.toAct', () => {
     const x = toActOf(m.state) as Uid;
     const y = other(m.state, x);
     m.head = { ...m.head, toAct: y }; // the start marker lies (a late joiner cannot see it once entry 1 overwrote it)
-    m.write(y, { t: 'claimTimeout' }, undefined, LIMITS.turnShownMs);
+    m.write(y, CLAIM, undefined, m.state.deadline!.at - m.now);
     expect(replayOf(m).finding).toMatchObject({ seq: 1, why: 'toAct' });
-    // A turnMs later the same claim is honest.
+    // The grace later the same claim is honest.
     const honest = new Match(SEED);
-    honest.write(y, { t: 'claimTimeout' }, undefined, TURN);
+    honest.write(y, CLAIM, undefined, honest.untilClaim());
     expect(replayOf(honest).finding).toBeNull();
-    expect(replay(honest.s0, honest.log, { startAt: honest.startAt + 1 }).finding).toMatchObject({ seq: 1, why: 'toAct' });
+    // Had the later pick come a millisecond later, it would be a millisecond early.
+    expect(replay(new Match(SEED, T0 + 6_001).s0, honest.log).finding).toMatchObject({ seq: 1, why: 'toAct', detail: tooEarly(y, GRACE - 1, x) });
   });
 
-  it('applyEntry measures from the clock it is given', () => {
+  it('applyEntry measures with the entry\'s own time and the grace it is given', () => {
     const m = new Match(SEED);
     const x = toActOf(m.state) as Uid;
-    m.write(other(m.state, x), { t: 'claimTimeout' }, undefined, TURN);
+    m.write(other(m.state, x), CLAIM, undefined, m.untilClaim());
     const e1 = m.log[actionKey(1)];
-    expect(applyEntry(m.s0, 1, e1, { prevAt: m.startAt, turnMs: TURN }).ok).toBe(true);
-    const early = applyEntry(m.s0, 1, e1, { prevAt: m.startAt + 1, turnMs: TURN });
-    expect(early.ok ? null : early.finding).toMatchObject({ seq: 1, why: 'toAct' });
+    expect(applyEntry(m.s0, 1, e1, LIMITS).ok).toBe(true);
+    for (const early of [applyEntry(m.s0, 1, { ...e1, at: e1.at - 1 }, LIMITS), applyEntry(m.s0, 1, e1, { turnGraceMs: GRACE + 1 })]) {
+      expect(early.ok ? null : early.finding).toMatchObject({ seq: 1, why: 'toAct' });
+    }
   });
 });
 
@@ -173,10 +259,9 @@ describe('replay: entries the rules took only under a false head.toAct', () => {
 // start state is P1's play1.
 describe('engine review: a false intermediate toAct (verify-determinism-1)', () => {
   const MID = '-Nabcdefghijklmnopqr';
-  const start = baseState({ seq: 2 });
+  const start = waiting(baseState({ seq: 2 }), RT0 - 1);
   const ignite = { t: 'playCard', cardId: cid(P1, 'ign1'), target: 'opponent' };
   const pass = { t: 'passPriority' };
-  const startAt = RT0 - 1;
 
   /** Entries as clients write them (prepareMove); `forged` ones as a modified client, past the reducer. */
   function build(moves: Array<[Uid, unknown, number, 'forged'?]>): { log: Record<string, unknown>; states: GameState[] } {
@@ -218,22 +303,26 @@ describe('engine review: a false intermediate toAct (verify-determinism-1)', () 
     ]);
     expect(cheat.states[5].log.some(l => l.includes('TWO FOR A CARD'))).toBe(true);
     // The rejoining peer sees only the tip head, which tells the truth.
-    const head = { seq: 5, by: P1, at: RT0 + 800, toAct: toActOf(cheat.states[5]), h: stateDigest(cheat.states[5]), na: 5, nb: 0, ws: RT0 + 200 };
-    const r = replay(start, cheat.log, { startAt, head });
-    expect(r).toMatchObject({ ok: false, seq: 2, finding: { seq: 3, why: 'toAct' } });
+    const head: MatchHead = {
+      seq: 5, by: P1, at: RT0 + 800, toAct: toActOf(cheat.states[5]), h: stateDigest(cheat.states[5]), na: 5, nb: 0, ws: RT0 + 200, pw: RT0 - 1, ta: 0, tb: 0,
+    };
+    expect(replay(start, cheat.log, { head })).toMatchObject({ ok: false, seq: 2, finding: { seq: 3, why: 'toAct' } });
   });
 
-  it('P1\'s claimTimeout 30 s after its pass over its own Ignite is found: the rules need turnMs (45 s) from the waiting player', () => {
-    const t = build([[P1, ignite, RT0], [P1, pass, RT0 + 1_000], [P1, { t: 'claimTimeout' }, RT0 + 1_000 + 30_000]]);
-    expect(t.states[3].timeouts?.[P2]).toBe(1); // the reducer took it: the engine deadline had passed
-    expect(replay(start, t.log, { startAt }).finding).toMatchObject({ seq: 3, why: 'toAct' });
+  // P2 has its whole turn clock for the answer to P1's Ignite.
+  const passed = RT0 + 1_000;
+  const deadline = passed + LIMITS.clockDelayMs + LIMITS.answerClockMs;
+
+  it('P1\'s claimTimeout at P2\'s deadline, after its pass over its own Ignite, is found: the waiting player needs the grace', () => {
+    const t = build([[P1, ignite, RT0], [P1, pass, passed], [P1, CLAIM, deadline]]);
+    expect(t.states[3].timeouts?.[P2]).toBe(1); // the reducer took it: the deadline had passed
+    expect(replay(start, t.log).finding).toMatchObject({ seq: 3, why: 'toAct', detail: tooEarly(P1, 0, P2) });
   });
 
-  it('the same claim at turnMs replays clean', () => {
-    const honest = build([[P1, ignite, RT0], [P1, pass, RT0 + 1_000], [P1, { t: 'claimTimeout' }, RT0 + 1_000 + LIMITS.turnMs]]);
+  it('the same claim the grace later replays clean', () => {
+    const honest = build([[P1, ignite, RT0], [P1, pass, passed], [P1, CLAIM, deadline + GRACE]]);
     expect(honest.states[3].timeouts?.[P2]).toBe(1);
-    const r = replay(start, honest.log, { startAt });
-    expect(r).toMatchObject({ ok: true, seq: 3, finding: null });
+    expect(replay(start, honest.log)).toMatchObject({ ok: true, seq: 3, finding: null });
   });
 });
 
@@ -308,17 +397,18 @@ describe('engine review: out-of-turn actions under a lying head.toAct (verify-au
   it('a connected peer still catches the lying head at once (the live session checks each head at its seq)', () => {
     const sc = reachScenario();
     const lyingSeq = handOverLying(sc);
-    expect(checkTip(sc.m.states[lyingSeq], lyingSeq, sc.m.heads[lyingSeq])).toMatchObject({ seq: lyingSeq, why: 'toAct' });
+    const stored = sc.m.heads[lyingSeq];
+    const own = { ...stored, toAct: toActOf(sc.m.states[lyingSeq]) };
+    expect(checkTip(own, stored)).toMatchObject({ seq: lyingSeq, why: 'toAct' });
+    expect(checkTip(own, own)).toBeNull();
   });
 
-  it('CONTRACT §6.6: C\'s claims of H\'s timeouts at the engine deadline, before the rules\' turnMs, are found', () => {
+  it('CONTRACT §6.6: C\'s claim of H\'s timeout as soon as H\'s time is up, before the grace is over, is found', () => {
     const sc = reachScenario();
     const lyingSeq = handOverLying(sc);
     const { m, C, H } = sc;
-    const wait = m.state.deadline!.at - m.now;
-    expect(wait).toBeLessThan(LIMITS.turnMs);
-    m.write(C, { t: 'claimTimeout' }, C, wait); // the reducer takes it; the rules take it under the lie
+    m.write(C, CLAIM, C, m.state.deadline!.at - m.now);
     expect(getPending(m.state)?.actors).toEqual([H]);
-    expect(replayOf(m).finding).toMatchObject({ seq: lyingSeq + 1, why: 'toAct' });
+    expect(replayOf(m).finding).toMatchObject({ seq: lyingSeq + 1, why: 'toAct', detail: tooEarly(C, 0, H) });
   });
 });

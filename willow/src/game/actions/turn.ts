@@ -2,7 +2,8 @@
 // against a player who went away.
 import type { GameState, PendingKind } from '../../types';
 import { addLog, freshRound, getOpponentState, getPlayerState } from '../engine';
-import { deadlineMatches, getPending, timedOut, timeoutCountsTowardAfk } from '../pending';
+import { timeUp } from '../clock';
+import { deadlineMatches, getPending, isMissed, opponentOf } from '../pending';
 import { nextStep, passed } from './priority';
 import { illegal, isIllegal, type ActionHandler, type Dispatch, type HandlerResult, type HandlerTable, type Uid } from './types';
 
@@ -82,9 +83,8 @@ function applyDefault(state: GameState, kind: PendingKind, idle: Uid, dispatch: 
 
 /**
  * A player whom the game waits for may claim their own timeout at any time (their own clock ran
- * out); anyone else once `ctx.now` reaches the stored deadline. What their default is happens as
- * if they had done it, and it may count toward losing by absence (timeoutCountsTowardAfk). That
- * loss itself, and the deadline that follows, are the reducer's.
+ * out); anyone else once `ctx.now` reaches the stored deadline. They lose on time (clock.ts, timeUp),
+ * or what their default is happens as if they had done it. The deadline that follows is the reducer's.
  */
 const claimTimeout: ActionHandler<'claimTimeout'> = (state, actor, _action, ctx, dispatch) => {
   const pending = getPending(state);
@@ -96,10 +96,12 @@ const claimTimeout: ActionHandler<'claimTimeout'> = (state, actor, _action, ctx,
     if (!(ctx.now >= deadline.at)) return illegal('the deadline has not passed');
   }
   // Every kind but pregame has exactly one idle player.
+  const up = timeUp(state, ctx.online);
+  if (up !== 'answer') return { ...state, winner: opponentOf(state, pending.actors[0]), endReason: up };
   const result = applyDefault(state, pending.kind, pending.actors[0], dispatch);
   if (isIllegal(result)) return illegal(`timeout default refused: ${result.illegal}`);
   if (result === state) return illegal('the timeout default changed nothing');
-  return timedOut(timeoutCountsTowardAfk(state, pending, ctx.online) ? countTimeouts(result, pending.actors) : result);
+  return isMissed(pending.kind) ? countTimeouts(result, pending.actors) : result;
 };
 
 /** Online only: the player who is there claims the win. That the other one is away, the database's rules check. */

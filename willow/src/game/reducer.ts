@@ -5,10 +5,8 @@ import type { GameState } from '../types';
 import type { GameEvent } from './events';
 import { freshRound, ritualMessages } from './engine';
 import { finalBlowRefusal } from './finalBlow';
-import {
-  computeDeadline, deadlineMatches, finalBlowStriker, gameConfig, getPending, isStarted, opponentOf, owedChoice,
-  PENDING_RULES, type Pending,
-} from './pending';
+import { withClocks } from './clock';
+import { deadlineMatches, getPending, isStarted, owedChoice, type Pending } from './pending';
 import { HANDLERS } from './actions/registry';
 import { parseAction } from './actions/parse';
 import {
@@ -117,7 +115,6 @@ function reduce(table: HandlerTable, state: GameState, actor: Uid, raw: unknown,
   if (!NOT_VOLUNTARY.has(action.t) && (next.timeouts?.[actor] ?? 0) !== 0) {
     next = { ...next, timeouts: { ...next.timeouts, [actor]: 0 } };
   }
-  if (action.t === 'claimTimeout') next = afkForfeit(next, pendingBefore, ctx);
   // Whoever does anything but pass begins a new round of passes. Priority stays where the move left it.
   if (!PASSES.has(action.t)) next = freshRound(next, next.priorityPlayer);
 
@@ -139,35 +136,22 @@ function isPlayableState(state: unknown): state is GameState {
 const seqOf = (state: GameState) => (typeof state.seq === 'number' && Number.isFinite(state.seq) ? state.seq : 0);
 
 /**
- * Online only: the claim that brings an idle player to `cfg.afkLimit` timeouts makes the
- * other player the winner. Not while a final-blow window is open: the window decides,
- * also one that the claimed timeout's default just opened.
- */
-function afkForfeit(state: GameState, pendingBefore: Pending | null, ctx: ApplyCtx): GameState {
-  if (!ctx.online || !pendingBefore || state.winner || state.aborted || finalBlowStriker(state)) return state;
-  if (!PENDING_RULES[pendingBefore.kind].countsTowardAfk) return state;
-  const limit = gameConfig(state).afkLimit;
-  if (!(limit > 0)) return state;
-  const idle = pendingBefore.actors.find(uid => (state.timeouts?.[uid] ?? 0) >= limit);
-  return idle === undefined ? state : { ...state, winner: opponentOf(state, idle), endReason: 'afk' };
-}
-
-/**
  * Recompute the deadline only when the pending kind or actors changed, or the
  * pending actor acted (a claimed timeout counts: the default acted for them).
  * Otherwise the running deadline stands, so the other player's any-time actions
- * cannot extend it. Null once the game is over.
+ * cannot extend it. Null once the game is over. Online the players' clocks go on
+ * with it, the last wait of the game included (clock.ts).
  */
 function withDeadline(
   prev: GameState, next: GameState, actor: Uid, t: ActionType, pendingBefore: Pending | null, ctx: ApplyCtx,
 ): GameState {
   const pendingAfter = getPending(next);
-  if (!pendingAfter) return next.deadline == null ? next : { ...next, deadline: null };
+  if (!pendingAfter && !next.clocks) return next.deadline == null ? next : { ...next, deadline: null };
   const pendingActed = t === 'claimTimeout' || (pendingBefore?.actors.includes(actor) ?? false);
-  if (!pendingActed && deadlineMatches(prev.deadline, pendingAfter)) {
+  if (pendingAfter && !pendingActed && deadlineMatches(prev.deadline, pendingAfter)) {
     return next.deadline === prev.deadline ? next : { ...next, deadline: prev.deadline };
   }
-  return { ...next, deadline: computeDeadline(next, ctx) };
+  return withClocks(prev, next, actor, t, ctx);
 }
 
 /**

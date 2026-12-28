@@ -38,12 +38,12 @@ export const ASSUMPTIONS = Object.freeze({
   matchesPerHour: 1.5,
   /** Actions (seq) of a whole match: PLAN §8.4's 200 (natural e2e games ended at 165 to 191; the probe's at 147 to 338). */
   actionsPerMatch: 200,
-  /** Share of the online players whose lobby list is on screen. */
+  /** Share of the online players who are in the lobby, which follows who is online: for the number on every tab, and the list. */
   listWatchers: 0.5,
   /** Presence changes each player makes in an hour (lobby, queue, match, back). */
   presenceChangesPerHour: 8,
-  /** Rows the lobby's list asks for at most (src/screens/LobbyScreen.ts LOBBY_LIST_LIMIT). */
-  listCap: 50,
+  /** Players the lobby asks for at most (src/net/presence.ts LOBBY_ONLINE_LIMIT). */
+  listCap: 101,
   /** Lobby entries an hour: the first, and the return after each match (both read the list and the chat again). */
   lobbyEntriesPerHour: 2,
   /** New connections an hour: the first visit, and the return after the page guard let the connection go. */
@@ -372,7 +372,7 @@ export function tables(m, a = ASSUMPTIONS, ns = [20, 50, 100]) {
   /** @type {Record<string, string>} */
   const labels = {
     matches: 'Matches',
-    list: `Presence list (cap ${a.listCap})`,
+    list: `Who is online (at most ${a.listCap})`,
 
     chat: 'Lobby chat (slow mode bounds it)',
     social: 'DMs, in-match chat, friends',

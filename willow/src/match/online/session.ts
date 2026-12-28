@@ -40,8 +40,8 @@ import { isObject } from '../../net/rows';
 import { serverNow as pageServerNow } from '../../net/serverTime';
 import { readName, type PresenceStatus } from '../../net/presence';
 import {
-  ANCIENT_IDS, BUDGET_FREE_ACTIONS, LIMITS, actionKey, actionsPath, activePath, claimPath, commitPath, finalAt,
-  headAfter, headPath, isDisputed, isRankedMeta, isSettled, isSkin, matchPath, moveUpdate, okPath, otherPlayer, parseActionKey,
+  ANCIENT_IDS, BUDGET_FREE_ACTIONS, LIMITS, PROTOCOL_VERSION, actionKey, actionsPath, activePath, claimPath, commitPath, finalAt,
+  headAfter, headAtStart, headPath, isDisputed, isRankedMeta, isSettled, isSkin, matchPath, moveUpdate, okPath, otherPlayer, parseActionKey,
   pickUpdate, presencePath, resultPath, revealPath, setupPath, startUpdate, voidPath,
   type Limits, type MatchHead, type MatchId, type MatchMeta, type MatchPresenceValue,
   type MatchResult, type MatchSetup, type Outcome, type ResultVoid, type SetupPick, type Stamped,
@@ -53,7 +53,7 @@ import {
   type RandomBytes, type SetupDeadline,
 } from './handshake';
 import { OwnMatchPresence } from './matchPresence';
-import { ANY_TIME_ACTIONS, prepareMove, toActOf } from './moves';
+import { ANY_TIME_ACTIONS, claimDue, prepareMove, toActOf } from './moves';
 import { sessionClosed, sessionOpened } from './openSessions';
 import { applyEntry, buildGenesis, buildStartState, checkClaim, checkStartMarker, checkTip, type StartState } from './replay';
 import {
@@ -62,7 +62,7 @@ import {
 } from './ranked';
 import { applyDueAt, buildDebugLog, disputeSeq, hasResult, nextFinalityAt, outcomeAt, rankedResultOf, type RankedResult } from './result';
 import { forgetSecret, loadSecret, saveDebugLog, saveSecret } from './storage';
-import { DEADLINE_MARGIN_MS, DEADLINE_MAX_TRIES, DEADLINE_RETRY_MS } from './times';
+import { DEADLINE_MARGIN_MS, retryAfter } from './times';
 import { webCryptoDigest, type DigestProvider } from './sha256';
 import type {
   Finding, OpponentInfo, PickView, SecretStatus, SessionListener, SessionPhase, SessionUpdate,
@@ -103,8 +103,8 @@ export interface OnlineMatchSessionOptions {
   readonly digestProvider?: DigestProvider | null;
   /**
    * Write the rule-checked deadlines automatically when they fall due (default
-   * true): noshow, noreveal, noancient, maxseq, and stale only for a player who
-   * committed but lost the secret (see dueDeadline).
+   * true): noshow, noreveal, noancient, maxseq, version, and stale only for a player
+   * who committed but lost the secret (see dueDeadline).
    */
   readonly setupDeadlines?: boolean;
   /**
@@ -145,11 +145,13 @@ export function isBudgetFree(t: ActionType): boolean {
 
 interface Waiter {
   readonly seq: number;
+  /** The payload that was sent: another player's move, or none, may come to stand at `seq`. */
+  readonly a: string;
   readonly resolve: (r: SubmitResult) => void;
 }
 
-/** A rule-checked deadline write: a setup forfeit or void, or the stale or maxseq void. */
-type Deadline = SetupDeadline | { readonly kind: 'void'; readonly why: 'stale' | 'maxseq' };
+/** A rule-checked deadline write: a setup forfeit or void, or the stale, maxseq or version void. */
+type Deadline = SetupDeadline | { readonly kind: 'void'; readonly why: 'stale' | 'maxseq' | 'version' };
 
 function readRecord<T>(v: unknown): Record<string, T> {
   return isObject(v) ? (v as Record<string, T>) : {};
@@ -218,8 +220,6 @@ export class OnlineMatchSession {
   // Game.
   private current: GameState | null = null;
   private applied = -1;
-  /** Server time of the last applied entry (S0's for seq 0): the next entry's turn check measures from it. */
-  private lastAt = 0;
   private digests: string[] = [];
   private inFlightSeq: number | null = null;
   private waiters: Waiter[] = [];
@@ -229,6 +229,8 @@ export class OnlineMatchSession {
   // Tasks: one-shot writes and async checks, by name.
   private readonly busy = new Set<string>();
   private readonly done = new Set<string>();
+  private startTries = 0;
+  private startRetryAt = 0;
   private deadlineTries = 0;
   private deadlineRetryAt = 0;
 
@@ -313,12 +315,13 @@ export class OnlineMatchSession {
    * so that it checks the claim (ok or dispute) and shows the outcome. With all
    * of these read, the state or a finding comes. False once the state exists,
    * or when it cannot be built (a finding, an error, dispose, a match that
-   * ended before it started). whenReady() waits for the state while this is
-   * true.
+   * ended before it started, or one of another version). whenReady() waits for
+   * the state while this is true.
    */
   get rebuilding(): boolean {
     const meta = this._meta;
     if (!this.joined || this._error || this.disposed || this.current || this._finding || !this._head || !meta) return false;
+    if (meta.v !== PROTOCOL_VERSION) return false;
     const r = this._setup.r ?? {};
     const anc = this._setup.anc ?? {};
     return !!r[meta.a] && !!r[meta.b] && !!anc[meta.a] && !!anc[meta.b];
@@ -546,6 +549,22 @@ export class OnlineMatchSession {
     this.busy.add('pick');
     this.handshakeWrites += 1;
     try {
+      const refused = await this.sendPick(defId, pickOnly, map);
+      if (refused !== null) return { ok: false, reason: refused };
+      this.pregame = this.withMyPick(defId);
+      if (this.pregame && !this.current) this.updates.tell({ state: this.pregame, events: [], move: null });
+      return { ok: true };
+    } finally {
+      this.handshakeWrites -= 1;
+      this.busy.delete('pick');
+      this.evaluate();
+    }
+  }
+
+  /** Writes the pick, with the start marker when `map` has one. Null once it counts, otherwise why it doesn't. */
+  private async sendPick(defId: AncientId, pickOnly: Record<string, unknown>, map: Record<string, unknown>): Promise<string | null> {
+    const db = this.db;
+    try {
       try {
         await db.update(db.ref(this.client.db), map);
       } catch (e) {
@@ -553,15 +572,11 @@ export class OnlineMatchSession {
         if (map === pickOnly || !isPermissionDenied(e) || hasResult(this._result) || this.disposed) throw e;
         await db.update(db.ref(this.client.db), pickOnly);
       }
-      this.pregame = this.withMyPick(defId);
-      if (this.pregame && !this.current) this.updates.tell({ state: this.pregame, events: [], move: null });
-      return { ok: true };
+      return null;
     } catch (e) {
-      return { ok: false, reason: isPermissionDenied(e) ? 'the pick was refused (the window may have closed)' : errorText(e) };
-    } finally {
-      this.handshakeWrites -= 1;
-      this.busy.delete('pick');
-      this.evaluate();
+      // Refused, and there all the same: the connection ended before the server's answer came, and the SDK sent it again.
+      if (this._setup.anc?.[this.viewerUid]?.d === defId) return null;
+      return isPermissionDenied(e) ? 'the pick was refused (the window may have closed)' : errorText(e);
     }
   }
 
@@ -586,18 +601,17 @@ export class OnlineMatchSession {
     const db = this.db;
     try {
       const from = Math.max(1, this.applied + 1);
-      const q = db.query(db.ref(this.client.db, actionsPath(this.mid)), db.orderByKey(), db.startAt(actionKey(from)));
+      // With an end, which followLog()'s query doesn't have: the SDK answers a query that is listened to from what
+      // it shows there, and that includes a move of this page's that the server is about to refuse.
+      const all = [db.orderByKey(), db.startAt(actionKey(from)), db.endAt(actionKey(this.limits.maxSeq))];
+      const q = db.query(db.ref(this.client.db, actionsPath(this.mid)), ...all);
       const [log, onServer] = await Promise.all([db.get(q), fromServer(this.client, this.mid, 'head')]);
       if (this.disposed) return;
       log.forEach((child) => {
         this.ingestEntry(child.key, child.val());
       });
       this.pump();
-      const head = headOf(onServer);
-      if (head && head.seq === this.applied && this.inFlightSeq === null) {
-        this._head = head;
-        this.tip();
-      }
+      if (this.inFlightSeq === null) this.tip(headOf(onServer));
     } catch (e) {
       if (!this.disposed) this.log.warn('[scape] match catch-up failed:', errorText(e));
     } finally {
@@ -815,9 +829,13 @@ export class OnlineMatchSession {
     // submitNow()), and nothing else changes _result within a pass.
     if (!this.settling) this.confirmedResult = this._result;
     if (this._error || !this._meta) return;
-    this.handshake();
-    this.startGame();
-    this.pump();
+    // Another version's match can't be played here: its moves, its times and what the rules want of a head are others.
+    if (this._meta.v === PROTOCOL_VERSION) {
+      this.handshake();
+      this.startGame();
+      this.pump();
+    }
+    this.sendDispute();
     this.settle();
     this.schedule();
   }
@@ -975,7 +993,7 @@ export class OnlineMatchSession {
       }
       // Neither pick carried it so far as we know: the later picker writes it,
       // the earlier one only after START_FALLBACK_MS (schedule() wakes us then).
-      if (this.clock() < this.startWriteAt(picks)) return;
+      if (this.clock() < this.startWriteAt(picks) || performance.now() < this.startRetryAt) return;
       void this.task('start', async () => {
         // Ask the server first, so that the normal flow never writes a marker
         // the rules refuse: a head on the server is on its way to our listener.
@@ -993,12 +1011,15 @@ export class OnlineMatchSession {
         const db = this.db;
         this.handshakeWrites += 1;
         try {
-          await db.update(db.ref(this.client.db), startUpdate(this.mid, this.viewerUid, built.toAct, built.digest, db.serverTimestamp()));
+          await db.update(db.ref(this.client.db), startUpdate(this.mid, this.viewerUid, built.toAct, built.digest, db.serverTimestamp(), built.at));
         } finally {
           this.handshakeWrites -= 1;
         }
       }, () => {
-        // Refused: the other client wrote the marker first (or a result exists).
+        // Refused: the other client wrote the marker first, or a result exists; either is on its way here. If it is
+        // neither, the server takes no marker of this page's: not again at once.
+        this.startTries += 1;
+        this.startRetryAt = performance.now() + retryAfter(this.startTries);
       });
       return;
     }
@@ -1016,14 +1037,16 @@ export class OnlineMatchSession {
     this.startState = built;
     this.current = built.state;
     this.applied = 0;
-    this.lastAt = built.at;
     this.digests = [built.digest];
     this.pregame = null;
     this.headOff?.();
+    // From here on the head is this page's own, worked out from the picks and the log. The stored one is only compared with it.
+    const stored = this._head;
+    this._head = headAtStart(stored.by, built.toAct, built.digest, stored.at, built.at);
     // A resume replays what the log already held in one go, shown as one snapshot.
-    this.pump(this._head.seq);
+    this.pump(stored.seq);
     this.updates.tell({ state: this.current, events: [], move: null });
-    this.tip();
+    this.tip(stored);
   }
 
   /** Applies confirmed log entries in seq order (§6.6), each with a notification, or the ones up to `silentUpTo` without any. */
@@ -1035,7 +1058,7 @@ export class OnlineMatchSession {
       if (this.inFlightSeq === n) break; // our own write: wait for the server's value
       if (!this.entries.has(n)) break;
       const raw = this.entries.get(n);
-      const r = applyEntry(this.current, n, raw, { prevAt: this.lastAt, turnMs: this.limits.turnMs });
+      const r = applyEntry(this.current, n, raw, this.limits);
       if (!r.ok) {
         this.raiseDispute(r.finding);
         return;
@@ -1045,22 +1068,20 @@ export class OnlineMatchSession {
       this.rawLog[actionKey(n)] = raw;
       this.current = state;
       this.applied = n;
-      this.lastAt = move.at;
       this.digests[n] = digest;
-      const head = this._head!;
-      if (head.seq < n) this._head = headAfter({ meta: this._meta!, head }, { seq: n, by: move.by, toAct: toActOf(state), h: digest }, move.at);
+      this._head = headAfter({ meta: this._meta!, head: this._head! }, { seq: n, by: move.by, toAct: toActOf(state), h: digest }, move.at);
       if (silentUpTo === undefined) this.updates.tell({ state, events, move });
-      this.resolveWaiters(n, state, events);
+      this.resolveWaiters(n, move.by, raw, state, events);
     }
   }
 
   /**
-   * The stored head against the replay (§6.6). Its writer may have put a false toAct there, which
-   * the head that this page works out can't show. The rules then refuse this player's next write,
-   * and a refused write reads the stored one (readLog()).
+   * The stored head against this page's own (§6.6). Its writer may have put a false toAct there, or
+   * taken one back that moved their waiting time onto the other player's game clock. The rules
+   * then refuse this player's next write, and a refused write reads the stored one (readLog()).
    */
-  private tip(): void {
-    const bad = checkTip(this.current!, this.applied, this._head);
+  private tip(stored: MatchHead | null): void {
+    const bad = this.current && this._head && checkTip(this._head, stored);
     if (bad) this.raiseDispute(bad);
   }
 
@@ -1100,6 +1121,8 @@ export class OnlineMatchSession {
         unchecked = true;
       }
     }
+    // So does it until this page's own dispute is in.
+    if (this._finding && !isDisputed(result) && !result!.void) unchecked = true;
     const outcome = this.outcome;
     if (ranked) this.settleRanked(outcome);
     if ((!unchecked || outcome.kind === 'final') && !this.done.has('active') && !this.busy.has('active')) {
@@ -1150,7 +1173,8 @@ export class OnlineMatchSession {
   private settleRanked(outcome: Outcome): void {
     const result = this.confirmedResult;
     this.applyWaitUntil = 0;
-    if (this.autoApply && outcome.kind === 'final' && !result?.applied && !this.busy.has('ok')) {
+    // Never a result that this page has found to be wrong.
+    if (this.autoApply && !this._finding && outcome.kind === 'final' && !result?.applied && !this.busy.has('ok')) {
       const claim = result!.claim!;
       // The opponent's claim waits here until this page's own replay agrees with it.
       const due = claim.by === this.viewerUid || this.agreed
@@ -1205,25 +1229,22 @@ export class OnlineMatchSession {
     const meta = this._meta!;
 
     // Rule-checked deadlines, automatic: the setup's noshow, noreveal and
-    // noancient; a full log (maxseq), which nobody could finish; and stale only
-    // for a lost secret. Never stale otherwise: TEST_LIMITS make every match
-    // stale after 10 s.
+    // noancient; a full log (maxseq) and another version's match (version),
+    // which nobody could finish; and stale only for a lost secret. Never stale
+    // otherwise: TEST_LIMITS make every match stale after 10 s.
     if (this.autoDeadlines && !hasResult(this._result)) {
       const plan = this.dueDeadline();
       if (plan) {
-        const due = Math.max(plan.at + DEADLINE_MARGIN_MS, this.deadlineRetryAt);
-        if (now >= due && !this.busy.has('deadline') && this.deadlineTries < DEADLINE_MAX_TRIES) {
-          this.writeDeadline(plan.deadline);
-        } else {
-          wake = Math.min(wake, due);
-        }
+        const wait = Math.max(plan.at + DEADLINE_MARGIN_MS - now, this.deadlineRetryAt - performance.now());
+        if (wait > 0) wake = Math.min(wake, now + wait);
+        else if (!this.busy.has('deadline')) this.writeDeadline(plan.deadline);
       }
     }
 
     // A start marker neither pick carried: wake when this client may write it.
     if (!this._head && !this.startState && this.seed && !hasResult(this._result)) {
       const picks = this.bothPicks();
-      const at = picks ? this.startWriteAt(picks) : 0;
+      const at = picks ? Math.max(this.startWriteAt(picks), now + this.startRetryAt - performance.now()) : 0;
       if (at > now) wake = Math.min(wake, at);
     }
 
@@ -1255,6 +1276,8 @@ export class OnlineMatchSession {
   /** The next rule-checked deadline this player may write, and when (server time). */
   private dueDeadline(): { readonly deadline: Deadline; readonly at: number } | null {
     const meta = this._meta!;
+    // Begun by another version of the game: without a result it would hold both players for ever.
+    if (meta.v !== PROTOCOL_VERSION) return { deadline: { kind: 'void', why: 'version' }, at: 0 };
     if (!this._head) {
       const setup = nextSetupDeadline(meta, this._setup, this.viewerUid, this.limits);
       if (setup) return setup;
@@ -1289,7 +1312,7 @@ export class OnlineMatchSession {
       }
     }, () => {
       // Not yet by the server's clock, or the opponent acted: decide again shortly.
-      this.deadlineRetryAt = this.clock() + DEADLINE_RETRY_MS;
+      this.deadlineRetryAt = performance.now() + retryAfter(this.deadlineTries);
     });
   }
 
@@ -1338,16 +1361,25 @@ export class OnlineMatchSession {
       return fail(BUDGET_SPENT_CODE, budgetSpentReason(this.limits));
     }
     const db = this.db;
-    const map = moveUpdate(prepared.write, db.serverTimestamp(), { meta: this._meta!, head: this._head! });
-    const applied = new Promise<SubmitResult>((resolve) => this.waiters.push({ seq, resolve }));
+    const due = claimDue(this.current, this.viewerUid, prepared.action, this.limits);
+    const map = moveUpdate({ ...prepared.write, ...(due !== undefined && { due }) }, db.serverTimestamp(), { meta: this._meta!, head: this._head! });
+    const applied = new Promise<SubmitResult>((resolve) => this.waiters.push({ seq, a: prepared.write.a, resolve }));
     this.inFlightSeq = seq;
     try {
       await db.update(db.ref(this.client.db), map);
     } catch (e) {
       this.inFlightSeq = null;
-      this.dropWaiters(seq);
       this.evaluate();
-      void this.catchUp();
+      // Whatever is sent next waits for what the server has: on a slow line the next claim would be on its way
+      // before the stored head is here, and a head is compared only with nothing in flight (readLog()).
+      const before = this.catchingUp !== null;
+      await this.catchUp();
+      // That one had begun before the move was refused, as on a line that has just come back: it can't show the move.
+      if (before && this.waiters.some((w) => w.seq === seq)) await this.catchUp();
+      // Answered meanwhile: the move is in the log. The connection ended before the server's answer came, and
+      // the SDK sent the move again.
+      if (!this.waiters.some((w) => w.seq === seq)) return applied;
+      this.dropWaiters(seq);
       if (isPermissionDenied(e)) {
         return fail('refused', 'the server refused the move (the head moved or a result exists); the state was re-read');
       }
@@ -1359,10 +1391,11 @@ export class OnlineMatchSession {
     return applied;
   }
 
-  private resolveWaiters(seq: number, state: GameState, events: readonly GameEvent[]): void {
+  /** The move at `seq` was applied: whoever sent it hears so. */
+  private resolveWaiters(seq: number, by: Uid, raw: unknown, state: GameState, events: readonly GameEvent[]): void {
     const keep: Waiter[] = [];
     for (const w of this.waiters) {
-      if (w.seq === seq) w.resolve({ ok: true, seq, state, events });
+      if (w.seq === seq && by === this.viewerUid && isObject(raw) && raw.a === w.a) w.resolve({ ok: true, seq, state, events });
       else keep.push(w);
     }
     this.waiters = keep;
@@ -1374,20 +1407,30 @@ export class OnlineMatchSession {
 
   // ── Disputes and failures ──────────────────────────────────────────────────
 
-  /** §6.6: record the mismatch, write dispute/{me} unless the claim is final, save the debug log. */
+  /** §6.6: record the mismatch, save the debug log, and write dispute/{me}. */
   private raiseDispute(f: Finding): void {
     if (this._finding) return;
     this._finding = f;
     this.log.warn('[scape] no contest', { mid: this.mid, seq: f.seq, why: f.why, detail: f.detail });
     for (const w of this.waiters.splice(0)) w.resolve({ ok: false, code: 'not-playing', reason: `no contest: ${f.detail}` });
-    const result = this._result;
-    // Our own writes in flight count here: a dispute behind them would be refused.
-    const blocked = !!result?.void || !!result?.dispute?.[this.viewerUid] || this.outcomeOf(result).kind === 'final';
     if (!this.done.has('debug')) {
       this.done.add('debug');
       this.saveDebug(f.why, f.seq, f.detail);
     }
-    if (blocked || this.busy.has('dispute')) return;
+    this.sendDispute();
+  }
+
+  /**
+   * Writes the dispute of the finding, once. While a result of this page's own is on its way it waits:
+   * behind one that the server takes it would be refused, and one that the server refuses must not
+   * keep it back. Every pass asks again (evaluateOnce()). None after a void or a final claim.
+   */
+  private sendDispute(): void {
+    const f = this._finding;
+    if (!f || this.settling || this.done.has('disputed')) return;
+    const result = this._result;
+    if (!!result?.void || !!result?.dispute?.[this.viewerUid] || this.outcomeOf(result).kind === 'final') return;
+    this.done.add('disputed');
     // Ranked: with its record and both counters, sent again until it is in or the claim is
     // final. Casual: alone, its record after it when an account is involved (ranked.ts).
     const seq = disputeSeq(f.seq, this.limits);

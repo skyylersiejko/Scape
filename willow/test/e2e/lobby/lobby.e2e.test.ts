@@ -6,6 +6,7 @@ import { saveFailureArtifacts } from '../lib/artifacts.ts';
 import { launchChrome, newE2EContext, type E2EContext, type NetworkOptions } from '../lib/browser.ts';
 import { assertNoUnexpectedConsole, type ConsoleCapture } from '../lib/console.ts';
 import { clickVisible } from '../lib/input.ts';
+import { liesOver } from '../lib/liesOver.ts';
 import { TEST_RESULTS_DIR } from '../lib/paths.ts';
 import { versionProblems } from '../lib/versionLabel.ts';
 
@@ -15,8 +16,8 @@ import { versionProblems } from '../lib/versionLabel.ts';
  * Opens harness.ts (LobbyScreen with a fake Matchmaker, a fake online feed and stand-ins for the
  * features, no Firebase) in each state and window size, and checks what is on screen: the parts that
  * the window's shape asks for, side by side and not on top of each other; nothing sticking out
- * sideways; the main action without scrolling; the news readable; letters from 12 px; a hostile name
- * still text. A screenshot of each is saved. The last tests click through the buttons and the tabs.
+ * sideways; the main action without scrolling; how many are online in sight and over nothing; the news
+ * readable; letters from 12 px; a hostile name still text. A screenshot of each is saved. The last tests click through the buttons and the tabs.
  * Needs the dev server (E2E_SERVER=dev, the default); a production build has no harness page, so
  * the tests skip there.
  *
@@ -90,22 +91,34 @@ async function harnessView(page: Page): Promise<HarnessView> {
   });
 }
 
-/** The online list as the harness feeds it: everyone, you first, the hostile name as text. */
-async function checkPlayers(page: Page, capped: boolean): Promise<void> {
-  expect(await text(page, '#lobby-online-count')).toBe(capped ? '8+ online' : '8 online');
+/** The online list as the harness feeds it: you first, the hostile name as text, and 50 players when there are more. */
+async function checkPlayers(page: Page, many: boolean): Promise<void> {
+  expect(await text(page, '#lobby-online-count')).toBe(many ? '100+ online' : '8 online');
   const names = await page.locator('.lobby-player-name-text').allTextContents();
-  expect(names).toHaveLength(8);
+  expect(names).toHaveLength(many ? 50 : 8);
   expect(names[0]).toBe('Guest-1314');
   expect(names).toContain(HOSTILE);
   expect(await page.locator('#lobby-players img').count()).toBe(0);
-  expect(await page.locator('#lobby-capped-note').isVisible()).toBe(capped);
-  if (capped) expect(await text(page, '#lobby-capped-note')).toBe('Showing the first 8 players online.');
+  expect(await page.locator('#lobby-capped-note').isVisible()).toBe(many);
+  if (many) expect(await text(page, '#lobby-capped-note')).toBe('Showing the first 50 players online.');
+}
+
+/** How many are online: the whole sentence for a screen reader; in sight, not cut off, over nothing and with nothing over it. */
+async function checkNumber(page: Page, many: boolean): Promise<void> {
+  expect(await text(page, '#lobby-online')).toBe(many ? '100+ players online' : '8 players online');
+  expect(await onScreen(page, '#lobby-online'), 'the number of players online is in sight').toBe(true);
+  expect(await page.locator('#lobby-online').evaluate((number) => {
+    const { left, right, top, bottom } = number.getBoundingClientRect();
+    const covered = [left + 4, (left + right) / 2, right - 4].filter((x) => !number.contains(document.elementFromPoint(x, (top + bottom) / 2)));
+    return { cut: number.scrollWidth > number.clientWidth + 1, covered: covered.length };
+  })).toEqual({ cut: false, covered: 0 });
+  expect(await liesOver(page, '#lobby-online')).toEqual([]);
 }
 
 const CASES: Case[] = [
   {
     state: 'idle',
-    query: '&capped=1&news=5&cup=1',
+    query: '&online=150&news=5&cup=1',
     primary: '#btn-lobby-play',
     async check(page) {
       expect(await page.locator('#lobby-matchmaking').textContent()).toBe('');
@@ -215,7 +228,10 @@ async function checkBanner(page: Page, news: boolean, cup: boolean): Promise<voi
   const hasRoom = seen.layout !== 'narrow';
   if (!plate || hasRoom) expect(Math.abs((logo.left + logo.right) / 2 - seen.width / 2), 'the logo in the middle').toBeLessThan(2);
   expect([plate !== null, clock !== null]).toEqual([news, cup && hasRoom]);
-  if (clock) expect(clock.right <= logo.left, 'the clock beside the logo').toBe(true);
+  if (clock) {
+    expect(clock.right <= logo.left, 'the clock beside the logo').toBe(true);
+    expect(await text(page, '#btn-banner-cup .lobby-cup-count')).toBe('12345 players signed up');
+  }
   for (const [name, part, inside] of [['logo', logo, banner], ['clock', clock, banner], ['plate', plate, banner], ['title', title, plate], ['button', button, plate], ['dots', dots, plate]] as const) {
     if (!part || !inside) continue;
     expect(part.left >= inside.left - 1 && part.right <= inside.right + 1 && part.top >= inside.top - 1 && part.bottom <= inside.bottom + 1, `the ${name} is inside`).toBe(true);
@@ -352,8 +368,10 @@ describe('online lobby harness', () => {
           expect(await text(page, '#lobby-you')).toBe('You are Guest-1314');
           expect(await text(page, '#lobby-connection')).toBe('Connected');
           expect(columnsOf(await partsOnScreen(page))).toEqual(columns);
-          if (columns.join(' ').includes('players')) await checkPlayers(page, c.query?.includes('capped=1') === true);
-          else expect(await page.locator('.lobby-player-row').count()).toBe(0); // not on screen: not read
+          const many = c.query?.includes('online=150') === true;
+          await checkNumber(page, many);
+          if (columns.join(' ').includes('players')) await checkPlayers(page, many);
+          else expect(await page.locator('.lobby-player-row').count()).toBe(0); // not on screen: not drawn
           await checkBanner(page, c.query?.includes('news=') === true, c.query?.includes('cup=1') === true);
           expect(await sidewaysOverflow(page, LOBBY_PARTS)).toEqual([]);
           expect(await overflowingHeaders(page)).toEqual([]);
@@ -384,6 +402,7 @@ describe('online lobby harness', () => {
             expect(await cutWords(page), `${tab} ${part}`).toEqual([]);
             expect(await smallLetters(page)).toEqual([]);
             expect(await versionProblems(page), `${tab} ${part}: the version in the corner`).toEqual([]);
+            await checkNumber(page, false);
           }
         }
         // The end of the list must be reachable.
@@ -394,6 +413,21 @@ describe('online lobby harness', () => {
       });
     });
   }
+
+  // Between a phone and a tablet (a foldable phone, a narrow window) the bar has the least room: the name in it stays whole.
+  it('the bar in windows from 600 to 767 px wide', async (ctx) => {
+    if (!available) ctx.skip();
+    await look('lobby-bar-between', 'tablet', 'idle', '&full=1&online=150&news=1', async (page) => {
+      for (const width of [767, 673, 600]) {
+        await page.setViewportSize({ width, height: 960 });
+        await checkNumber(page, true);
+        expect(await onScreen(page, '#btn-lobby-board .ico'), `${width}: the picture on the way to the leaderboard`).toBe(true);
+        expect(await page.locator('#lobby-you').evaluate((name) => name.scrollWidth <= name.clientWidth), `${width}: the whole name`).toBe(true);
+        expect(await sidewaysOverflow(page, LOBBY_PARTS), String(width)).toEqual([]);
+        expect(await cutWords(page), String(width)).toEqual([]);
+      }
+    });
+  });
 
   // The owner, 24 Dec 2026: the lobby's chat "a bit taller", "about 50px". Where it has a place of its own it has 50 px
   // more (162 and 252-294 px before), and Play Online still lies whole in the open tab, also while searching.

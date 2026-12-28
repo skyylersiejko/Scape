@@ -51,6 +51,18 @@ it('says she is going over the game until she is done, then what she learned, fo
   expect(says()).toBeNull();
 });
 
+it('no update restarts the app while she is at it (ui/UpdateBar.ts), also when nobody reads it', () => {
+  const root = document.querySelector('#willow-notice')!;
+  expect(root.hasAttribute('data-unfinished')).toBe(false);
+  for (const playing of [false, true]) {
+    if (playing) board(false);
+    tell({ phase: 'studying' });
+    expect(root.hasAttribute('data-unfinished')).toBe(true);
+    tell({ phase: 'learned', learned: 2, total: 39 });
+    expect(root.hasAttribute('data-unfinished')).toBe(false);
+  }
+});
+
 it('is never shown over a game being played, and goes when one begins under it', () => {
   const playing = board(false);
   expect(gameInPlay()).toBe(true);

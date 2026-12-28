@@ -55,7 +55,7 @@
 }
 /* Two rows come and go, and both sides give way alike: what there is to be told, one thing at a time (the hint to turn
    the phone, and "Around the board" at the end), and with cards in it the ritual zone's own. */
-#app:has(.phone > .rotate-hint:not([hidden]), .phone ~ .match-chrome-top :is(.match-notice, .match-window-notice):not([hidden]), .phone ~ .match-chrome-corner .auto-pass:not([hidden]) .auto-pass-hint:not([hidden])) { --note: 48px; }
+#app:has(.phone > .rotate-hint:not([hidden]), .phone ~ .match-chrome-top :is(.match-notice, .match-time-notice):not([hidden]), .phone ~ .match-chrome-corner .auto-pass:not([hidden]) .auto-pass-hint:not([hidden])) { --note: 48px; }
 #app:has(.phone .ritual-card-slot) { --rituals: 1; }
 .phone .game-area { display: contents; overflow: visible; }
 .phone .game-area > .game-area-bg { grid-area: theirs / 1 / ritual / -1; position: relative; inset: auto; background-size: 100% 260%; background-position: 50% 0; opacity: 1; }
@@ -67,6 +67,8 @@
 .phone .opp-wp-circle .wp-value { font-size: 13px; }
 .phone .opp-hand-row { flex: 1 1 0; gap: 6px; min-width: 0; padding: 0 2px; }
 .phone .wp-label-opp { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 14px/1.3 'Share Tech Mono', monospace; }
+.phone .opp-words { display: flex; flex-direction: column; flex: 0 1 auto; min-width: 0; }
+.phone .opp-words:has(> .game-clock:not([hidden])) > .wp-label-opp { line-height: 16px; }
 .phone .opp-hand-cards { --w: 21px; --h: 30px; --gap: -9px; flex: 0 1 auto; width: calc(21px + max(0, var(--up) - 1) * 12px); min-width: 21px; max-width: 34vw; transform: none; }
 .phone .card-back { border-width: 1px; box-shadow: 1px 2px 0 #000; }
 .phone .hand-count { flex: none; display: inline-flex; align-items: center; gap: 3px; font-size: 13px; color: var(--text-dim); }
@@ -171,6 +173,8 @@
 }
 /* The clock says whose it is: then that is said once. */
 .phone .center-phase-banner:has(> .priority-timer:not([hidden])) > :is(.priority-mine, .priority-theirs) { display: none; }
+/* The rope is the first row's, across the whole board. */
+.phone .rope { grid-area: 1 / 1 / 2 / -1; right: calc(var(--edge) * -1); left: calc(var(--edge) * -1); }
 .phone .what-now { grid-area: 2 / 1 / 3 / -1; min-width: 0; font: 13px/15px 'Share Tech Mono', monospace; text-align: center; }
 /* Three lines at most, and two over how many landscapes have been played. */
 .phone .center-phase-desc { position: static; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; line-clamp: 3; padding: 0; overflow: hidden; font: inherit; font-size: inherit !important; color: var(--cream); background: none; border: 0; transform: none; }
@@ -252,6 +256,18 @@
 
 .phone .my-wp-circle { grid-area: steps; position: relative; z-index: 21; align-self: center; width: var(--life); height: var(--life); margin-left: var(--edge); border-width: 2px; box-shadow: 0 0 10px rgba(255, 224, 102, .45); }
 .phone .my-wp-circle .wp-value { font-size: 14px; }
+/* The player's game clock is a tag at the foot of it; the other player's stands under their name. */
+.phone .game-clock { gap: 0; font-size: 11px; line-height: 13px; }
+.phone .game-clock .ico { width: 11px; height: 11px; }
+.phone .game-clock > .ico { display: none; }
+.phone > .game-clock { grid-area: steps; align-self: end; justify-self: start; z-index: 22; margin-left: calc(var(--edge) + var(--life) / 2); padding: 0 3px; background: var(--ink); border: 1px solid currentColor; transform: translateX(-50%); }
+/* On the smallest phones there is no room for the other player's name, only for the half of a letter, and their clock is
+   a tag at the foot of their circle too. */
+@media (max-width: 350px) {
+  .phone .game-info-bar { position: relative; }
+  .phone .opp-words:has(> .game-clock:not([hidden])) > .wp-label-opp { display: none; }
+  .phone .opp-words > .game-clock { position: absolute; bottom: 0; left: calc(var(--edge) + 19px); z-index: 6; padding: 0 3px; background: var(--ink); border: 1px solid currentColor; transform: translateX(-50%); }
+}
 .phone .hand-area { grid-area: hand; align-self: end; z-index: 30; display: block; height: var(--peek); padding: 6px var(--edge) 0; overflow: hidden; background: var(--bg2); border-top: 2px solid #000; box-shadow: none; transform: none; transition: height .15s ease-out; }
 .phone .hand-cards { --w: var(--hand-w); --h: var(--hand-h); --gap: 6px; justify-content: center; height: var(--hand-h); padding: 0; overflow: visible; }
 /* (While the mouse drags a card, it leaves the player's side free for it.) */
@@ -336,7 +352,7 @@
   .phone .more-list { width: calc(var(--side-w) - var(--edge)); }
   .phone .more-list:has(> :nth-child(5)) { left: auto; right: calc(44px - var(--side-w) + var(--edge)); grid-template-columns: auto auto; width: max-content; }
   .phone .more-list > button { white-space: nowrap; }
-  .phone .my-wp-circle { grid-area: hand; }
+  .phone > :is(.my-wp-circle, .game-clock) { grid-area: hand; }
   .phone .hand-area { margin-left: calc(var(--edge) + var(--life) + 6px); }
 
   /* Its buttons over the ritual zone. Undo is its sign beside a gold one. */
@@ -386,11 +402,11 @@
 /* What the other player says, for its few seconds: under the bar, and sideways in it, beside their WP. */
 #online-match:has(> .phone) .match-chrome-side .matchchat-bubble { position: fixed; top: calc(env(safe-area-inset-top) + var(--bar) + 4px); right: calc(env(safe-area-inset-right) + var(--edge)); margin: 0; max-width: min(320px, 80vw); }
 
-/* The opponent's connection and the turn window, one at a time (their row: "note"). */
+/* The opponent's connection and the notice about the player's time, one at a time (their row: "note"). */
 #online-match:has(> .phone) > .match-chrome-top { top: calc(env(safe-area-inset-top) + var(--bar)) !important; right: calc(env(safe-area-inset-right) + var(--edge)) !important; left: calc(env(safe-area-inset-left) + var(--edge)) !important; justify-content: center; gap: 0 !important; height: var(--note, 0px); }
-#online-match:has(> .phone) .match-chrome-top :is(.match-notice, .match-window-notice) { align-self: center; margin: 0; max-width: 100%; padding: 2px 8px; font-size: 12px; line-height: 13px; text-align: center; }
+#online-match:has(> .phone) .match-chrome-top :is(.match-notice, .match-time-notice) { align-self: center; margin: 0; max-width: 100%; padding: 2px 8px; font-size: 12px; line-height: 13px; text-align: center; }
 #online-match:has(> .phone) .match-chrome-top .match-notice strong { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
-#online-match:has(> .phone) .match-chrome-top > :has(.match-notice:not([hidden])) ~ * > .match-window-notice { display: none; }
+#online-match:has(> .phone) .match-chrome-top > :has(.match-notice:not([hidden])) ~ * .match-time-notice { display: none; }
 
 /* Upright auto-pass and a ranked match's stakes stand at the two ends of what the line between the sides says. What
    either of them tells for a few seconds hangs under it, over the board, and takes no press from it. */
@@ -414,7 +430,7 @@
   #online-match > .phone :is(.what-now, .stack-popup) { margin-right: 80px; }
   #online-match:has(.match-stakes:not([hidden])) > .phone .what-now { margin-left: 56px; }
   #online-match > .phone :is(.priority-banner-player, .priority-banner-theirs) { -webkit-line-clamp: 4; line-clamp: 4; font-size: 11px; line-height: 11px; }
-  #online-match:has(> .phone > .rotate-hint:not([hidden])) .auto-pass-hint, #online-match:has(> .match-chrome-top :is(.match-notice, .match-window-notice):not([hidden])) :is(.auto-pass-hint, .rotate-hint) { display: none; }
+  #online-match:has(> .phone > .rotate-hint:not([hidden])) .auto-pass-hint, #online-match:has(> .match-chrome-top :is(.match-notice, .match-time-notice):not([hidden])) :is(.auto-pass-hint, .rotate-hint) { display: none; }
 }
 
 /* Sideways they are in the bar too, left of the chat's button; the notices lie over the other player's name and hand,
@@ -428,10 +444,12 @@
   #online-match:has(> .phone) #match-stakes { right: 0; left: auto !important; }
   #online-match:has(> .phone) > .match-chrome-corner { top: env(safe-area-inset-top) !important; right: calc(var(--taken) - 72px) !important; }
   #online-match:has(> .phone) > .match-chrome-top { top: env(safe-area-inset-top) !important; right: calc(var(--taken) + 4px) !important; left: calc(env(safe-area-inset-left) + var(--edge) + 42px) !important; align-items: flex-start; height: var(--bar); }
-  #online-match:has(> .phone) .match-chrome-top :is(.match-notices, .match-notice, .match-window-notice) { align-self: flex-start; align-items: flex-start; }
-  #online-match:has(> .phone) .match-chrome-top :is(.match-notice, .match-window-notice) { padding: 0 8px; text-align: left; }
+  /* One that is higher than the bar begins at its top and reaches out of its foot. */
+  #online-match:has(> .phone) > .match-chrome-top { justify-content: safe center; }
+  #online-match:has(> .phone) .match-chrome-top :is(.match-notices, .match-notice, .match-time-notice) { align-self: flex-start; align-items: flex-start; }
+  #online-match:has(> .phone) .match-chrome-top :is(.match-notice, .match-time-notice) { padding: 0 8px; text-align: left; }
   #online-match:has(> .phone) .match-chrome-side .matchchat-bubble { top: calc(env(safe-area-inset-top) + 3px); right: auto; left: calc(env(safe-area-inset-left) + var(--edge) + 42px); max-width: calc(100vw - env(safe-area-inset-left) - var(--edge) - 46px - var(--taken)); padding: 0 8px; line-height: 18px; -webkit-line-clamp: 2; line-clamp: 2; }
-  #online-match:has(.match-chrome-top :is(.match-notice, .match-window-notice):not([hidden]), .match-chrome-side .matchchat-bubble:not(:empty)) > .phone .opp-hand-row { visibility: hidden; }
+  #online-match:has(.match-chrome-top :is(.match-notice, .match-time-notice):not([hidden]), .match-chrome-side .matchchat-bubble:not(:empty)) > .phone .opp-hand-row { visibility: hidden; }
   #online-match:has(> .phone) .auto-pass-hint { top: calc(env(safe-area-inset-top) + var(--bar) + 8px); left: auto; width: calc(var(--side-w) - var(--edge)); height: auto; padding: 4px 4px 4px 8px; line-height: 15px; }
   #online-match:has(> .phone .stack-popup) .auto-pass-hint, #online-match:has(.auto-pass:not([hidden]) .auto-pass-hint:not([hidden])) > .phone .log-bar { display: none; }
 }

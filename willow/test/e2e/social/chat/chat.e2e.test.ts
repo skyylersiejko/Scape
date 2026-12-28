@@ -143,6 +143,15 @@ describe.skipIf(!suiteEnabled(PROJECT, 'production'))(`the chats in the browser 
       await sleep(300);
       expect((await place(ann.page)).fromEnd).toBeCloseTo(0, 0);
 
+      // In a low or a narrow window the chat goes down to the foot of the page, where the Chats bar is: it ends above that.
+      for (const [width, height] of [[1280, 720], [960, 572], [768, 1024]] as const) {
+        await ann.page.setViewportSize({ width, height });
+        await openLobbyPart(ann.page, 'chat');
+        const [line, bar] = await ann.page.evaluate(() => ['#lobby-chat-form', '#chat-dock .dock-bar'].map((part) => document.querySelector(part)!.getBoundingClientRect().toJSON() as DOMRect));
+        expect(line.height, `${width}x${height}: the line to write in`).toBeGreaterThan(30);
+        expect(line.bottom, `${width}x${height}: it ends above the Chats bar`).toBeLessThanOrEqual(bar.top);
+      }
+
       assertConsole([...ann.captures, ...gus.captures]);
     }));
 
@@ -226,7 +235,7 @@ describe.skipIf(!suiteEnabled(PROJECT, 'production'))(`the chats in the browser 
       await hears(ann.page, `${gus.guest}: Good luck`);
       await toggle(gus.page);
       await pickAncients(ann, gus, ['nest_of_swarm', 'misty_isle']);
-      // The first two steps of a turn go by on their own. In the third the game waits for half a minute.
+      // The first two steps of a turn go by on their own. In the third the game waits for a minute.
       for (const { page } of [ann, gus]) await until('the first play phase', () => matchView(page), (now) => now.session === 'playing' && now.phase === 'play1', 30_000);
 
       // Words to the opponent are for premium members: Fern has none yet, so a lock stands where she would type,

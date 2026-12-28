@@ -5,8 +5,11 @@
 // browser's lock and the clock are stand-ins. In real browsers: test/e2e/reconnect.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Route } from '../../src/main';
-import { PROTOCOL_VERSION, configPath, presencePath } from '../../src/net/contract';
+import { PROTOCOL_VERSION, SECRET_STORAGE_PREFIX, configPath, presencePath } from '../../src/net/contract';
+import { pushIdTime } from '../../src/net/pushId';
 import { KEEP_KEY, USE_HERE_KEY, type TabGuard } from '../../src/net/tabLock';
+import type { AppUpdate } from '../../src/net/version';
+import { fakeApp } from './app-fake';
 import { FakeChannels, FakeLocks, FakeServer, LAG_MS, tabStorage, type FakeClient } from './tabLock-fakes';
 
 const ME = 'u1';
@@ -70,7 +73,7 @@ const $ = (selector: string) => document.querySelector<HTMLElement>(selector);
 const cover = () => $('#online-cover')?.dataset.cover ?? null;
 const title = () => $('#online-cover-title')?.textContent;
 const text = () => $('#online-cover-text')?.textContent;
-const buttons = () => [...document.querySelectorAll<HTMLButtonElement>('#online-cover button')].filter((b) => !b.hidden).map((b) => b.textContent);
+const buttons = () => [...document.querySelectorAll<HTMLButtonElement>('#online-cover button')].filter((b) => !b.closest('[hidden]')).map((b) => b.textContent);
 const inert = () => $('#app')!.hasAttribute('inert');
 
 let cleanup: Array<() => void> = [];
@@ -83,6 +86,7 @@ beforeEach(() => {
   document.body.innerHTML = '<div id="app"><button id="below"></button></div>';
   location.hash = '#/lobby';
   sessionStorage.clear();
+  localStorage.clear();
   hidden = false;
   sdk.loaded = 0;
 });
@@ -90,6 +94,7 @@ afterEach(() => {
   for (const end of cleanup.splice(0)) end();
   vi.useRealTimers();
   vi.unstubAllEnvs();
+  vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
 
@@ -465,6 +470,153 @@ describe('a page that is too old', () => {
     gone();
     await wait(1_000);
     expect(cover()).toBe('outdated');
+  });
+
+  /** The page in the installed app, whose update stands as `first`. */
+  async function inApp(first?: AppUpdate) {
+    const app = fakeApp(first);
+    vi.stubGlobal('electronAPI', app.electronAPI);
+    const all = await browser();
+    await all.shell.open();
+    return { ...all, app };
+  }
+  /** What the bar on the cover says, or null while there is none. */
+  const bar = () => {
+    const box = $('#online-cover .update-bar.is-on-cover > .update-box');
+    return box && !box.hidden ? box.querySelector('.update-line')!.textContent!.trim() : null;
+  };
+  const READY: AppUpdate = { state: 'ready', version: '1.7.0' };
+
+  it('the desktop app gets the new one itself: the cover says how that goes, with the bar, and it restarts by itself', async () => {
+    const open = vi.spyOn(window, 'open').mockReturnValue(null);
+    const { server, reload, app } = await inApp();
+    expect(app.update.look).not.toHaveBeenCalled();
+    tooOld(server);
+    expect(app.update.look).toHaveBeenCalled();
+    expect([title(), bar(), buttons()]).toEqual(['There is a new version of Scape', null, ['Play Willow']]);
+    expect(text()).toContain('looking for the new one');
+    await wait(0);
+
+    app.says({ state: 'failed' });
+    expect(text()).toContain('Scape could not download the new one itself. Get it from scapecg.com');
+    expect([bar(), buttons()]).toEqual([null, ['Open scapecg.com', 'Play Willow']]);
+    $('#btn-online-cover')!.focus();
+    $('#btn-online-cover')!.click();
+    expect(open.mock.calls).toEqual([['https://scapecg.com']]);
+
+    app.says({ state: 'looking' }); // by itself, some minutes later
+    app.says({ state: 'loading', percent: 37, version: '1.7.0' });
+    expect(text()).toContain('downloading the new one');
+    expect([bar(), buttons()]).toEqual(['Updating Scape to 1.7.0 37%', ['Play Willow']]);
+    expect(document.activeElement?.id).toBe('btn-online-cover-willow'); // the button that had the focus is gone
+
+    app.says(READY);
+    expect(text()).toBe('Once Scape has restarted, you can play online again.');
+    expect([bar(), buttons()]).toEqual(['Scape 1.7.0 is ready. It restarts in 10 seconds.', ['Restart now', 'Later', 'Play Willow']]);
+    await wait(9_000);
+    expect([bar(), app.update.restart.mock.calls.length]).toEqual(['Scape 1.7.0 is ready. It restarts in 1 second.', 0]);
+    await wait(1_000);
+    expect(app.update.restart).toHaveBeenCalledTimes(1);
+    expect(reload).not.toHaveBeenCalled();
+  });
+
+  it('"Later" there leaves the way to restart, because nothing else gets the player online again', async () => {
+    const { server, app } = await inApp(READY);
+    tooOld(server);
+    await wait(2_000);
+    const later = $('#online-cover .update-later')!;
+    later.focus();
+    later.click();
+    expect([bar(), buttons()]).toEqual(['Scape 1.7.0 is ready. It is installed when you close Scape.', ['Restart now', 'Play Willow']]);
+    expect(document.activeElement?.className).toContain('update-restart');
+    await wait(60_000);
+    expect(app.update.restart).not.toHaveBeenCalled();
+    $('#online-cover .update-restart')!.click();
+    expect(app.update.restart).toHaveBeenCalledTimes(1);
+  });
+
+  it('Play Willow during the notice: the game goes on, and back in the lobby it begins anew', async () => {
+    const { server, app, shell } = await inApp(READY);
+    tooOld(server);
+    await wait(9_000);
+    $('#btn-online-cover-willow')!.click();
+    await wait(20 * MIN);
+    expect([cover(), app.update.restart.mock.calls.length]).toEqual([null, 0]);
+    await shell.open();
+    expect(bar()).toBe('Scape 1.7.0 is ready. It restarts in 10 seconds.');
+  });
+
+  it('a match of theirs that still goes on: the app plays it to its end, so the way back comes first, and no restart by itself', async () => {
+    const { server, app, shell, went } = await inApp(READY);
+    vi.setSystemTime(pushIdTime(MID) + 60_000); // it began a minute ago
+    localStorage.setItem(SECRET_STORAGE_PREFIX + MID, 'a'.repeat(64)); // kept until its result is seen
+    tooOld(server);
+    expect(text()).toBe('Your match still goes on with this one. After it you need the new one to play online.');
+    expect([bar(), buttons()]).toEqual(['Scape 1.7.0 is ready. It waits until you are done.', ['Restart now', 'Return to match', 'Play Willow']]);
+    await wait(60_000);
+    expect(app.update.restart).not.toHaveBeenCalled();
+    $('#btn-online-cover')!.click();
+    expect(went).toEqual([{ name: 'match', mid: MID }]);
+
+    localStorage.removeItem(SECRET_STORAGE_PREFIX + MID); // its result was seen
+    await wait(1_000);
+    await shell.open();
+    expect([bar(), buttons()]).toEqual(['Scape 1.7.0 is ready. It restarts in 10 seconds.', ['Restart now', 'Later', 'Play Willow']]);
+    await wait(10_000);
+    expect(app.update.restart).toHaveBeenCalledTimes(1);
+  });
+
+  it('in a browser "Reload to update" leads back into the match: nothing else is said there', async () => {
+    const { shell, server } = await browser();
+    vi.setSystemTime(pushIdTime(MID) + 60_000);
+    localStorage.setItem(SECRET_STORAGE_PREFIX + MID, 'a'.repeat(64));
+    await shell.open();
+    tooOld(server);
+    expect(buttons()).toEqual(['Reload to update', 'Play Willow']);
+  });
+
+  it('while the new version is not out yet it does not say that there is one', async () => {
+    const { server, app } = await inApp();
+    tooOld(server);
+    app.says({ state: 'none' });
+    expect(title()).toBe('Scape is being updated');
+    expect([text(), buttons()]).toEqual([expect.stringContaining("the new one isn't out yet"), ['Play Willow']]);
+    app.says({ state: 'loading', percent: 3, version: '1.7.0' });
+    expect(title()).toBe('There is a new version of Scape');
+  });
+
+  it('an app that can not be replaced where it is: the player gets the new one by hand, once', async () => {
+    const { server, app } = await inApp();
+    tooOld(server);
+    app.says({ state: 'misplaced' });
+    expect(text()).toContain('move it to your Applications folder');
+    expect([bar(), buttons()]).toEqual([null, ['Open scapecg.com', 'Play Willow']]);
+  });
+
+  it('one that has restarted for it, and is still the old one, does not restart again: the player gets it by hand', async () => {
+    localStorage.setItem('scape.update-restarted', '1.7.0');
+    const { server, app } = await inApp();
+    tooOld(server);
+    for (const state of [{ state: 'loading', percent: 80, version: '1.7.0' }, READY] as const) {
+      app.says(state);
+      expect(text()).toContain('Close Scape, wait a few seconds and open it again.');
+      expect([bar(), buttons()]).toEqual([null, ['Open scapecg.com', 'Play Willow']]);
+    }
+    await wait(60_000);
+    expect(app.update.restart).not.toHaveBeenCalled();
+  });
+
+  it('the desktop app looks as soon as the servers say it, during a match too, and nothing is shown over the match', async () => {
+    const { server, budget, app } = await inApp();
+    const gone = budget.showingMatch(() => ({ live: true, board: true }));
+    tooOld(server);
+    expect(app.update.look).toHaveBeenCalledTimes(1);
+    app.says(READY);
+    await wait(60_000);
+    expect([cover(), app.update.restart.mock.calls.length]).toEqual([null, 0]);
+    gone();
+    await wait(1_000);
+    expect([cover(), bar()]).toEqual(['outdated', 'Scape 1.7.0 is ready. It restarts in 10 seconds.']);
   });
 });
 

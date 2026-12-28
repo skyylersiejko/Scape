@@ -40,7 +40,7 @@ export function phoneBoard(v: View): string {
       <div class="game-info-bar">
         <div class="opp-wp-circle" title="${them}'s WP"><span class="wp-value ${wpLook(opp.willPower)}">${opp.willPower}</span></div>
         <div class="opp-hand-row">
-          <span class="wp-label-opp">${them}</span>
+          <span class="opp-words"><span class="wp-label-opp">${them}</span>${v.gameClock.theirs}</span>
           <div class="opp-hand-cards fan" style="${upright(opp.hand.length)}">${v.theirHand}</div>
           <span class="hand-count">${icon('hand', { label: 'Cards in hand' })}${opp.hand.length}</span>
         </div>
@@ -65,6 +65,7 @@ export function phoneBoard(v: View): string {
           ${myPriority ? `<span class="priority-mine">${icon('bolt')} Your priority</span>` : `<span class="priority-theirs">${icon('bolt')} ${them}'s priority</span>`}
           ${v.clock}
           ${line(v)}
+          ${v.rope}
         </div>
 
         <div class="player-area ${myPriority ? 'priority-active' : ''}">
@@ -90,6 +91,7 @@ export function phoneBoard(v: View): string {
         <div class="hand-cards fan" id="hand-cards" style="${upright(v.hand.length)}">${cards.hand}</div>
       </div>
       <div class="my-wp-circle" title="Your WP"><span class="wp-value ${wpLook(ps.willPower)}">${ps.willPower}</span></div>
+      ${v.gameClock.mine}
       <div class="log-bar">
         <div class="game-log" id="game-log">${logHtml(gs, seat, LOG_LINES)}</div>
       </div>`;

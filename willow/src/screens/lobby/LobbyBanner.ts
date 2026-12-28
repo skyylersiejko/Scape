@@ -1,7 +1,7 @@
 // The banner over the lobby: the game's logo in the middle of a dusk landscape (ui/landscape.ts), on
 // its left the clock of the Saturday Cup (ui/cup.ts), the way to the cup's tab, and on its right the
-// news that the admins wrote (net/news.ts). Both come with /config, which the page follows anyway, so
-// the banner reads nothing of its own.
+// news that the admins wrote (net/news.ts). Both come with /config, which the page follows anyway. Under
+// the clock, where the lobby has room for it, how many have signed up (net/cupSignUp.ts).
 //
 // Several pieces take turns, 8 seconds each. They stand still while the pointer or the keyboard is in
 // them, and for a player who asked the system for less motion; the dots go to any of them. A piece
@@ -11,11 +11,13 @@
 
 import type { NewsPlace, NewsSlot } from '../../net/contract';
 import type { PageCup } from '../../net/cup';
+import type { CupSignUp } from '../../net/cupSignUp';
 import { NEWS_GO, newsAt, nextNewsChange, type NewsItem } from '../../net/news';
 import { CUP_CLOCK_TEXT, cupHours, followCupClock, leftText, type CupClock } from '../../ui/cup';
 import { el } from '../../ui/dom';
 import { landscape } from '../../ui/landscape';
 import { displayText } from '../../ui/sanitize';
+import { SIGN_UP_TEXT } from './CupSignUp';
 
 /** How long one piece stands before the next one comes. */
 export const NEWS_TURN_MS = 8_000;
@@ -28,6 +30,9 @@ export interface NewsSource {
   readonly value: { readonly news: readonly NewsItem[] };
   subscribe(listener: () => void): () => void;
 }
+
+/** How many have signed up, and for which cup. */
+export type SignUps = Pick<CupSignUp, 'cup' | 'count' | 'subscribe'>;
 
 export interface LobbyBannerOptions {
   /** Null: no news, only the logo. */
@@ -45,8 +50,11 @@ export class LobbyBanner {
   readonly el: HTMLElement;
   private readonly cup: HTMLElement;
   private readonly cupLeft = el('span', { class: 'lobby-cup-left' });
+  private readonly cupCount = el('span', { class: 'lobby-cup-count' });
   /** What the rest of the clock was drawn for. */
   private cupShown: Pick<CupClock, 'cup' | 'state'> | null = null;
+  private signUps: SignUps | null = null;
+  private offSignUps = () => {};
   private readonly plate: HTMLElement;
   private readonly stack = el('div', { class: 'lobby-news-stack' });
   private readonly dots: HTMLButtonElement;
@@ -98,7 +106,17 @@ export class LobbyBanner {
     }
   }
 
+  /** Says from now on how many have signed up; null: no more. */
+  follow(signUps: SignUps | null): void {
+    if (signUps === this.signUps) return;
+    this.offSignUps();
+    this.signUps = signUps;
+    this.offSignUps = signUps?.subscribe(() => this.showCount()) ?? (() => {});
+    this.showCount();
+  }
+
   dispose(): void {
+    this.follow(null);
     for (const off of this.offs) off();
     for (const timer of [this.turn, this.change]) if (timer !== null) clearTimeout(timer);
     this.turn = this.change = null;
@@ -111,9 +129,17 @@ export class LobbyBanner {
     this.cupLeft.textContent = leftText(clock.left);
     if (clock.cup === this.cupShown?.cup && clock.state === this.cupShown.state) return;
     this.cupShown = clock;
-    const hours = cupHours(clock.cup);
-    this.cup.setAttribute('aria-label', `Saturday Cup: ${hours}`);
-    this.cup.replaceChildren(el('span', null, CUP_CLOCK_TEXT[clock.state]), this.cupLeft, el('span', null, hours));
+    this.cup.replaceChildren(el('span', null, CUP_CLOCK_TEXT[clock.state]), this.cupLeft, el('span', null, cupHours(clock.cup)), this.cupCount);
+    this.showCount();
+  }
+
+  /** The clock's last line. In the hour after a cup the number is the next one's already, and has no place under this clock. */
+  private showCount(): void {
+    if (this.cupShown === null) return;
+    const { cup } = this.cupShown;
+    const count = this.signUps?.cup?.k === cup.k ? this.signUps.count : undefined;
+    this.cupCount.textContent = count === undefined ? '' : count === null ? SIGN_UP_TEXT.loading : SIGN_UP_TEXT.count(count);
+    this.cup.setAttribute('aria-label', `Saturday Cup: ${cupHours(cup)}${typeof count === 'number' ? `. ${SIGN_UP_TEXT.count(count)}` : ''}`);
   }
 
   /** New settings, or a piece has begun or ended: what counts now. The piece on screen stays if it still counts. */

@@ -5,6 +5,7 @@ import {
 import { nextU32, seedFrom128, shuffleWith } from '../../src/game/rng';
 import { digest } from '../../src/game/digest';
 import { buildStandardDeck } from '../../src/game/constants';
+import { TEST_LIMITS, onlineGameConfig } from '../../src/net/contract';
 import type { CardInstance, GameConfig, GameState } from '../../src/types';
 import { throughJson } from '../lib/state';
 import { NOW, SEED, deepFreeze, seeded } from './helpers';
@@ -142,11 +143,11 @@ describe('createInitialGameState', () => {
   });
 
   it('stores a copy of cfg', () => {
-    const cfg: GameConfig = { afkLimit: 4, timers: { priority: 30000, blocks: 30000, pregame: 60000 } };
+    const cfg: GameConfig = onlineGameConfig(TEST_LIMITS);
     const s = createInitialGameState('r', 'x', 'y', { seed: SEED, now: NOW, cfg: deepFreeze(cfg) });
     expect(s.cfg).toEqual(cfg);
     expect(s.cfg).not.toBe(cfg);
-    expect(s.cfg!.timers).not.toBe(cfg.timers);
+    expect(s.cfg!.clock).not.toBe(cfg.clock);
   });
 
   it('rejects a malformed seed or start time', () => {

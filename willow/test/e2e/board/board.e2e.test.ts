@@ -30,6 +30,7 @@ const SCENES = [
   'play', 'crowd', 'tapped', 'attack', 'buttons', 'charge', 'horde', 'block', 'answer', 'cancel', 'choosing', 'waiting', 'starting', 'both', 'bare', 'play&local', 'crowd&local',
   'blocks', 'blocked', 'overrun', 'blocks&around=ranked&notices', 'overrun&around=casual&notices',
   'crowd&around=casual&notices', 'block&around=ranked&notices', 'attack&around=casual&notices', 'answer&around=ranked', 'charge&around=casual',
+  'crowd&time=rope&around=ranked', 'attack&time=extra&around=casual', 'block&time=low&around=ranked', 'play&time=theirs&around=casual',
 ];
 /** Twenty letters, the longest name there is. */
 const LONGEST = 'Bartholomew_the_2nd_';
@@ -138,9 +139,12 @@ describe('the board of a wide window', () => {
         expect(await pilesPlace(page), `${scene}: the piles`).toEqual([]);
         expect(await versionProblems(page), `${scene}: the version`).toEqual([]);
       }
-      // The longest name is cut after the clock, where it says whose time it is, and nowhere does it push anything.
-      await show(page, `crowd&around=ranked&notices&name=${LONGEST}`);
-      expect((await look(page, 'longest-name', MOUSE)).filter((line) => !line.includes('(priority-timer) is cut off')), LONGEST).toEqual([]);
+      // The longest name is cut after the clock, where it says whose time it is, and in a small window where it says whose
+      // turn it is. Nowhere does it push anything.
+      for (const time of ['notices', 'time=theirs']) {
+        await show(page, `crowd&around=ranked&${time}&name=${LONGEST}`);
+        expect((await look(page, `longest-name-${time}`, MOUSE)).filter((line) => !/\((priority-timer|center-turn-label[^)]*)\) is cut off/.test(line)), `${LONGEST}, ${time}`).toEqual([]);
+      }
       expect(await page.locator('#priority-timer').innerText()).toMatch(/^\d+s · Bart/);
     }));
   }
@@ -575,6 +579,32 @@ describe('the board of a wide window', () => {
     await page.click('#btn-settings-close');
     await expect.poll(wide).toBe(0);
   }));
+
+  it('the rope burns along the side of the player whom the game waits for, as long as the part of the 30 seconds that is left', async () => {
+    for (const size of [SIZES[0], LAPTOP, LOW, SMALLEST]) {
+      await inWindow(size, async (page) => {
+        for (const [time, side, left] of [['rope', 'mine', 21], ['theirs', 'theirs', 17]] as const) {
+          const at = `${size.join('x')}, ${side}`;
+          await show(page, `crowd&time=${time}`);
+          await page.waitForTimeout(400); // the cord moves for a quarter of a second
+          const { rope, cord, seconds, edge } = await page.evaluate((mine) => {
+            const box = (sel: string) => document.querySelector(sel)!.getBoundingClientRect().toJSON() as DOMRect;
+            return {
+              rope: box('#rope'), cord: box('#rope > i'), seconds: parseInt(document.querySelector('.priority-timer-text')!.textContent!, 10),
+              edge: mine ? box('.player-area').top : box('.opponent-area').bottom,
+            };
+          }, side === 'mine');
+          expect(seconds, at).toBeGreaterThan(left - 8);
+          expect(seconds, at).toBeLessThanOrEqual(left);
+          const part = (cord.right - rope.left) / rope.width;
+          expect(part, at).toBeGreaterThan((seconds - 1.6) / 30);
+          expect(part, at).toBeLessThan((seconds + 0.6) / 30);
+          expect(rope.width, `${at}: across the board`).toBeGreaterThan(size[0] * 0.6);
+          expect(Math.abs((rope.top + rope.bottom) / 2 - edge), `${at}: at the edge of that side`).toBeLessThan(12);
+        }
+      });
+    }
+  });
 
   it("Pass Priority stands at the right of the hand, in one place with the stack or without it, away from End Turn", async () => {
     const box = async (page: Page, sel: string) => {

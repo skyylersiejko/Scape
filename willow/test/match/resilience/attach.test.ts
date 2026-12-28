@@ -5,7 +5,6 @@ import { DEADLINE_MARGIN_MS } from '../../../src/match/online/times';
 import type { OnlineMatchSession } from '../../../src/match/online/session';
 import type { OnlineMatchControllerOptions } from '../../../src/match/online/OnlineMatchController';
 import { NO_ABANDON } from '../../../src/match/online/abandon';
-import { NO_TURN_DEADLINE } from '../../../src/match/online/deadlines';
 import { attachResilience, type ResilienceSession, type ResilienceView } from '../../../src/match/online/resilience';
 import { FakeSession, FakeVisibility, T0, fakeClockChanges, headOf, play, quietLog, startState } from './fixtures';
 
@@ -32,22 +31,24 @@ describe('attachResilience', () => {
     const clock = fakeClockChanges();
     const session = new FakeSession(first);
     const r = attachResilience(session, { visibility: vis, clockChanges: clock.source, logger: quietLog() });
-    expect(r.view()).toEqual({ turn: NO_TURN_DEADLINE, abandon: NO_ABANDON });
+    expect(r.view()).toEqual({ abandon: NO_ABANDON });
     const seen: ResilienceView[] = [];
     const off = r.subscribe(() => seen.push(r.view()));
     session.tip(s2, 2, headOf(s2, 2, T0));
-    session.setPresence({ on: false, at: T0 - 1_500 });
-    const abandon = { opponentOff: true, claimAt: T0 - 1_500 + L.abandonMs + DEADLINE_MARGIN_MS, willClaim: true };
-    const turn = { mine: true, byWindow: false };
-    expect(seen).toEqual([{ turn, abandon: NO_ABANDON }, { turn, abandon }]);
+    expect(seen).toEqual([]); // the turn deadline has nothing to show
+    session.setPresence({ on: false, at: T0 - 2_000 });
+    const claimAt = T0 - 2_000 + L.abandonMs + DEADLINE_MARGIN_MS;
+    expect(seen).toEqual([{ abandon: { opponentOff: true, claimAt, willClaim: true } }]);
     off();
     session.setConnected(false);
     session.setConnected(true);
-    expect(seen).toHaveLength(2);
+    expect(seen).toHaveLength(1);
     // The abandon claim falls due first, then the viewer's own timeout.
-    await vi.advanceTimersByTimeAsync(L.abandonMs - 1_500 + DEADLINE_MARGIN_MS);
+    const deadline = s2.deadline!.at;
+    expect(claimAt).toBeLessThan(deadline);
+    await vi.advanceTimersByTimeAsync(claimAt - T0);
     expect(session.calls.map((c) => [c.action.t, c.opts?.ifSeq])).toEqual([['claimAbandon', 2]]);
-    await vi.advanceTimersByTimeAsync(L.turnShownMs - (L.abandonMs - 1_500 + DEADLINE_MARGIN_MS));
+    await vi.advanceTimersByTimeAsync(deadline - claimAt);
     expect(session.calls.map((c) => [c.action.t, c.opts?.ifSeq])).toEqual([['claimAbandon', 2], ['claimTimeout', 2]]);
     r.dispose();
     r.dispose();

@@ -149,17 +149,6 @@ describe('LobbyPanels.show', () => {
     panels.dispose();
   });
 
-  it('tells them whether the lobby reads who is online: it does while its list is on screen', () => {
-    let reads = false;
-    const panels = mounted(panel('chat', 'chat', 10, { update: (ctx) => { reads = ctx.readsOnline; } }));
-    expect(reads).toBe(true);
-    panels.show(sections('play', 'chat'));
-    expect(reads).toBe(false);
-    panels.show(sections('play', 'chat', 'players'));
-    expect(reads).toBe(true);
-    panels.dispose();
-  });
-
   it('redraws only when that changes', () => {
     const panels = mounted(panel('chat', 'chat'));
     panels.show(sections('play', 'chat'));

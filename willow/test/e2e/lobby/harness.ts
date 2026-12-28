@@ -7,9 +7,9 @@
 //   &ranked=1   the search is a ranked one
 //   &placement=1  the player is in placement, at game 5 of 10: a ranked search offers a game against Willow (N20.10)
 //   &counted=1  and the lobby opens with such a game just counted
-//   &capped=1   the list of who is online is cut
+//   &online=<n> so many players are online (default 8, the player among them)
 //   &news=<n>   so many pieces of news (0-5), the second as long as the rules allow
-//   &cup=1      the clock of the next Saturday Cup on the banner
+//   &cup=1      the clock of the next Saturday Cup on the banner, with how many have signed up
 //   &full=1     stand-ins in every place that the lobby's features fill: all tabs, chat, past games, friends
 // Times come from the page clock, which the test pauses. window.__lobbyHarness records what the
 // screen asked for: the matchmaker's calls and the routes it navigated to.
@@ -46,7 +46,7 @@ interface Harness {
 
 const params = new URLSearchParams(location.search);
 const view = params.get('state') ?? 'idle';
-const capped = params.get('capped') === '1';
+const online = Number(params.get('online') ?? 8);
 const full = params.get('full') === '1';
 const harness: Harness = { calls: [], routes: [], ready: false, state: () => mm.state() };
 (window as unknown as { __lobbyHarness: Harness }).__lobbyHarness = harness;
@@ -144,13 +144,16 @@ const players: OnlineUser[] = [
   { uid: 'harnessE6', name: 'Guest-8', st: 'match', picture: 'e4' },
   { uid: 'harnessF7', name: 'Guest-123456', st: null, picture: null },
 ];
+/** The player first, so that a page can be alone, and as many more as it takes. */
+const everybody = [...players].sort((x, y) => Number(y.uid === ME.uid) - Number(x.uid === ME.uid));
+while (everybody.length < online) everybody.push({ uid: `harnessMore${everybody.length}`, name: `Guest-${2000 + everybody.length}`, st: 'lobby', picture: null });
 
 const subscribeOnline: SubscribeOnline = (_client, listener, options) => {
   let active = true;
   const limit = options?.limit ?? 200;
-  const users = capped ? players.slice(0, Math.min(limit, players.length)) : players;
+  const users = everybody.slice(0, Math.min(limit, online));
   queueMicrotask(() => {
-    if (active) listener({ count: users.length, users, capped, limit: capped ? users.length : limit });
+    if (active) listener({ count: users.length, users, capped: users.length >= limit, limit });
   });
   return () => { active = false; };
 };
@@ -229,6 +232,7 @@ if (view === 'banner') {
     panels: full ? standIns() : [],
     news: { value: { news }, subscribe: () => () => {} },
     cup: params.get('cup') === '1' ? { now: { begun: null, next: nextCup, over: null, until: null }, subscribe: () => () => {} } : null,
+    ...(params.get('cup') === '1' ? { signUps: { cup: nextCup, count: 12_345, subscribe: () => () => {} } } : {}),
     ...(view === 'active' ? { watchActiveMatch: (listener: (mid: string | null) => void) => { listener(HARNESS_MID); return () => {}; } } : {}),
     placement,
   });

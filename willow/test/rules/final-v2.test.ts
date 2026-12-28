@@ -3,12 +3,12 @@
 // after the claim. What is final stays final: version 1 also looked at presence,
 // which the loser writes, so the loser could reopen a lost game.
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { appliedPath, claimPath, disputePath, matchPresencePath, okPath, rankedDisputeUpdate, rulingPath, voidPath } from '../../src/net/contract';
-import { DB_EMU, L, SKEW, TS, assertFails, assertSucceeds, cast, dig, logClaim, move, newMid, openSuite, seedMatch, upd, waitPast, type Db, type Suite } from './helpers';
+import { appliedPath, claimPath, disputePath, matchPresencePath, okPath, rankedDisputeUpdate, resultDispute, rulingPath, voidPath } from '../../src/net/contract';
+import { DB_EMU, L, SKEW, TS, assertFails, assertSucceeds, cast, dig, fresh, logClaim, move, newMid, openSuite, seedMatch, upd, waitPast, type Db, type Suite } from './helpers';
 
 const WINDOW = L.disputeWindowMs;
 const ago = (ms: number) => Date.now() - ms;
-const dispute = { seq: 1, why: 'claim', at: TS };
+const dispute = resultDispute({ seq: 1, why: 'claim' }, TS);
 
 describe.skipIf(!DB_EMU)('FINAL: when a claim can no longer be disputed', () => {
   let s: Suite;
@@ -26,7 +26,7 @@ describe.skipIf(!DB_EMU)('FINAL: when a claim can no longer be disputed', () => 
     await seedMatch(s, m, { a, b, stage: 'started', presence: o.presence && { b: o.presence } });
     await s.patch({
       [`matches/${m}/meta/mode`]: o.mode ?? 'casual',
-      [`matches/${m}/head`]: { seq: 1, by, at, toAct: '', h: dig('s1'), na: 1, nb: 0, ws: at },
+      [`matches/${m}/head`]: { seq: 1, by, at, toAct: '', h: dig('s1'), na: 1, nb: 0, ...fresh(at) },
       [claimPath(m)]: { w: by, why: o.why ?? 'game', by, at, seq: 1, h: dig('s1') },
     });
     return { a, b, m, at };
@@ -77,13 +77,13 @@ describe.skipIf(!DB_EMU)('FINAL: when a claim can no longer be disputed', () => 
     await assertFails(disputeBy(late.b, late.m));
   }, 15_000);
 
-  it('final at once: abandon, noreveal, noancient and concede; not game and afk', async () => {
+  it('final at once: abandon, noreveal, noancient and concede; not game, afk and time', async () => {
     for (const why of ['abandon', 'noreveal', 'noancient', 'concede']) {
       const g = await claimed({ why, presence: [true, Date.now()] });
       await assertFails(disputeBy(g.b, g.m));
       await assertFails(disputeBy(g.a, g.m));
     }
-    for (const why of ['game', 'afk']) {
+    for (const why of ['game', 'afk', 'time']) {
       const g = await claimed({ why });
       await assertSucceeds(disputeBy(g.b, g.m));
     }

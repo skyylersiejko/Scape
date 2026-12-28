@@ -23,7 +23,7 @@ function mounted(visible = true, before: (page: FakePage) => void = () => {}) {
   const page = guest(server, 'ann');
   before(page);
   const view = { visible };
-  const ctx = { ...page.ctx, mm: new FakeMatchmaker(), online: null, readsOnline: false, openTab() {}, get visible() { return view.visible; } } as LobbyPanelContext;
+  const ctx = { ...page.ctx, mm: new FakeMatchmaker(), online: null, openTab() {}, get visible() { return view.visible; } } as LobbyPanelContext;
   const item = mountPastGames(ctx);
   disposers.push(() => item.dispose());
   document.body.replaceChildren(item.el!);

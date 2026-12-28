@@ -162,7 +162,7 @@ export function offlineText(session: Pick<ConnectionSession, 'phase' | 'limits' 
   }
   const limit = clockText(session.limits.abandonMs);
   return awayMs < session.limits.abandonMs
-    ? `Your moves wait until you're back. After about ${limit} offline your opponent can claim the win.`
+    ? `Your moves wait until you're back. After about ${limit} offline, or sooner if your game clock runs out, your opponent can claim the win.`
     : `You have been offline for more than ${limit}, so your opponent can claim the win now. If they haven't, the match goes on when you're back.`;
 }
 

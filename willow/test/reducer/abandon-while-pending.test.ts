@@ -13,7 +13,7 @@ import { readFileSync } from 'node:fs';
 import type { GameState } from '../../src/types';
 import type { GameAction } from '../../src/game/actions/types';
 import { applyAction } from '../../src/game/reducer';
-import { computeDeadline, getPending } from '../../src/game/pending';
+import { getPending } from '../../src/game/pending';
 import { getPlayerState } from '../../src/game/engine';
 import { prepareMove } from '../../src/match/online/moves';
 import { applyEntry, checkClaim, checkTurn } from '../../src/match/online/replay';
@@ -22,7 +22,7 @@ import { DEADLINE_MARGIN_MS } from '../../src/match/online/times';
 import { LIMITS } from '../../src/net/contract';
 import { seatOf } from '../lib/log';
 import {
-  P1, P2, T0, cid, combatState, local, online, other, patchPlayer, pregameState, turnState, withStack,
+  P1, P2, T0, cid, combatState, local, online, other, patchPlayer, pregameState, turnState, waiting, withStack,
 } from './fixtures';
 
 const MID = 'MfixEngineAbandon000';
@@ -30,8 +30,6 @@ const SEQ = 7;
 /** The writer's serverNow() estimate and the server's `at` differ: only the timeless digest is compared. */
 const WRITER_NOW = T0 + 100_000;
 const SERVER_AT = T0 + 100_180;
-
-const timed = (s: GameState): GameState => ({ ...s, deadline: computeDeadline(s, { now: T0, online: true }) });
 
 type Outcome =
   | { ok: true; toAct: string; claim: unknown; peersAgree: boolean }
@@ -48,7 +46,7 @@ function writeAndReplay(s: GameState, by: string, action: GameAction): Outcome {
   if (!prepared.ok) return { ok: false, reason: prepared.reason };
   const { write } = prepared;
   const entry = { by: seatOf(P1, by), a: write.a, at: SERVER_AT, h: write.h };
-  const replayed = applyEntry(s, SEQ, entry, { prevAt: SERVER_AT - 1_000, turnMs: LIMITS.turnMs });
+  const replayed = applyEntry(s, SEQ, entry, LIMITS);
   if (!replayed.ok) return { ok: false, reason: `replay: ${replayed.finding.why}: ${replayed.finding.detail}` };
   const claimFinding = write.claim
     ? checkClaim(replayed.applied.state, { ...write.claim, seq: SEQ, h: write.h }, { seq: SEQ, h: write.h })
@@ -88,7 +86,7 @@ function finalBlowWindow(s: GameState, striker: string): GameState {
 
 describe.each(KINDS)('online, %s', (_name, kind, build) => {
   it.each([P1, P2])('turn player %s: either player may concede or claim abandon, and the peers agree', (turn) => {
-    const s = timed(build(turn));
+    const s = waiting(build(turn));
     const pending = getPending(s);
     expect(pending?.kind).toBe(kind);
     for (const by of [pending!.actors[0], other(pending!.actors[0])]) {
@@ -120,7 +118,7 @@ describe('the exceptions that stay', () => {
   });
 
   it('the owner of a discard still may not take any other game action', () => {
-    const s = timed(turnState(P1, P1, { pendingDiscard: { uid: P1, n: 1 } }));
+    const s = waiting(turnState(P1, P1, { pendingDiscard: { uid: P1, n: 1 } }));
     for (const action of [{ t: 'advancePhase' }, { t: 'endTurn' }, { t: 'useAncient' }, { t: 'sacrificeLandscape', cardId: cid(P1, 'l1') }]) {
       expect(applyAction(s, P1, action, online()), action.t).toEqual({ ok: false, reason: 'discard a card first' });
     }
@@ -128,17 +126,17 @@ describe('the exceptions that stay', () => {
 });
 
 describe("the waiting player's claimTimeout during the opponent's discard (unchanged)", () => {
-  // P2 owes the discard in P1's turn; P1 waits. The rules let P1 claim from turnMs after the head.
-  const headAt = T0;
-  const s = timed(turnState(P1, P1, { pendingDiscard: { uid: P2, n: 1 } }));
+  // P2 owes the discard in P1's turn; P1 waits. P2's clock runs out 47 s after T0, and P1 may claim that 15 s later.
+  const s = waiting(turnState(P1, P1, { pendingDiscard: { uid: P2, n: 1 } }));
+  const claimAt = T0 + 62_000;
   const entry = (at: number, a: string, h: string) => ({ by: seatOf(P1, P1), a, at, h });
 
-  it('is accepted from turnMs on: the default discards the last card in hand, and the peers agree', () => {
+  it('is accepted from turnGraceMs after the deadline on: the default discards the last card in hand, and the peers agree', () => {
     expect(getPending(s)).toEqual({ kind: 'discard', actors: [P2] });
-    const at = headAt + LIMITS.turnMs;
-    const prepared = prepareMove(s, P1, { t: 'claimTimeout' }, { mid: MID, seq: SEQ, now: at - 150 });
+    expect(claimAt).toBe(s.deadline!.at + LIMITS.turnGraceMs);
+    const prepared = prepareMove(s, P1, { t: 'claimTimeout' }, { mid: MID, seq: SEQ, now: claimAt - 150 });
     if (!prepared.ok) throw new Error(prepared.reason);
-    const replayed = applyEntry(s, SEQ, entry(at, prepared.write.a, prepared.write.h), { prevAt: headAt, turnMs: LIMITS.turnMs });
+    const replayed = applyEntry(s, SEQ, entry(claimAt, prepared.write.a, prepared.write.h), LIMITS);
     if (!replayed.ok) throw new Error(`${replayed.finding.why}: ${replayed.finding.detail}`);
     expect(replayed.applied.digest).toBe(prepared.write.h);
     const after = replayed.applied.state;
@@ -148,10 +146,10 @@ describe("the waiting player's claimTimeout during the opponent's discard (uncha
     expect(prepared.write.toAct).toBe(P1);
   });
 
-  it('a peer refuses it before turnMs, as the rules do', () => {
-    const prepared = prepareMove(s, P1, { t: 'claimTimeout' }, { mid: MID, seq: SEQ, now: headAt + LIMITS.turnMs - 1 });
+  it('a peer refuses it before that', () => {
+    const prepared = prepareMove(s, P1, { t: 'claimTimeout' }, { mid: MID, seq: SEQ, now: claimAt - 1 });
     if (!prepared.ok) throw new Error(prepared.reason);
-    const replayed = applyEntry(s, SEQ, entry(headAt + LIMITS.turnMs - 1, prepared.write.a, prepared.write.h), { prevAt: headAt, turnMs: LIMITS.turnMs });
+    const replayed = applyEntry(s, SEQ, entry(claimAt - 1, prepared.write.a, prepared.write.h), LIMITS);
     expect(replayed.ok ? null : replayed.finding.why).toBe('toAct');
   });
 });
@@ -191,16 +189,16 @@ describe("the abandon window is unchanged: the opponent's presence off for aband
   });
 
   it('replay leaves the window to the rules: no writer or time check for claimAbandon', () => {
-    const s = timed(turnState(P1, P1, { pendingDiscard: { uid: P1, n: 1 } }));
+    const s = waiting(turnState(P1, P1, { pendingDiscard: { uid: P1, n: 1 } }));
     for (const by of [P1, P2]) {
-      expect(checkTurn(s, { seq: SEQ, by, action: { t: 'claimAbandon' }, at: SERVER_AT }, { prevAt: SERVER_AT, turnMs: LIMITS.turnMs })).toBeNull();
+      expect(checkTurn(s, { seq: SEQ, by, action: { t: 'claimAbandon' }, at: T0 }, LIMITS)).toBeNull();
     }
   });
 
   it('the client: no claim while the opponent is present or has no row; then abandonMs after it went off', () => {
     const base = {
       limits: LIMITS, phase: 'playing' as const, connected: true, seq: SEQ, result: null,
-      head: { seq: SEQ, by: P2, at: T0, toAct: P1, h: '0', na: 0, nb: 0, ws: T0 },
+      head: { seq: SEQ, by: P2, at: T0, toAct: P1, h: '0', na: 0, nb: 0, ws: T0, pw: T0, ta: 0, tb: 0 },
     };
     expect(planAbandon({ ...base, presence: null }).view.claimAt).toBeNull();
     expect(planAbandon({ ...base, presence: { on: true, at: T0 } }).view.claimAt).toBeNull();

@@ -1,4 +1,4 @@
-// Online-play contract, protocol version 3: Realtime Database paths, value
+// Online-play contract: Realtime Database paths, value
 // shapes, limits, multi-path updates and a few pure helpers shared by the game,
 // the net layer, the rules generator and the tests. Matches, accounts, ranked
 // play and /config live here; chat, friends and moderation live in
@@ -23,7 +23,7 @@ import type { GameConfig } from '../types';
  * shapes, action encoding, rules, or anything that changes how a log replays
  * (engine rules, RNG consumption order, id scheme, digest).
  */
-export const PROTOCOL_VERSION = 8;
+export const PROTOCOL_VERSION = 9;
 
 // ---------------------------------------------------------------------------
 // Limits: the protocol's timings and bounds. They are built-in constants, never
@@ -32,14 +32,31 @@ export const PROTOCOL_VERSION = 8;
 // limits, SP, the Elo table) are in /config (ScapeConfig below).
 
 export interface Limits {
-  /** Turn and priority deadline shown to players (engine timers use it). */
-  readonly turnShownMs: number;
+  /**
+   * Time in a game (game/clock.ts, the rules of MTG Arena). From the moment the game asks a player until
+   * their turn clock runs.
+   */
+  readonly clockDelayMs: number;
+  /** The turn clock in one's own turn. */
+  readonly turnClockMs: number;
+  /** The turn clock in the other player's turn, and the most that some of the added time fills it up to. */
+  readonly answerClockMs: number;
+  /** The last part of a turn clock, which shows as the rope. */
+  readonly ropeMs: number;
+  /** One extra time. */
+  readonly extraTimeMs: number;
+  /** The most extra times a player keeps. */
+  readonly extraTimeMax: number;
+  /** Turns of one's own without the rope that earn an extra time. */
+  readonly quickTurns: number;
+  /** One second of the time that moves and steps add. */
+  readonly addedSecondMs: number;
+  /** Asked for this long without an answer of their own, a player loses when their turn clock runs out ('afk'). */
+  readonly idleMs: number;
+  /** The game clock: a player's time for the whole game. At its end they lose ('time'). */
+  readonly gameClockMs: number;
   /** Network grace before the waiting player may claim a timeout. */
   readonly turnGraceMs: number;
-  /** Rule-enforced claim window: turnShownMs + turnGraceMs after head.at. */
-  readonly turnMs: number;
-  /** Consecutive timeouts that lose the match ('afk'). */
-  readonly afkLimit: number;
   /** Offline time (match presence) after which the opponent may claim 'abandon'. */
   readonly abandonMs: number;
   /** After meta.at: a player whose opponent never committed may void ('noshow'). */
@@ -69,21 +86,21 @@ export interface Limits {
    * can spam a lost game into a 'maxseq' void.
    */
   readonly maxActsPerPlayer: number;
-  /**
-   * The turn window: once the same player has been pending this long (since
-   * head.ws), the waiting player may claim each remaining step's timeout.
-   */
-  readonly windowMs: number;
-  /** The turn window as the engine and the players see it: windowMs - turnGraceMs. */
-  readonly windowShownMs: number;
 }
 
 /** Production values (the rules hard-code these). */
 export const LIMITS: Limits = Object.freeze({
-  turnShownMs: 30_000,
+  clockDelayMs: 2_000,
+  turnClockMs: 61_000,
+  answerClockMs: 45_000,
+  ropeMs: 30_000,
+  extraTimeMs: 30_000,
+  extraTimeMax: 4,
+  quickTurns: 3,
+  addedSecondMs: 1_000,
+  idleMs: 150_000,
+  gameClockMs: 900_000,
   turnGraceMs: 15_000,
-  turnMs: 45_000,
-  afkLimit: 3,
   abandonMs: 90_000,
   noShowMs: 60_000,
   revealMs: 30_000,
@@ -95,8 +112,6 @@ export const LIMITS: Limits = Object.freeze({
   maxSeq: 3_000,
   actionMaxLen: 512,
   maxActsPerPlayer: 1_499,
-  windowMs: 180_000,
-  windowShownMs: 165_000,
 });
 
 /**
@@ -105,10 +120,17 @@ export const LIMITS: Limits = Object.freeze({
  * these and inject the same object into the client.
  */
 export const TEST_LIMITS: Limits = Object.freeze({
-  turnShownMs: 2_000,
+  clockDelayMs: 200,
+  turnClockMs: 2_000,
+  answerClockMs: 2_000,
+  ropeMs: 1_000,
+  extraTimeMs: 1_000,
+  extraTimeMax: 4,
+  quickTurns: 3,
+  addedSecondMs: 20,
+  idleMs: 5_000,
+  gameClockMs: 60_000,
   turnGraceMs: 1_000,
-  turnMs: 3_000,
-  afkLimit: 3,
   abandonMs: 3_000,
   noShowMs: 2_000,
   revealMs: 2_000,
@@ -120,13 +142,11 @@ export const TEST_LIMITS: Limits = Object.freeze({
   maxSeq: 60,
   actionMaxLen: 512,
   maxActsPerPlayer: 29,
-  windowMs: 9_000,
-  windowShownMs: 8_000,
 });
 
 /**
  * The shortest time between two writes that leave a lobby presence row online. Each one reaches
- * everybody who has the list of who is online on screen, and every searcher. An honest player
+ * everybody in the lobby, and every searcher. An honest player
  * changes its status some eight times an hour.
  */
 export const PRESENCE_GAP_MS = 2_000;
@@ -436,12 +456,14 @@ export const MATCH_MODES = ['casual', 'ranked'] as const satisfies readonly Matc
 export type PresenceStatus = 'lobby' | 'queue' | 'match' | 'willow';
 export const PRESENCE_STATUSES = ['lobby', 'queue', 'match', 'willow'] as const satisfies readonly PresenceStatus[];
 
+/** How a game that its log decides can end, as its claim says it. */
+export type LogWhy = 'game' | 'concede' | 'afk' | 'time' | 'abandon';
 /**
- * Why a claim names a winner. Log-based: game, concede, afk, abandon. Setup:
+ * Why a claim names a winner. Log-based: game, concede, afk, time, abandon. Setup:
  * noreveal, and noancient in ranked only (casual voids a missing pick instead).
  */
-export type ClaimWhy = 'game' | 'concede' | 'afk' | 'abandon' | 'noreveal' | 'noancient';
-export const CLAIM_WHYS = ['game', 'concede', 'afk', 'abandon', 'noreveal', 'noancient'] as const satisfies readonly ClaimWhy[];
+export type ClaimWhy = LogWhy | 'noreveal' | 'noancient';
+export const CLAIM_WHYS = ['game', 'concede', 'afk', 'time', 'abandon', 'noreveal', 'noancient'] as const satisfies readonly ClaimWhy[];
 /** Rule-checked forfeits: the rules verify the loser's absence or missed deadline themselves. */
 export const FORFEIT_WHYS = ['abandon', 'noreveal', 'noancient'] as const satisfies readonly ClaimWhy[];
 /**
@@ -460,7 +482,7 @@ export const BUDGET_FREE_ACTIONS = ['concede', 'claimTimeout', 'claimAbandon'] a
 
 /**
  * GameState.endReason (and the gameOver event's why) as the reducer sets them: the
- * engine's wins, from 'life' to 'finalBlow', concede, afk, abandon, and the pregame
+ * engine's wins, from 'life' to 'finalBlow', concede, afk, time, abandon, and the pregame
  * abort noancient (with aborted set and no winner).
  */
 export const END_REASONS = [
@@ -473,24 +495,25 @@ export const END_REASONS = [
   'finalBlow',
   'concede',
   'afk',
+  'time',
   'abandon',
   'noancient',
 ] as const;
 
 /**
- * The claim reason for a finished state's endReason: concede, afk and abandon
+ * The claim reason for a finished state's endReason: concede, afk, time and abandon
  * map to themselves, the pregame abort (noancient) to null (no claim: no
  * contest), every other win to 'game'.
  */
-export function claimWhyFor(endReason: string | undefined): 'game' | 'concede' | 'afk' | 'abandon' | null {
-  if (endReason === 'concede' || endReason === 'afk' || endReason === 'abandon') return endReason;
+export function claimWhyFor(endReason: string | undefined): LogWhy | null {
+  if (endReason === 'concede' || endReason === 'afk' || endReason === 'time' || endReason === 'abandon') return endReason;
   if (endReason === 'noancient') return null;
   return 'game';
 }
 
 /** Why a match ended with no contest through result/void. */
-export type VoidWhy = 'noshow' | 'noancient' | 'stale' | 'maxseq';
-export const VOID_WHYS = ['noshow', 'noancient', 'stale', 'maxseq'] as const satisfies readonly VoidWhy[];
+export type VoidWhy = 'noshow' | 'noancient' | 'stale' | 'maxseq' | 'version';
+export const VOID_WHYS = ['noshow', 'noancient', 'stale', 'maxseq', 'version'] as const satisfies readonly VoidWhy[];
 
 /** What a peer found wrong when it disputes (result/dispute/{uid}/why). */
 export type DisputeWhy = 'parse' | 'illegal' | 'digest' | 'toAct' | 'claim' | 'reveal' | 'start';
@@ -594,8 +617,16 @@ export interface MatchHead {
   /** The moves written by a, and by b: what the action budget counts (maxActsPerPlayer). */
   na: number;
   nb: number;
-  /** When the window of the current toAct started. A move that keeps the turn keeps it (windowMs). */
+  /** When the match began to wait for toAct. A move after which it goes on waiting for the same player keeps it. */
   ws: number;
+  /** When it began to wait for the other player the last time before that: they were asked from pw to ws. */
+  pw: number;
+  /**
+   * The game clocks (gameClockMs): how long a and b were asked in all their waits that are over, the other
+   * player's last one (pw to ws) not yet among them. The rules work them out from the head before.
+   */
+  ta: number;
+  tb: number;
 }
 
 /**
@@ -610,6 +641,11 @@ export interface ActionEntry {
   a: string;
   at: number;
   h: string;
+  /**
+   * Only with a claimTimeout: from when on its writer may claim it (match/online/moves.ts, claimDue). The rules take
+   * it no sooner. They can't work that time out, and the writer's own idea of the time may be ahead.
+   */
+  due?: number;
 }
 
 /** matches/{mid}/presence/{uid}: match presence. onDisconnect().set({on:false, at}). */
@@ -631,6 +667,8 @@ export interface ResultDispute {
   seq: number;
   why: DisputeWhy;
   at: number;
+  /** PROTOCOL_VERSION of the disputer. Not in the disputes of version 8 and older. */
+  v?: number;
 }
 export interface ResultVoid {
   why: VoidWhy;
@@ -1099,6 +1137,8 @@ export function locksOf(skin: string): SkinLock[] {
 
 /** From this win in a row on, all of them in the cup, a win brings config/cup/run instead of config/cup/win. */
 export const CUP_RUN = 3;
+/** The shortest time between two sign-ups of one player: everybody who looks at the cup hears of each. Taking one back is free. */
+export const CUP_SIGN_UP_GAP_MS = 60_000;
 /**
  * cup/{k}/s/{uid}: n username, p points, w won, l lost. g is the player's count of ranked games
  * (ratings/{uid}/g) with the last one that was handed in, so that none counts twice.
@@ -1397,6 +1437,18 @@ export function cupRowPath(k: string, uid: Uid): string {
 export function cupTopPath(k: string): string {
   return `${CUP_ROOT}/${seg('cup key', CUP_KEY_RE, k)}/top`;
 }
+/** When the player signed up for it. Only the player reads it. */
+export function cupEntryPath(k: string, uid: Uid): string {
+  return `${CUP_ROOT}/${seg('cup key', CUP_KEY_RE, k)}/in/${uidSeg(uid)}`;
+}
+/** How many have. */
+export function cupCountPath(k: string): string {
+  return `${CUP_ROOT}/${seg('cup key', CUP_KEY_RE, k)}/n`;
+}
+/** When the player last signed up for a cup: {at}, for CUP_SIGN_UP_GAP_MS. */
+export function cupStampPath(uid: Uid): string {
+  return `rate/${uidSeg(uid)}/cup`;
+}
 
 /** The slot of the player's game number n in past/{uid}: k{n % PAST_RING}. */
 export function pastSlot(n: number): string {
@@ -1490,27 +1542,32 @@ export function pickUpdate(mid: MatchId, uid: Uid, d: AncientId, ts: ServerStamp
 /** What a head counts on from: the two players, and the head that the move follows. */
 export interface HeadBefore {
   meta: Pick<MatchMeta, 'a' | 'b'>;
-  /** Its ws to the millisecond as the server has it, never the SDK's guess for an unanswered update. */
-  head: Pick<MatchHead, 'seq' | 'toAct' | 'na' | 'nb' | 'ws'>;
+  /** Its times to the millisecond as the server has them, never the SDK's guess for an unanswered update. */
+  head: Pick<MatchHead, 'seq' | 'toAct' | 'na' | 'nb' | 'ws' | 'pw' | 'ta' | 'tb'>;
 }
 
 /** A head whose move happened `at`: a time, or the server's own stamp while it is being written. */
-export type HeadAt<At> = Omit<MatchHead, 'at' | 'ws'> & { at: At; ws: number | At };
+export type HeadAt<At> = Omit<MatchHead, 'at' | 'ws' | 'pw'> & { at: At; ws: number | At; pw: number | At };
 
 /**
  * The head that a move leaves behind it. Everything in it follows from the head before and the
  * move, so its writer stores it, and whoever reads the log works it out with the entry's own time
  * and need not be sent it.
  *
- * The mover's count goes up by one. ws stays exactly as it was while toAct stays the same, and is
- * the move's own time when the turn changes hands; the rules refuse either mistake.
+ * The mover's count goes up by one. While toAct stays the same, so do the times. When the match begins to
+ * wait for the other player, ws is the move's own time and pw the ws before, and that player's last wait,
+ * which ended with the ws before, joins their game clock. The wait that ends now joins the mover's when the
+ * match comes back to them: its length isn't known before the server has stamped this move. The rules
+ * refuse any other number.
  */
 export function headAfter<At>(before: HeadBefore, m: Pick<MoveWrite, 'seq' | 'by' | 'toAct' | 'h'>, at: At): HeadAt<At> {
   const { meta, head } = before;
   if (m.seq !== head.seq + 1) throw new Error(`contract: move ${m.seq} does not follow head ${head.seq}`);
   if (otherPlayer(meta, m.by) === '') throw new Error(`contract: ${shown(m.by)} is not in this match`);
-  const { na, nb, ws } = head;
-  if (![na, nb, ws].every(Number.isFinite)) throw new Error('contract: the head before this move has no counters');
+  const { na, nb, ws, pw, ta, tb } = head;
+  if (![na, nb, ws, pw, ta, tb].every(Number.isFinite)) throw new Error('contract: the head before this move has no counters');
+  const passes = m.toAct !== head.toAct;
+  const asked = (uid: Uid, before: number): number => before + (passes && m.toAct === uid ? ws - pw : 0);
   return {
     seq: m.seq,
     by: m.by,
@@ -1519,15 +1576,25 @@ export function headAfter<At>(before: HeadBefore, m: Pick<MoveWrite, 'seq' | 'by
     h: m.h,
     na: na + (m.by === meta.a ? 1 : 0),
     nb: nb + (m.by === meta.b ? 1 : 0),
-    ws: m.toAct === head.toAct ? ws : at,
+    ws: passes ? at : ws,
+    pw: passes ? ws : pw,
+    ta: asked(meta.a, ta),
+    tb: asked(meta.b, tb),
   };
 }
 
-/** The start marker: head seq 0, written once both picks exist. Nobody has moved yet, and the first window starts with it. */
-export function startUpdate(mid: MatchId, by: Uid, toAct: Uid, h: string, ts: ServerStamp): Record<string, unknown> {
+/**
+ * The start marker: head seq 0, written once both picks exist. Nobody has moved or was asked yet. The first wait
+ * began with the later pick, `since`: its time as the server has it, or the stamp when that pick is in this update.
+ */
+export function startUpdate(mid: MatchId, by: Uid, toAct: Uid, h: string, ts: ServerStamp, since: number | ServerStamp = ts): Record<string, unknown> {
   if (toAct === '') throw new Error('contract: the start marker needs a player to act');
-  const head: HeadAt<ServerStamp> = { seq: 0, by, at: ts, toAct, h, na: 0, nb: 0, ws: ts };
-  return { [headPath(mid)]: head };
+  return { [headPath(mid)]: headAtStart(by, toAct, h, ts, since) };
+}
+
+/** The head of the start marker. Who wrote it and when follows from nothing in the log; the rest does. */
+export function headAtStart<At>(by: Uid, toAct: Uid, h: string, at: At, since: number | At): HeadAt<At> {
+  return { seq: 0, by, at, toAct, h, na: 0, nb: 0, ws: since, pw: since, ta: 0, tb: 0 };
 }
 
 /** A move: write-once actions/{seq} plus head seq, and the claim when the move ends the game. */
@@ -1542,7 +1609,9 @@ export interface MoveWrite {
   h: string;
   /** Next actor, or '' when the action ended the game (then claim is required). */
   toAct: Uid | '';
-  claim?: { w: Uid; why: 'game' | 'concede' | 'afk' | 'abandon' };
+  claim?: { w: Uid; why: LogWhy };
+  /** ActionEntry.due. */
+  due?: number;
 }
 
 /** One move on top of `before`, the head it follows: the new head counts on from that one. */
@@ -1551,7 +1620,7 @@ export function moveUpdate(m: MoveWrite, ts: ServerStamp, before: HeadBefore): R
     throw new Error('contract: a move ends the game (toAct "") exactly when it carries a claim');
   }
   const head = headAfter(before, m, ts);
-  const entry: Stamped<ActionEntry> = { by: m.by === before.meta.a ? 'a' : 'b', a: m.a, at: ts, h: m.h };
+  const entry: Stamped<ActionEntry> = { by: m.by === before.meta.a ? 'a' : 'b', a: m.a, at: ts, h: m.h, ...(m.due !== undefined && { due: m.due }) };
   const out: Record<string, unknown> = {
     [actionPath(m.mid, m.seq)]: entry,
     [headPath(m.mid)]: head,
@@ -1875,6 +1944,8 @@ export interface CupScoreInput {
   /** The player's row and the first place of the cup so far. */
   row: CupRow | null;
   top: CupTop | null;
+  /** The player has signed up. If not, the game does it. */
+  signedUp: boolean;
   rating: Pick<RatingRow, 'g' | 'st'>;
   points: ConfigCup;
 }
@@ -1887,7 +1958,19 @@ export function cupScoreUpdate(i: CupScoreInput, ts: ServerStamp): Record<string
     const top: CupTop = { u: i.uid, n: i.name, p: row.p };
     out[cupTopPath(i.k)] = top;
   }
-  return out;
+  return i.signedUp ? out : { ...out, ...cupEntry(i.k, i.uid, ts) };
+}
+
+/** The player's row and the number go together. The server counts, so of two players at the same moment both are in. */
+const cupEntry = (k: string, uid: Uid, ts: ServerStamp) => ({ [cupEntryPath(k, uid)]: ts, [cupCountPath(k)]: PLUS_ONE });
+
+/** Signs the player up for a cup, which only says that they are coming: every ranked game in its hours counts. */
+export function cupSignUpUpdate(k: string, uid: Uid, ts: ServerStamp): Record<string, unknown> {
+  return { ...cupEntry(k, uid, ts), [cupStampPath(uid)]: { at: ts } };
+}
+/** Takes that back. Nobody can who has points in the cup. */
+export function cupTakeBackUpdate(k: string, uid: Uid): Record<string, unknown> {
+  return { [cupEntryPath(k, uid)]: null, [cupCountPath(k)]: MINUS_ONE };
 }
 
 // Willow's lineage.
@@ -1930,10 +2013,20 @@ export interface RankedDisputeInput extends LockClears {
 }
 
 /**
- * firebase's increment(1), spelled out because this file imports nothing at
- * runtime (a test keeps them equal). The rules see the resulting number.
+ * firebase's increment(1) and increment(-1), spelled out because this file imports
+ * nothing at runtime (a test keeps them equal). The rules see the resulting number.
  */
 const PLUS_ONE: ServerStamp = Object.freeze({ '.sv': Object.freeze({ increment: 1 }) });
+const MINUS_ONE: ServerStamp = Object.freeze({ '.sv': Object.freeze({ increment: -1 }) });
+
+/**
+ * What a player writes at disputePath(). It names the version that replayed the match: an older app
+ * that the same player has still open somewhere finds a mismatch in every game of this version, and
+ * the rules don't let that one end it.
+ */
+export function resultDispute(d: { seq: number; why: DisputeWhy }, ts: ServerStamp): Stamped<ResultDispute> {
+  return { seq: d.seq, why: d.why, at: ts, v: PROTOCOL_VERSION };
+}
 
 /**
  * A ranked dispute: the dispute itself and its record for the admins, and, for
@@ -1944,9 +2037,8 @@ const PLUS_ONE: ServerStamp = Object.freeze({ '.sv': Object.freeze({ increment: 
 export function rankedDisputeUpdate(d: RankedDisputeInput, ts: ServerStamp): Record<string, unknown> {
   const { a, b } = d.meta;
   if (otherPlayer(d.meta, d.by) === '') throw new Error(`contract: ${shown(d.by)} is not in this match`);
-  const dispute: Stamped<ResultDispute> = { seq: d.seq, why: d.why, at: ts };
   const out: Record<string, unknown> = {
-    [disputePath(d.mid, d.by)]: dispute,
+    [disputePath(d.mid, d.by)]: resultDispute(d, ts),
     [disputeRecordPath(d.mid, d.by)]: disputeRecord(d, 'ranked', ts),
   };
   if (d.first) {
@@ -2119,19 +2211,23 @@ export function otherPlayer(meta: Pick<MatchMeta, 'a' | 'b'>, uid: Uid): Uid | '
 
 /**
  * The online GameState.cfg. Both peers must build the genesis with exactly
- * this value, because it is part of the state and of its digest. The turn window
- * is in it, so the engine and the replay know how long a player may keep the turn.
+ * this value, because it is part of the state and of its digest.
  */
 export function onlineGameConfig(limits: Limits = LIMITS): GameConfig {
   return {
-    afkLimit: limits.afkLimit,
-    timers: {
-      priority: limits.turnShownMs,
-      blocks: limits.turnShownMs,
-      pregame: limits.ancientMs,
+    pregameMs: limits.ancientMs,
+    clock: {
+      delayMs: limits.clockDelayMs,
+      turnMs: limits.turnClockMs,
+      answerMs: limits.answerClockMs,
+      ropeMs: limits.ropeMs,
+      extraMs: limits.extraTimeMs,
+      extraMax: limits.extraTimeMax,
+      quickTurns: limits.quickTurns,
+      addedMs: limits.addedSecondMs,
+      idleMs: limits.idleMs,
+      gameMs: limits.gameClockMs,
     },
-    windowMs: limits.windowMs,
-    windowShownMs: limits.windowShownMs,
   };
 }
 

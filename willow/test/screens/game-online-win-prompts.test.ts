@@ -1,8 +1,9 @@
 // @vitest-environment happy-dom
 // After an online match ends with a winner, however it ends (the opponent
-// concedes, a player idles out, an abandoned match is claimed, the game's own
-// end) and from either seat, the win overlay is the only layer drawn over the
-// board, so its Return to Lobby stays on top and works:
+// concedes, a player gives no answer for too long or uses up their game clock,
+// an abandoned match is claimed, the game's own end) and from either seat, the
+// win overlay is the only layer drawn over the board, so its Return to Lobby
+// stays on top and works:
 //  - no prompt the state still holds is drawn over it: a ritual target, the
 //    damage choice, Grow's new Ancient, the owed discard. Not at once, not
 //    400 ms later (when the discard modal would come back), not after another
@@ -21,12 +22,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { GameState } from '../../src/types';
 import type { GameAction } from '../../src/game/actions/types';
 import { createInitialGameState, makeInstance } from '../../src/game/engine';
-import { computeDeadline } from '../../src/game/pending';
 import { applyAction } from '../../src/game/reducer';
-import { onlineGameConfig } from '../../src/net/contract';
 import { LocalController } from '../../src/match/LocalController';
 import type { MatchController } from '../../src/match/MatchController';
 import { GameScreen } from '../../src/screens/GameScreen';
+import { waiting } from '../reducer/fixtures';
 import { WILLOW, FakeOnlineController, HUMAN, SEED, T, genesis, mount, withPlayer } from '../match/local/fakes';
 
 const A = 'alice';
@@ -39,7 +39,7 @@ const SEATS = [
   { name: 'as player 2', viewer: B },
 ];
 
-/** Both Ancients chosen through the reducer with online rules, then (test setup) `turn`'s play 1 with priority. */
+/** Both Ancients chosen through the reducer with online rules, then (test setup) `turn`'s play 1 with priority and the clocks new. */
 function mainPhase(turn: string): GameState {
   let s = createInitialGameState('match1', A, B, { seed: SEED, now: Date.now() });
   for (const [by, defId] of [[A, 'nest_of_swarm'], [B, 'misty_isle']] as const) {
@@ -47,7 +47,7 @@ function mainPhase(turn: string): GameState {
     if (!r.ok) throw new Error(r.reason);
     s = r.state;
   }
-  return { ...s, currentTurn: turn, priorityPlayer: turn, phase: 'play1', combatStep: 'none' };
+  return waiting({ ...s, currentTurn: turn, priorityPlayer: turn, phase: 'play1', combatStep: 'none' }, Date.now());
 }
 
 /** The same for a local game: the human's play 1 with priority against Willow. */
@@ -88,15 +88,20 @@ const ENDINGS: {
     why: 'concede',
   },
   {
-    name: 'the viewer idles out (the opponent claims a third timeout in a row)',
-    // Two timeouts already counted, and the viewer's 30 s have just run out.
-    before: (v) => {
-      const s: GameState = { ...mainPhase(v), cfg: onlineGameConfig(), timeouts: { [v]: 2 } };
-      return { ...s, deadline: computeDeadline(s, { now: Date.now() - 30_000, online: true }) };
-    },
+    name: 'the viewer is not there (their turn clock runs out after 150 s without an answer, and the opponent claims it)',
+    // 89 s without an answer before this wait, whose 2 s and 61 s have just run out.
+    before: (v) => waiting(mainPhase(v), Date.now() - 63_000, { [v]: { idle: 89_000 } }),
     end: (ctl, v) => move(ctl, opponentOf(v), { t: 'claimTimeout' }),
     viewerWins: false,
     why: 'afk',
+  },
+  {
+    name: 'the opponent\'s game clock runs out (they claim it themselves)',
+    // 10 s of their 15 minutes were left as this wait began.
+    before: (v) => waiting(mainPhase(opponentOf(v)), Date.now() - 10_000, { [opponentOf(v)]: { game: 890_000 } }),
+    end: (ctl, v) => move(ctl, opponentOf(v), { t: 'claimTimeout' }),
+    viewerWins: true,
+    why: 'time',
   },
   {
     name: 'the opponent left on their turn (the viewer claims the abandoned match)',

@@ -7,7 +7,7 @@ import { getPending } from '../../game/pending';
 import { digest } from '../../game/digest';
 import { encodeAction, parseAction } from '../../game/actions/parse';
 import type { GameAction, Uid } from '../../game/actions/types';
-import { claimWhyFor, type MatchId, type MoveWrite } from '../../net/contract';
+import { claimWhyFor, type Limits, type LogWhy, type MatchId, type MoveWrite } from '../../net/contract';
 
 /** Actions anyone may write whatever head.toAct says (the rules check their own windows). */
 export const ANY_TIME_ACTIONS: ReadonlySet<GameAction['t']> = new Set(['concede', 'claimTimeout', 'claimAbandon']);
@@ -24,9 +24,21 @@ export function toActOf(state: GameState): Uid | '' {
 }
 
 /** The claim reason for a finished state (claimWhyFor(endReason)); null without a winner. */
-export function whyOf(state: GameState): 'game' | 'concede' | 'afk' | 'abandon' | null {
+export function whyOf(state: GameState): LogWhy | null {
   if (!state.winner) return null;
   return claimWhyFor(state.endReason);
+}
+
+/**
+ * From when on `me` may claim that the time of the player to act is up (§6.8): their own from the deadline on, the
+ * other player's once the grace after it is over. Undefined for every other move. The log entry carries it (`due`),
+ * and the rules refuse a claim that comes sooner, which is then sent again. Without it a page whose clock is ahead
+ * of the server's would end its own player's time early, or claim the other's too early, where the replay would
+ * find a move out of turn.
+ */
+export function claimDue(state: GameState, me: Uid, action: GameAction, { turnGraceMs }: Pick<Limits, 'turnGraceMs'>): number | undefined {
+  if (action.t !== 'claimTimeout' || !state.deadline) return undefined;
+  return state.deadline.at + (toActOf(state) === me ? 0 : turnGraceMs);
 }
 
 /** The timeless digest every head and log entry carries (§7). */

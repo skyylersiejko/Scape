@@ -5,7 +5,8 @@
 // waiting is in online-match.test.ts, and with a real server in test/e2e/reconnect.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { SECRET_STORAGE_PREFIX } from '../../src/net/contract';
-import { StartScreen, waitingMatch } from '../../src/screens/StartScreen';
+import { waitingMatch } from '../../src/net/waitingMatch';
+import { StartScreen } from '../../src/screens/StartScreen';
 
 const DAY = 86_400_000;
 const NOW = 1_797_500_000_000;

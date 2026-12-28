@@ -24,7 +24,7 @@ import { readFileSync } from 'node:fs';
 import { initializeTestEnvironment, type RulesTestEnvironment } from '@firebase/rules-unit-testing';
 import type { DatabaseReference } from 'firebase/database';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { PROTOCOL_VERSION, TEST_LIMITS, pairUpdate } from '../../src/net/contract';
+import { PROTOCOL_VERSION, TEST_LIMITS, disputePath, pairUpdate, resultDispute } from '../../src/net/contract';
 import {
   OFFLINE_GRACE_MS,
   createFirebaseClient,
@@ -574,7 +574,7 @@ describe.skipIf(!DB_HOST)(`matchmaking on the emulators (${PROJECT_ID}, ${RULES_
       const burst = await Promise.allSettled([
         db.update(root, pairUpdate(m, w.uid, v.uid, db.serverTimestamp())),
         db.update(root, {
-          [`matches/${m}/result/dispute/${w.uid}`]: { seq: 0, why: 'start', at: db.serverTimestamp() },
+          [disputePath(m, w.uid)]: resultDispute({ seq: 0, why: 'start' }, db.serverTimestamp()),
           [`active/${v.uid}`]: null,
           [`active/${w.uid}`]: null,
         }),

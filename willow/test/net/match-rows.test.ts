@@ -6,7 +6,7 @@ import { fakeDatabase } from '../match/ranked/fake-db';
 const MID = '-NabcdefghijklmnopqZ';
 const casual = { a: 'alice01', b: 'bob0001', mode: 'casual', v: PROTOCOL_VERSION, at: 1_000 };
 const ranked = { ...casual, mode: 'ranked', qa: 'r16', qb: 'r16', sa: 13, sb: 19, ra: 1250, rb: 1180, ga: 14, gb: 30, pl: false };
-const head = { seq: 3, by: 'alice01', at: 5_000, toAct: 'bob0001', h: '0123456789abcdef', na: 2, nb: 1, ws: 4_000 };
+const head = { seq: 3, by: 'alice01', at: 5_000, toAct: 'bob0001', h: '0123456789abcdef', na: 2, nb: 1, ws: 4_000, pw: 3_000, ta: 900, tb: 0 };
 
 /** The row without `key`, and the row with something else there. */
 const spoilt = (row: object, key: string): unknown[] => [

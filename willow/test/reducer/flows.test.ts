@@ -1,17 +1,19 @@
 // Whole flows through the reducer: priority in every step of a turn, the stack war, an attack
-// with and without a block, blocks with timeouts, the damage choice, AFK forfeit, the pregame
-// abort, the forced discard, a respond window, ending the turn, abandon claims and end reasons.
+// with and without a block, blocks with timeouts, the damage choice, a player who is not there,
+// the pregame abort, the forced discard, a respond window, ending the turn, abandon claims and
+// end reasons.
 import { describe, expect, it } from 'vitest';
 import type { GameState } from '../../src/types';
 import type { ApplyCtx } from '../../src/game/actions/types';
 import type { GameEvent } from '../../src/game/events';
 import { applyAction } from '../../src/game/reducer';
-import { computeDeadline, getPending } from '../../src/game/pending';
+import { ADDED, computeDeadline } from '../../src/game/clock';
+import { getPending } from '../../src/game/pending';
 import { getPlayerState } from '../../src/game/engine';
 import { pass, resolveTop } from '../lib/stack';
 import {
   ONLINE_CFG, P1, P2, STRANGER, T0, accepted, baseState, card, cid, combatState, local, online, other,
-  patchPlayer, pregameState, rejected, run, turnState, withStack, type CardName,
+  patchPlayer, pregameState, rejected, run, turnState, waiting, withStack, type CardName,
 } from './fixtures';
 
 const step = (s: GameState, actor: string, action: unknown, ctx: ApplyCtx): GameState =>
@@ -32,8 +34,8 @@ const ignite = (uid: string, n: 1 | 2 | 3 = 1) => ({ t: 'playCard', cardId: cid(
 const wp = (s: GameState, uid: string) => getPlayerState(s, uid).willPower;
 /** The phase, in combat the step. */
 const at = (s: GameState) => (s.phase === 'combat' ? s.combatStep : s.phase);
-/** The state with its deadline set as if the current wait began at `now`. */
-const timed = (s: GameState, now = T0): GameState => ({ ...s, deadline: computeDeadline(s, { now, online: true }) });
+/** A game against Willow that began to wait at T0. An online one, with its clocks: `waiting`. */
+const timed = (s: GameState): GameState => ({ ...s, deadline: computeDeadline(s, local(T0)) });
 
 // In most steps both players may act, the turn player first, and the step ends once both have passed in a row.
 // Three steps are one player's alone: nobody casts anything in those, nor while the damage choice is open.
@@ -333,26 +335,30 @@ describe('blocks and timeouts', () => {
   const T = P1;
   const N = P2;
   /** The merfolk attacks. Both may answer, T first. */
-  const attacked = () => {
-    const s = step(combatState(T, 'attackers'), T, { t: 'declareAttackers', cardIds: [cid(T, 'mer')], on: true }, online(T0 - 20));
-    return step(s, T, ADVANCE, online(T0 - 15));
+  const attacked = (ctx = online) => {
+    const start = combatState(T, 'attackers');
+    const s = step(ctx === online ? waiting(start) : start, T, { t: 'declareAttackers', cardIds: [cid(T, 'mer')], on: true }, ctx(T0));
+    return step(s, T, ADVANCE, ctx(T0));
   };
   /** Nobody did: the blocks step begins at T0. */
-  const atBlocks = () => step(step(attacked(), T, PASS, online(T0 - 5)), N, PASS, online(T0));
+  const atBlocks = (ctx = online) => step(step(attacked(ctx), T, PASS, ctx(T0)), N, PASS, ctx(T0));
 
-  it('the deadline is the blocks timer from when the step began', () => {
-    expect(atBlocks().deadline).toEqual({ actors: [N], kind: 'blocks', at: T0 + 30_000 });
+  it('the deadline is the time for the blocks from when the step began', () => {
+    expect(atBlocks(local).deadline).toEqual({ actors: [N], kind: 'blocks', at: T0 + 30_000 });
+    // Online the defender's 45 s and 13 s more: 10 s for the blockers, 3 s for the one being that can block. They run 2 s later.
+    expect(atBlocks().deadline).toEqual({ actors: [N], kind: 'blocks', at: T0 + 60_000, since: T0, from: T0 + 2_000 });
   });
 
   it('the attacker may claim only once the deadline passes; the default ends the blocks step', () => {
     const s = atBlocks();
-    expect(rejected(run(applyAction, s, T, { t: 'claimTimeout' }, online(T0 + 29_999)))).toMatch(/not passed/);
-    expect(rejected(run(applyAction, s, STRANGER, { t: 'claimTimeout' }, online(T0 + 30_000)))).toMatch(/player/);
-    const { state, events } = eventsOf(s, T, { t: 'claimTimeout' }, online(T0 + 30_000));
+    expect(rejected(run(applyAction, s, T, { t: 'claimTimeout' }, online(T0 + 59_999)))).toMatch(/not passed/);
+    expect(rejected(run(applyAction, s, STRANGER, { t: 'claimTimeout' }, online(T0 + 60_000)))).toMatch(/player/);
+    const { state, events } = eventsOf(s, T, { t: 'claimTimeout' }, online(T0 + 60_000));
     expect([state.combatStep, state.priorityPlayer]).toEqual(['pre-damage', T]);
     expect(state.timeouts).toEqual({ [N]: 1 });
     expect(events).toEqual([{ k: 'timeout', uid: N, kind: 'blocks' }]);
-    expect(state.deadline).toEqual({ actors: [T], kind: 'damageChoice', at: T0 + 60_000 });
+    // The attacker's own clock: 61 s, 7 s for the attack and 15 s for the blocks, 2 s after the game asks them.
+    expect(state.deadline).toEqual({ actors: [T], kind: 'damageChoice', at: T0 + 145_000, since: T0 + 60_000, from: T0 + 62_000 });
   });
 
   it('the defender may claim their own timeout at any time', () => {
@@ -362,17 +368,20 @@ describe('blocks and timeouts', () => {
   });
 
   it.each([['online', online], ['locally', local]] as const)('%s, nobody casts a spell during the step, and the defender goes on blocking', (_, ctx) => {
-    let s = atBlocks();
+    let s = atBlocks(ctx);
     expect(rejected(run(applyAction, s, N, ignite(N), ctx(T0 + 1)))).toBe('not while the blockers are chosen');
     expect(rejected(run(applyAction, s, T, ignite(T), ctx(T0 + 1)))).toMatch(/priority/);
-    expect(s.deadline).toEqual({ actors: [N], kind: 'blocks', at: T0 + 30_000 });
+    expect(getPending(s)).toEqual({ kind: 'blocks', actors: [N] });
     s = step(s, N, { t: 'declareBlockers', pairs: [[cid(N, 'mer'), cid(T, 'mer')]] }, ctx(T0 + 2));
     s = step(s, N, { t: 'finishBlocks' }, ctx(T0 + 3));
     expect([s.combatStep, s.priorityPlayer]).toEqual(['pre-damage', T]);
   });
 
-  it.each([['online', online], ['locally', local]] as const)('%s, blocks begin after a spell cast once the attack is declared resolves (R1)', (_, ctx) => {
-    let s = step(attacked(), T, PASS, ctx(T0));
+  it.each([
+    ['online', online, { at: T0 + 60_005, since: T0 + 6, from: T0 + 2_005 }],
+    ['locally', local, { at: T0 + 30_006 }],
+  ] as const)('%s, blocks begin after a spell cast once the attack is declared resolves (R1)', (_, ctx, wait) => {
+    let s = step(attacked(ctx), T, PASS, ctx(T0));
     s = step(s, N, ignite(N), ctx(T0 + 1));
     expect(rejected(run(applyAction, s, N, { t: 'declareBlockers', pairs: [[cid(N, 'mer'), cid(T, 'mer')]] }, ctx(T0 + 2)))).toMatch(/not the blocks step/);
     expect(rejected(run(applyAction, s, N, { t: 'finishBlocks' }, ctx(T0 + 2)))).toMatch(/not the blocks step/);
@@ -384,7 +393,7 @@ describe('blocks and timeouts', () => {
     s = step(s, T, PASS, ctx(T0 + 5));
     s = step(s, N, PASS, ctx(T0 + 6));
     expect([s.combatStep, s.priorityPlayer]).toEqual(['blocks', N]);
-    expect(s.deadline).toEqual({ actors: [N], kind: 'blocks', at: T0 + 6 + 30_000 });
+    expect(s.deadline).toEqual({ actors: [N], kind: 'blocks', ...wait });
     s = step(s, N, { t: 'declareBlockers', pairs: [[cid(N, 'mer'), cid(T, 'mer')]] }, ctx(T0 + 7));
     s = step(s, N, { t: 'finishBlocks' }, ctx(T0 + 8));
     expect([s.combatStep, s.priorityPlayer]).toEqual(['pre-damage', T]);
@@ -401,7 +410,7 @@ describe('blocks and timeouts', () => {
     };
 
     it('the only attacker: there is nothing left to block and no damage, so nobody is asked and the combat is over', () => {
-      const s = afterIgnite(attacked());
+      const s = afterIgnite(attacked(ctx));
       expect([s.phase, s.combatStep, s.priorityPlayer]).toEqual(['play2', 'none', T]);
       expect(getPending(s)).toEqual({ kind: 'main', actors: [T] });
       expect([s.pendingDamageChoice, wp(s, N)]).toEqual([undefined, 24]); // the Ignite's price, no damage
@@ -419,7 +428,7 @@ describe('blocks and timeouts', () => {
     });
 
     it('the only being that could block, killed by the attacker: nobody is asked to block, and the damage choice comes', () => {
-      const cast = step(attacked(), T, { t: 'playCard', cardId: cid(T, 'ign1'), target: cid(N, 'mer') }, ctx());
+      const cast = step(attacked(ctx), T, { t: 'playCard', cardId: cid(T, 'ign1'), target: cid(N, 'mer') }, ctx());
       const s = bothPass(resolveTop(cast, ctx()).state, ctx());
       expect(getPlayerState(s, N).yard.map(c => c.id)).toEqual([cid(N, 'mer')]);
       expect([s.combatStep, getPending(s)]).toEqual(['pre-damage', { kind: 'damageChoice', actors: [T] }]);
@@ -427,18 +436,18 @@ describe('blocks and timeouts', () => {
   });
 
   it.each([['online', online], ['against Willow', local]] as const)('the attacker never ends the step, %s', (_, ctx) => {
-    expect(rejected(run(applyAction, atBlocks(), T, { t: 'finishBlocks' }, ctx()))).toMatch(/defender/);
-    for (const action of [PASS, ADVANCE]) expect(rejected(run(applyAction, atBlocks(), T, action, ctx())), action.t).toMatch(/priority/);
+    expect(rejected(run(applyAction, atBlocks(ctx), T, { t: 'finishBlocks' }, ctx()))).toMatch(/defender/);
+    for (const action of [PASS, ADVANCE]) expect(rejected(run(applyAction, atBlocks(ctx), T, action, ctx())), action.t).toMatch(/priority/);
   });
 });
 
 describe('the damage choice', () => {
   const T = P2;
   const N = P1;
-  const choice = () => {
+  const choice = (begun = waiting) => {
     const s = combatState(T, 'pre-damage');
     const ps = getPlayerState(s, T);
-    return timed({
+    return begun({
       ...patchPlayer(s, T, {
         battlefield: [...ps.battlefield, card(cid(T, 'pon'), 'pondus')],
         attackers: [cid(T, 'mer'), cid(T, 'pon')],
@@ -454,13 +463,13 @@ describe('the damage choice', () => {
 
   it('additive adds the unblocked powers, multiplicative multiplies them, once both have passed', () => {
     for (const [mode, left] of [['additive', 20], ['multiplicative', 19]] as const) {
-      const chosen = step(choice(), T, { t: 'chooseDamageMode', mode }, local());
+      const chosen = step(choice(timed), T, { t: 'chooseDamageMode', mode }, local());
       expect([wp(chosen, N), wp(pass(chosen, local()).state, N), wp(bothPass(chosen, local()), N)], mode).toEqual([25, 25, left]);
     }
   });
 
   it('a claimed timeout chooses additive and counts against the attacker', () => {
-    const { state, events } = eventsOf(choice(), N, { t: 'claimTimeout' }, online(T0 + 30_000));
+    const { state, events } = eventsOf(choice(), N, { t: 'claimTimeout' }, online(T0 + 63_000));
     expect([state.damageMode, state.pendingDamageChoice, wp(state, N)]).toEqual(['additive', undefined, 25]);
     expect(state.timeouts).toEqual({ [T]: 1 });
     expect(events).toEqual([
@@ -484,11 +493,9 @@ describe('the damage choice', () => {
   });
 });
 
-describe('AFK', () => {
+describe('a player who is not there', () => {
   /** P2 claims P1's timeout each time its deadline passes. Where that was only P1's pass, P2 passes too before the next one. */
-  function idleTurn(
-    claims: number, ctxAt: (now: number) => ApplyCtx, start = timed(turnState(P1, P1, { cfg: ONLINE_CFG })),
-  ): { s: GameState; events: GameEvent[] } {
+  function idleTurn(claims: number, ctxAt: (now: number) => ApplyCtx, start: GameState): { s: GameState; events: GameEvent[] } {
     let s = start;
     let events: GameEvent[] = [];
     for (let i = 0; i < claims; i++) {
@@ -500,12 +507,13 @@ describe('AFK', () => {
     }
     return { s, events };
   }
+  /** P1's first play phase, the 61 s of their clock ahead of them, after `idle` ms of being asked without an answer. */
+  const asked = (idle: number) => waiting(turnState(P1), T0, { [P1]: { idle } });
 
-  it('online, the third consecutive timeout loses the match', () => {
-    const two = idleTurn(2, online).s;
-    expect([two.phase, two.combatStep, two.priorityPlayer, two.timeouts]).toEqual(['combat', 'pre', P2, { [P1]: 2 }]);
-    expect(two.winner).toBeUndefined();
-    const { s, events } = idleTurn(3, online);
+  it('online, they lose the match when their clock runs out after 150 s of being asked', () => {
+    const still = idleTurn(1, online, asked(88_999)).s;
+    expect([still.phase, still.priorityPlayer, still.timeouts, still.winner]).toEqual(['play1', P2, { [P1]: 1 }, undefined]);
+    const { s, events } = idleTurn(1, online, asked(89_000));
     expect([s.winner, s.endReason, s.deadline]).toEqual([P2, 'afk', null]);
     expect(events).toEqual([
       { k: 'timeout', uid: P1, kind: 'main' },
@@ -514,34 +522,42 @@ describe('AFK', () => {
     expect(rejected(run(applyAction, s, P1, { t: 'advancePhase' }, online()))).toMatch(/over/);
   });
 
-  it('each claim gives the idle player a fresh deadline even when the wait is the same kind', () => {
+  it('a claim leaves the idle player no new time, even when the wait is another one of the same kind', () => {
     // Nobody is chosen to attack, so the second play phase comes, and P1 is still the one to act.
-    const one = idleTurn(1, online, timed(combatState(P1, 'attackers'))).s;
-    expect([one.phase, one.deadline]).toEqual(['play2', { actors: [P1], kind: 'main', at: T0 + 60_000 }]);
+    const attackers = combatState(P1, 'attackers');
+    const one = idleTurn(1, online, waiting(attackers)).s;
+    const at = T0 + 63_000;
+    expect([one.phase, one.deadline]).toEqual(['play2', { actors: [P1], kind: 'main', at, since: at, from: T0 + 2_000 }]);
+    // Against Willow they have a whole one again.
+    const willow = idleTurn(1, local, timed(attackers)).s;
+    expect([willow.phase, willow.deadline]).toEqual(['play2', { actors: [P1], kind: 'main', at: T0 + 60_000 }]);
   });
 
-  it('a voluntary action resets the count', () => {
+  it('a voluntary action resets the count of the missed deadlines, and the time without an answer', () => {
     // From the draw step on: P1 is idle in it and in the play phase.
-    let s = idleTurn(2, online, timed(turnState(P1, P1, { phase: 'draw', cfg: ONLINE_CFG }))).s;
-    expect([s.phase, s.timeouts]).toEqual(['play1', { [P1]: 2 }]);
+    let s = idleTurn(2, online, waiting(turnState(P1, P1, { phase: 'draw' }))).s;
+    expect([s.phase, s.timeouts, s.clocks![P1].idle]).toEqual(['play1', { [P1]: 2 }, 61_000]);
     s = step(s, P2, PASS, online(s.deadline!.at - 1));
-    s = step(s, P1, ADVANCE, online(s.deadline!.at - 1));
+    s = step(s, P1, ADVANCE, online(s.deadline!.at));
     // P1's own step on before the attackers: P2 may answer first, and passes.
-    expect([s.timeouts, s.priorityPlayer]).toEqual([{ [P1]: 0 }, P2]);
+    expect([s.timeouts, s.clocks![P1].idle, s.priorityPlayer]).toEqual([{ [P1]: 0 }, 0, P2]);
     s = step(s, P2, PASS, online(s.deadline!.at - 1));
     expect([s.combatStep, s.priorityPlayer]).toEqual(['attackers', P1]);
+    // The 22 s that the attack adds with one being that can: P1 lets them pass.
     s = idleTurn(1, online, s).s;
-    expect([s.timeouts?.[P1], s.winner]).toEqual([1, undefined]);
+    expect([s.timeouts?.[P1], s.clocks![P1].idle, s.winner]).toEqual([1, 22_000, undefined]);
   });
 
-  it('the cfg limit applies, and a limit of 0 turns the forfeit off', () => {
-    expect(idleTurn(1, online, timed(turnState(P1, P1, { cfg: { ...ONLINE_CFG, afkLimit: 1 } }))).s.winner).toBe(P2);
-    expect(idleTurn(3, online, timed(turnState(P1, P1, { cfg: { ...ONLINE_CFG, afkLimit: 0 } }))).s.winner).toBeUndefined();
+  it('the time that the config names applies', () => {
+    const start = (idleMs: number) => ({ ...asked(0), cfg: { ...ONLINE_CFG, clock: { ...ONLINE_CFG.clock, idleMs } } });
+    expect(idleTurn(1, online, start(61_000)).s.endReason).toBe('afk');
+    expect(idleTurn(1, online, start(61_001)).s.winner).toBeUndefined();
   });
 
-  it('locally there is no AFK forfeit', () => {
-    const { s } = idleTurn(3, local);
-    expect([s.winner, s.timeouts]).toEqual([undefined, { [P1]: 3 }]);
+  it('locally nobody loses by it: six times 30 s, from the draw step to the end step', () => {
+    const { s } = idleTurn(6, local, timed(turnState(P1, P1, { phase: 'draw' })));
+    expect([s.phase, s.winner, s.timeouts]).toEqual(['end', undefined, { [P1]: 6 }]);
+    expect(s.clocks).toBeUndefined();
   });
 
   it('against Willow a claim in replenish, where nobody decides anything, neither counts nor resets; in the draw step it counts', () => {
@@ -556,12 +572,13 @@ describe('AFK', () => {
 describe('pregame', () => {
   it('both players are pending; the reducer sets started once both have picked', () => {
     expect(getPending(pregameState())).toEqual({ kind: 'pregame', actors: [P1, P2] });
-    let s = step(pregameState(), P1, { t: 'selectAncient', defId: 'misty_isle' }, online(T0));
+    let s = step(pregameState({ cfg: ONLINE_CFG }), P1, { t: 'selectAncient', defId: 'misty_isle' }, online(T0));
     expect([s.seq, s.started]).toEqual([1, false]);
     expect(s.deadline).toEqual({ actors: [P2], kind: 'pregame', at: T0 + 60_000 });
     s = step(s, P2, { t: 'selectAncient', defId: 'smoldering_volcano' }, online(T0 + 10));
     expect([s.seq, s.started]).toEqual([2, true]);
-    expect(s.deadline).toEqual({ actors: [P1], kind: 'main', at: T0 + 10 + 30_000 });
+    // Now the clocks run.
+    expect(s.deadline).toEqual({ actors: [P1], kind: 'main', at: T0 + 10 + 63_000, since: T0 + 10, from: T0 + 2_010 });
   });
 
   it('with no pick by the deadline, the other player aborts the match with no contest', () => {
@@ -595,13 +612,13 @@ describe('pregame', () => {
 });
 
 describe('the forced discard', () => {
-  const owing = (over: Partial<GameState> = {}) => timed(turnState(P1, P1, { pendingDiscard: { uid: P1, n: 1 }, ...over }));
+  const owing = (over: Partial<GameState> = {}) => waiting(turnState(P1, P1, { pendingDiscard: { uid: P1, n: 1 }, ...over }));
 
   it('a claimed timeout discards the last card in hand through the discard family', () => {
     const s = owing();
-    expect(s.deadline).toEqual({ actors: [P1], kind: 'discard', at: T0 + 30_000 });
-    expect(rejected(run(applyAction, s, P2, { t: 'claimTimeout' }, online(T0 + 29_999)))).toMatch(/not passed/);
-    const { state, events } = eventsOf(s, P2, { t: 'claimTimeout' }, online(T0 + 30_000));
+    expect(s.deadline).toEqual({ actors: [P1], kind: 'discard', at: T0 + 63_000, since: T0, from: T0 + 2_000 });
+    expect(rejected(run(applyAction, s, P2, { t: 'claimTimeout' }, online(T0 + 62_999)))).toMatch(/not passed/);
+    const { state, events } = eventsOf(s, P2, { t: 'claimTimeout' }, online(T0 + 63_000));
     expect(getPlayerState(state, P1).yard.map(c => c.id)).toEqual([cid(P1, 'land')]);
     expect(getPlayerState(state, P1).hand).toHaveLength(5);
     expect('pendingDiscard' in state).toBe(false);
@@ -612,7 +629,7 @@ describe('the forced discard', () => {
 
   it('with an empty hand the obligation lapses', () => {
     const s = owing({ p1State: { ...baseState().p1State, hand: [] } });
-    const state = step(s, P2, { t: 'claimTimeout' }, online(T0 + 30_000));
+    const state = step(s, P2, { t: 'claimTimeout' }, online(T0 + 63_000));
     expect('pendingDiscard' in state).toBe(false);
     expect(state.timeouts).toEqual({ [P1]: 1 });
   });
@@ -626,18 +643,19 @@ describe('the forced discard', () => {
 
 describe('a respond window', () => {
   it('nobody may respond to an Ancient: its player goes on in their main phase', () => {
-    const s = step(timed(turnState(P1)), P1, { t: 'useAncient' }, online(T0 + 5));
+    const s = step(waiting(turnState(P1)), P1, { t: 'useAncient' }, online(T0 + 5));
     expect(getPending(s)).toEqual({ kind: 'main', actors: [P1] });
-    expect(s.deadline).toEqual({ actors: [P1], kind: 'main', at: T0 + 5 + 30_000 });
+    // The same clock goes on, with the 7 s that the Ancient adds.
+    expect(s.deadline).toEqual({ actors: [P1], kind: 'main', at: T0 + 70_000, since: T0 + 5, from: T0 + 2_000 });
   });
 
   it('the opponent, holding priority on an empty stack after the turn player has passed, may pass or time out: the step ends', () => {
-    const s = step(timed(turnState(P1)), P1, ADVANCE, online(T0 + 5));
+    const s = step(waiting(turnState(P1)), P1, ADVANCE, online(T0 + 5));
     expect(getPending(s)).toEqual({ kind: 'respond', actors: [P2] });
-    expect(s.deadline).toEqual({ actors: [P2], kind: 'respond', at: T0 + 5 + 30_000 });
+    expect(s.deadline).toEqual({ actors: [P2], kind: 'respond', at: T0 + 5 + 47_000, since: T0 + 5, from: T0 + 2_005 });
     const passed = step(s, P2, PASS, online(T0 + 6));
     expect([passed.priorityPlayer, passed.phase, passed.combatStep]).toEqual([P1, 'combat', 'pre']);
-    const timedOut = step(s, P1, { t: 'claimTimeout' }, online(T0 + 5 + 30_000));
+    const timedOut = step(s, P1, { t: 'claimTimeout' }, online(T0 + 5 + 47_000));
     expect([timedOut.priorityPlayer, timedOut.phase, timedOut.combatStep, timedOut.timeouts]).toEqual([P1, 'combat', 'pre', { [P2]: 1 }]);
   });
 
@@ -655,10 +673,12 @@ describe('a respond window', () => {
 describe('endTurn', () => {
   it('jumps to the end step and passes there: the other player may still act before the turn is over', () => {
     for (const start of ['play1', 'draw', 'play2', 'end'] as const) {
-      const { state, events } = eventsOf(turnState(P1, P1, { phase: start }), P1, { t: 'endTurn' }, online(T0));
+      const { state, events } = eventsOf(waiting(turnState(P1, P1, { phase: start })), P1, { t: 'endTurn' }, online(T0));
       expect([state.currentTurn, state.phase, state.priorityPlayer, state.turnNumber], start).toEqual([P1, 'end', P2, 3]);
       expect(events).toEqual([]);
-      expect(state.deadline).toEqual({ actors: [P2], kind: 'respond', at: T0 + 30_000 });
+      // Before the second play phase it is passed over, and the other player gets the time that it gives them.
+      const second = start === 'play1' || start === 'draw' ? ADDED.second * 1_000 : 0;
+      expect(state.deadline).toEqual({ actors: [P2], kind: 'respond', at: T0 + 47_000 + second, since: T0, from: T0 + 2_000 });
       // An answer there: then both have to pass again.
       const answered = resolveTop(step(state, P2, ignite(P2), online()), online()).state;
       expect([answered.phase, answered.priorityPlayer, answered.currentTurn]).toEqual(['end', P1, P1]);
@@ -667,10 +687,11 @@ describe('endTurn', () => {
   });
 
   it('with their pass the turn is handed over: online up to the draw step', () => {
-    const { state, events } = eventsOf(step(turnState(P1), P1, { t: 'endTurn' }, online(T0)), P2, PASS, online(T0 + 10));
+    const { state, events } = eventsOf(step(waiting(turnState(P1)), P1, { t: 'endTurn' }, online(T0)), P2, PASS, online(T0 + 10));
     expect([state.currentTurn, state.phase, state.priorityPlayer, state.turnNumber]).toEqual([P2, 'draw', P2, 4]);
     expect(events).toEqual([{ k: 'log', lines: [`--- Turn 4: ${P2} ---`, `${P2} drew 1 card(s).`, `${P1} drew 1 card(s).`] }]);
-    expect(state.deadline).toEqual({ actors: [P2], kind: 'respond', at: T0 + 10 + 30_000 });
+    // The new turn gives them a new clock, that of a turn player.
+    expect(state.deadline).toEqual({ actors: [P2], kind: 'respond', at: T0 + 10 + 63_000, since: T0 + 10, from: T0 + 2_010 });
   });
 
   it('against Willow the new turn begins with replenish, which the screen shows', () => {
@@ -697,7 +718,7 @@ describe('endTurn', () => {
 
 describe('claimAbandon', () => {
   it('online, the present player takes the win', () => {
-    const { state, events } = eventsOf(timed(turnState(P1)), P2, { t: 'claimAbandon' }, online());
+    const { state, events } = eventsOf(waiting(turnState(P1)), P2, { t: 'claimAbandon' }, online());
     expect([state.winner, state.endReason, state.deadline]).toEqual([P2, 'abandon', null]);
     expect(events).toEqual([{ k: 'gameOver', winner: P2, why: 'abandon' }]);
   });

@@ -7,7 +7,7 @@ import { launchChrome } from '../lib/browser.ts';
 import { KNOWN_PREEXISTING, assertNoUnexpectedConsole, type AllowRule } from '../lib/console.ts';
 import { DAY, cupFrom, cupTable } from '../lib/cups.ts';
 import {
-  Namespace, lobbyPhase, matchView, meetInLobby, openDock, openLobby, openLobbyPart, pageModule, pickAncients, press, projectFromEnv, sleep, suiteEnabled,
+  Namespace, lobbyPhase, matchView, meetInLobby, openDock, openLobby, openLobbyPart, pickAncients, press, projectFromEnv, sleep, stageTimeNotice, suiteEnabled,
   text, until, views, type Player,
 } from '../mp/harness.ts';
 import { DEVICES, LOW_PHONES, isPhone, look as lookAt, misplaced, outOfSight, rulesWays, type Device, type Exception } from './devices.ts';
@@ -18,7 +18,7 @@ import { becomeAccount, devicePlayer } from './players.ts';
  * at the foot of the screen on a phone, and the screens it opens (profile, leaderboard, account, friends, admin);
  * an account's lobby with a friend and a private thread; and a match between a phone and a tablet:
  * the connecting panel, the picker and its chat, the board with the match's own items (auto-pass,
- * the opponent's status, the turn window's notice, the connection, the result) and its chat. Each
+ * the opponent's status, the notice about the player's time, the connection, the result) and its chat. Each
  * screen is checked as in mobile.e2e.test.ts (devices.ts) and photographed to test-results/mobile/;
  * and each has one way to the rules (the page's rulebook button, or the board's own). The pages are
  * looked at in the heights that a phone's browser leaves them too, and there as elsewhere what a
@@ -243,7 +243,7 @@ describe.skipIf(!suiteEnabled(PROJECT, 'production'))(`mobile online (E12, ${PRO
     }
   });
 
-  it('an account on a phone and on a tablet: the lobby\'s chat and friends, a request, a private thread', async () => {
+  it('an account on a phone and on a tablet: signing up for the cup, the lobby\'s chat and friends, a request, a private thread', async () => {
     const wren = await devicePlayer(browser, byName('phone-390x844'), 'wren', uids);
     const juno = await devicePlayer(browser, byName('tablet-768x1024'), 'juno', uids);
     await closeAll([wren, juno], async () => {
@@ -251,6 +251,12 @@ describe.skipIf(!suiteEnabled(PROJECT, 'production'))(`mobile online (E12, ${PRO
       await openLobby(juno, url);
       await becomeAccount(wren, 'Wren');
       await becomeAccount(juno, 'Juno');
+      await wren.page.tap('#lobby-tab-cup');
+      await looks(wren, 'lobby-cup-account', PAGE_PHONES);
+      await wren.page.tap('#btn-cup-sign-up');
+      await until('signed up', () => text(wren.page, '#cup-is-in'), (t) => t === "You're in");
+      await looks(wren, 'lobby-cup-in', PAGE_PHONES); // the way back is small, but not for a finger
+      await looks(wren, 'lobby-play-in', PAGE_PHONES, () => part(wren, 'play'));
       await looks(wren, 'lobby-chat-account', PAGE_PHONES, () => part(wren, 'chat'));
       await looks(juno, 'lobby-chat-account', TABLETS, () => part(juno, 'chat'));
 
@@ -369,16 +375,10 @@ describe.skipIf(!suiteEnabled(PROJECT, 'production'))(`mobile online (E12, ${PRO
       await ann.page.setViewportSize({ width: 390, height: 844 });
       await ann.page.tap('#btn-match-chat');
 
-      // The turn window's notice where it stands (in a match it comes after 2:15 in one turn, so,
-      // as test/e2e/reconnect does, it is the item itself, told that the window is ending).
-      await pageModule(ann.page, new URL(url).pathname, 'src/ui/match/TurnWindowNotice.ts', `(() => {
-        const item = m.mountTurnWindowNotice({ session: { limits: { windowMs: 180000 } }, resilience: { view: () => ({ turn: { mine: true, byWindow: true } }) } });
-        item.el.id = 'staged-turn-window-notice';
-        document.querySelector('.match-chrome-top').append(item.el);
-        item.update();
-      })()`);
-      await looks(ann, 'match-board-turn-window', PHONES, inPlace(ann));
-      await ann.page.evaluate(() => document.getElementById('staged-turn-window-notice')?.remove());
+      // The words about the player's time where they stand, the longest of them.
+      await stageTimeNotice(ann.page, new URL(url).pathname, 'Your time is up: the game passes for you until you get more time or the turn ends.');
+      await looks(ann, 'match-board-time', PHONES, inPlace(ann));
+      await ann.page.evaluate(() => document.getElementById('staged-time-notice')?.remove());
 
       // The phone's network goes: its board says so; the tablet reads that the opponent is away.
       await ann.page.setViewportSize({ width: 390, height: 844 });

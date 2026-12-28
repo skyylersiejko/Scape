@@ -254,12 +254,14 @@ export async function misplaced(page: Page, { handUp = false } = {}): Promise<st
     const all = (sel: string) => [...document.querySelectorAll(sel)].filter((node) => !node.closest('.overlay, .rules-tab, .more-list, #match-chat-panel'))
       .flatMap((node) => { const box = seen(node); return box ? [{ node, box, name: name(node) }] : []; });
     const things = all(up ? `.game-info-bar button${innerWidth > innerHeight ? ', .next-steps button' : ''}`
-      : '.game-screen button:not(.pile), .my-wp-circle, .opp-wp-circle, .wp-label-opp, .hand-count, .center-phase-text, .center-turn-label, .priority-mine, .priority-theirs, #priority-timer, .what-now, .stack-popup, .rotate-hint, .match-chrome button, .match-chrome-top .match-notice, .match-window-notice, .auto-pass-hint');
+      : '.game-screen button:not(.pile), .my-wp-circle, .opp-wp-circle, .wp-label-opp, .hand-count, .center-phase-text, .center-turn-label, .priority-mine, .priority-theirs, #priority-timer, .game-clock, .what-now, .stack-popup, .rotate-hint, .match-chrome button, .match-chrome-top .match-notice, .match-time-notice, .auto-pass-hint');
     const cards = all(up ? '.hand-area .card' : '.game-screen .card[data-id], .pile, .card-back, #ritual-zone');
 
+    /** The player's game clock is a tag at the foot of their WP. */
+    const tag = (a: Element, b: Element) => a.matches('.game-clock[data-clock="mine"]') && b.matches('.my-wp-circle');
     for (const a of things) {
       for (const card of cards) if (!a.node.contains(card.node) && !card.node.contains(a.node) && large(both(a.box, card.box))) found.push(`${a.name} lies on ${card.name}`);
-      for (const b of things) if (a !== b && !b.node.contains(a.node) && !a.node.contains(b.node) && a.name < b.name && large(both(a.box, b.box))) found.push(`${a.name} and ${b.name} lie on one another`);
+      for (const b of things) if (a !== b && !tag(a.node, b.node) && !tag(b.node, a.node) && !b.node.contains(a.node) && !a.node.contains(b.node) && a.name < b.name && large(both(a.box, b.box))) found.push(`${a.name} and ${b.name} lie on one another`);
     }
     for (const { node, name: what } of [...things, ...cards]) {
       // A card of the hand hangs out of its foot: that far it is tucked in.

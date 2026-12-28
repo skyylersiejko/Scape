@@ -16,6 +16,7 @@ import {
   disputeReviewPath,
   disputeReviewUpdate,
   rankedDisputeUpdate,
+  resultDispute,
   type DisputeRecordInput,
   type DisputeReviewInput,
 } from '../../src/net/contract';
@@ -56,7 +57,7 @@ describe.skipIf(!DB_EMU)('dispute records', () => {
   async function casual(o: { a?: Who; b?: Who; by?: 'a' | 'b' | null } = {}): Promise<Casual> {
     const g = { mid: newMid(), a: o.a ?? (await account('alice')), b: o.b ?? guest('bob') };
     await seedMatch(s, g.mid, { a: g.a.uid, b: g.b.uid, stage: 'started' });
-    if (o.by !== null) expect(await send(g[o.by ?? 'a'], { [disputePath(g.mid, g[o.by ?? 'a'].uid)]: { seq: 3, why: 'digest', at: TS } })).toBe('accepted');
+    if (o.by !== null) expect(await send(g[o.by ?? 'a'], { [disputePath(g.mid, g[o.by ?? 'a'].uid)]: resultDispute({ seq: 3, why: 'digest' }, TS) })).toBe('accepted');
     return g;
   }
   const record = (g: Casual, who: 'a' | 'b' = 'a', o: Partial<DisputeRecordInput> = {}) => disputeRecordUpdate({ mid: g.mid, by: g[who].uid, seq: 3, why: 'digest', day: today(), rate: null, ...o }, TS);
@@ -88,7 +89,7 @@ describe.skipIf(!DB_EMU)('dispute records', () => {
     it("denied: before the dispute, on the opponent's dispute, for another player, by an outsider or a stranger", async () => {
       const g = await casual({ b: await account('bob'), by: null });
       expect(await send(g.a, record(g))).toBe('denied');
-      expect(await send(g.b, { [disputePath(g.mid, g.b.uid)]: { seq: 3, why: 'digest', at: TS } })).toBe('accepted');
+      expect(await send(g.b, { [disputePath(g.mid, g.b.uid)]: resultDispute({ seq: 3, why: 'digest' }, TS) })).toBe('accepted');
       expect(await send(g.a, record(g))).toBe('denied');
       expect(await send(g.a, record(g, 'b'))).toBe('denied');
       const carol = await account('carol');

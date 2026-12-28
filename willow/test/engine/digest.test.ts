@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { canonicalJson, digest, fnv1a64 } from '../../src/game/digest';
+import { LIMITS, TEST_LIMITS, onlineGameConfig } from '../../src/net/contract';
 import type { GameState } from '../../src/types';
 import { deepFreeze } from './helpers';
 
@@ -130,18 +131,24 @@ describe('digest', () => {
     expect(digest(a as unknown as GameState)).toBe(digest(b as unknown as GameState));
   });
 
-  it('the timeless variant drops startedAt and the deadline\'s times (at, since, windowAt) only', () => {
-    const s = sample();
-    const later = {
-      ...s, startedAt: 1800000000000, deadline: { ...s.deadline!, at: 1800000030000, since: 1800000000000, windowAt: 1799999990000 },
+  it('the timeless variant drops startedAt, the players\' clocks and the deadline\'s times (at, since, from) only', () => {
+    const s = { ...sample(), cfg: onlineGameConfig(LIMITS) };
+    const later: GameState = {
+      ...s, startedAt: 1800000000000, deadline: { ...s.deadline!, at: 1800000030000, since: 1800000000000, from: 1800000002000 },
+      clocks: { a: { used: 1, length: 61000, rope: true, quick: 1, extra: 2, game: 3, idle: 4 } },
     };
     expect(digest(s)).not.toBe(digest(later));
     expect(digest(s, { timeless: true })).toBe(digest(later, { timeless: true }));
     expect(digest(s, { timeless: true })).toBe(
-      fnv1a64(canonicalJson({ id: 'room', seq: 3, deadline: { actors: ['a'], kind: 'main' } })),
+      fnv1a64(canonicalJson({ id: 'room', seq: 3, deadline: { actors: ['a'], kind: 'main' }, cfg: onlineGameConfig(LIMITS) })),
     );
-    const otherActor = { ...s, deadline: { ...s.deadline!, actors: ['b'] } };
-    expect(digest(s, { timeless: true })).not.toBe(digest(otherActor, { timeless: true }));
+    const other: GameState[] = [
+      { ...later, deadline: { ...later.deadline!, actors: ['b'] } },
+      { ...later, deadline: { ...later.deadline!, kind: 'respond' } },
+      { ...later, cfg: onlineGameConfig(TEST_LIMITS) },
+      { ...later, seq: 4 },
+    ];
+    for (const o of other) expect(digest(o, { timeless: true })).not.toBe(digest(s, { timeless: true }));
   });
 
   it('handles a missing or null deadline in the timeless variant', () => {

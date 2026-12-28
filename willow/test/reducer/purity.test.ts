@@ -8,7 +8,7 @@ import { ACTION_FAMILIES } from '../../src/game/actions/types';
 import { appendedLogLines, applyAction } from '../../src/game/reducer';
 import { deadlineMatches, getPending } from '../../src/game/pending';
 import {
-  P1, P2, STRANGER, T0, accepted, baseState, cid, combatState, deepFreeze, local, online, pregameState, rejected, run,
+  ONLINE_CFG, P1, P2, STRANGER, T0, accepted, baseState, cid, combatState, deepFreeze, local, online, pregameState, rejected, run,
   turnState, withStack,
 } from './fixtures';
 
@@ -112,15 +112,31 @@ describe('fuzz: random actions from random players', () => {
     expect(new Set(ids).size).toBe(ids.length);
   }
 
+  /** A local game has no clocks. Online both players have theirs from the moment that the game waits for one of them. */
+  function checkClocks(s: GameState, ctx: ApplyCtx): void {
+    if (!ctx.online) expect(s.clocks).toBeUndefined();
+    if (!ctx.online || !s.deadline || s.deadline.kind === 'pregame') return;
+    expect(Object.keys(s.clocks!).sort()).toEqual([P1, P2]);
+    for (const c of Object.values(s.clocks!)) {
+      // Nobody uses more than there is, and nothing runs backwards.
+      expect([c.used, c.length - c.used, c.game, c.idle].filter(n => !Number.isFinite(n) || n < 0)).toEqual([]);
+      expect([[0, 1, 2].includes(c.quick), [0, 1, 2, 3, 4].includes(c.extra), typeof c.rope]).toEqual([true, true, 'boolean']);
+    }
+    expect(s.deadline.since).toBe(ctx.now);
+  }
+
   it('keeps every invariant over 40 seeded games of 150 actions', () => {
     let acceptedCount = 0;
+    const ends = new Set<string | undefined>();
     for (let seed = 1; seed <= 40; seed++) {
       const rand = rng(seed);
-      let s = starts[seed % starts.length]();
+      const isOnline = seed % 2 === 0;
+      const start = (n: number): GameState => ({ ...starts[n % starts.length](), ...(isOnline && { cfg: ONLINE_CFG }) });
+      let s = start(seed);
       let now = T0;
       for (let i = 0; i < 150; i++) {
         now += Math.floor(rand() * 40_000);
-        const ctx: ApplyCtx = { now, online: seed % 2 === 0 };
+        const ctx: ApplyCtx = { now, online: isOnline };
         const actor = rand() < 0.05 ? STRANGER : rand() < 0.5 ? P1 : P2;
         const result = run(applyAction, s, actor, randomAction(s, rand), ctx);
         if (!result.ok) {
@@ -130,10 +146,13 @@ describe('fuzz: random actions from random players', () => {
         acceptedCount++;
         s = result.state;
         checkInvariants(s);
-        if (s.winner || s.aborted) s = starts[(seed + i) % starts.length]();
+        checkClocks(s, ctx);
+        ends.add(s.endReason);
+        if (s.winner || s.aborted) s = start(seed + i);
       }
     }
     expect(acceptedCount).toBeGreaterThan(500);
+    expect([...ends]).toContain('afk');
   });
 });
 

@@ -3,38 +3,26 @@
 //
 // Before all of that, when there is one: the online match this browser has left and not seen the
 // result of (#match-waiting). The page and the desktop app open here after a restart, while that
-// match goes on.
+// match goes on. How the installed app's own update goes on stands here too (ui/UpdateBar.ts).
 //
 // The same page lies still under Play Online's window (#/signin, N20.11): underWindow().
 
 import { readRecord, willowLine } from '../net/achievementRecord';
 import { learnedHere } from '../net/lineageRecord';
-import { LIMITS, SECRET_STORAGE_PREFIX, isMatchId, type MatchId } from '../net/contract';
-import { onlineAvailable } from '../net/firebase';
+import type { MatchId } from '../net/contract';
+import { onlineAvailable, onlineHolds } from '../net/firebase';
 import { onlineLimits } from '../net/limits';
-import { pushIdTime } from '../net/pushId';
-import { browserStore, type KeyValueStore } from '../net/store';
+import { browserStore } from '../net/store';
+import { waitingMatch } from '../net/waitingMatch';
 import '../styles/match-waiting.css';
 import { clockText } from '../ui/clockText';
 import { el } from '../ui/dom';
 import { landscape } from '../ui/landscape';
+import { updateBar } from '../ui/UpdateBar';
 
 const LOGO_URL = `${import.meta.env.BASE_URL}cards/Scape_logo.png`;
 
-// ── A match that is waiting ───────────────────────────────────────────────────
-
-/**
- * The match that this browser has started and not yet seen the result of, or null. Its secret is
- * stored at the start and deleted with the result (match/online/storage.ts), so this is known
- * without going online. A match older than a day is over in any case. Ids sort by time.
- */
-export function waitingMatch(store: Pick<KeyValueStore, 'keys'> | null = browserStore(), now = Date.now()): MatchId | null {
-  const mids = (store?.keys() ?? [])
-    .filter((key) => key.startsWith(SECRET_STORAGE_PREFIX))
-    .map((key) => key.slice(SECRET_STORAGE_PREFIX.length))
-    .filter((mid) => isMatchId(mid) && now - pushIdTime(mid) < LIMITS.staleMatchMs);
-  return mids.sort().at(-1) ?? null;
-}
+// ── A match that is waiting (net/waitingMatch.ts) ─────────────────────────────
 
 function buildWaitingNote(mid: MatchId): HTMLElement {
   return el('div', { class: 'match-waiting', attrs: { id: 'match-waiting', role: 'status' } },
@@ -71,6 +59,8 @@ export class StartScreen {
   private waiting: MatchId | null = null;
   /** The line in #start-willow. */
   private willow: string | null = null;
+  /** No restart while a match waits, or while the player is still in the queue (Willow while they wait). */
+  private readonly updateBar = updateBar({ isBusy: () => this.waiting !== null || onlineHolds() > 0, saysWhere: true });
 
   constructor(private readonly actions: StartScreenActions) {
     this.root = this.build();
@@ -84,6 +74,7 @@ export class StartScreen {
   destroy(): void {
     // Every other listener is on this screen's own elements and goes with them.
     window.removeEventListener('storage', this.onStorage);
+    this.updateBar?.dispose();
   }
 
   /** Another tab has started that match, or seen its result, or played Willow. */
@@ -104,6 +95,8 @@ export class StartScreen {
     this.willow = willowNow();
     if (this.willow !== null) root.append(el('p', { class: 'start-willow', attrs: { id: 'start-willow' } }, this.willow));
     this.waiting = this.waitingNow();
+    if (this.updateBar) root.append(this.updateBar.el);
+    this.updateBar?.check();
     // The note takes the top of the page, and the screen the rest of it.
     return this.waiting === null ? root : el('div', { class: 'match-waiting-page' }, buildWaitingNote(this.waiting), root);
   }
@@ -129,6 +122,7 @@ interface Mountable {
 export function underWindow(over: Mountable): Mountable {
   const home = new StartScreen({ onStart: () => {}, onPlayOnline: () => {} });
   const picture = home.getElement();
+  picture.querySelector('.update-bar')?.remove();
   home.destroy();
   for (const node of picture.querySelectorAll('[id]')) node.removeAttribute('id');
   const root = el('div', { class: 'signin-route' },

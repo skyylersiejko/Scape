@@ -1,8 +1,9 @@
 // Building a move write (CONTRACT.md §6.5) and describing a state (toAct, why).
 import { describe, expect, it } from 'vitest';
 import { decodeAction, encodeAction } from '../../../src/game/actions/parse';
+import { computeDeadline } from '../../../src/game/clock';
 import { moveUpdate, actionPath, headPath, claimPath } from '../../../src/net/contract';
-import { ANY_TIME_ACTIONS, prepareMove, stateDigest, toActOf, whyOf } from '../../../src/match/online/moves';
+import { ANY_TIME_ACTIONS, claimDue, prepareMove, stateDigest, toActOf, whyOf } from '../../../src/match/online/moves';
 import { movesOf } from '../../lib/log';
 import { A, B, META, MID, playLog, start } from './fixtures';
 
@@ -10,6 +11,19 @@ const s0 = start().state;
 const first = toActOf(s0) as string;
 const second = first === A ? B : A;
 const TS = { '.sv': 'timestamp' };
+
+describe('claimDue', () => {
+  it('a player\'s own time from the deadline on, the other player\'s once the grace after it is over', () => {
+    const { at } = s0.deadline!;
+    expect(claimDue(s0, first, { t: 'claimTimeout' }, { turnGraceMs: 700 })).toBe(at);
+    expect(claimDue(s0, second, { t: 'claimTimeout' }, { turnGraceMs: 700 })).toBe(at + 700);
+  });
+
+  it('nothing for any other move, or without a deadline', () => {
+    for (const t of ['passPriority', 'concede', 'claimAbandon'] as const) expect(claimDue(s0, first, { t }, { turnGraceMs: 700 })).toBeUndefined();
+    expect(claimDue({ ...s0, deadline: null }, first, { t: 'claimTimeout' }, { turnGraceMs: 700 })).toBeUndefined();
+  });
+});
 
 describe('prepareMove', () => {
   it('builds the canonical payload, the timeless digest and the next actor', () => {
@@ -61,6 +75,20 @@ describe('prepareMove', () => {
     }
   });
 
+  it('a claimed timeout that ends the game carries the claim {w: the other player, why: afk or time}, whoever claims it', () => {
+    const { clocks, deadline } = s0;
+    const { idleMs, gameMs } = s0.cfg!.clock;
+    for (const [why, over] of [['afk', { idle: idleMs }], ['time', { game: gameMs }]] as const) {
+      const spent = { ...s0, clocks: { ...clocks!, [first]: { ...clocks![first], ...over } } };
+      const state = { ...spent, deadline: computeDeadline({ ...spent, deadline: null }, { now: deadline!.since!, online: true }) };
+      for (const who of [first, second]) {
+        const r = prepareMove(state, who, { t: 'claimTimeout' }, { mid: MID, seq: 1, now: state.deadline!.at });
+        if (!r.ok) throw new Error(r.reason);
+        expect(r.write).toMatchObject({ toAct: '', claim: { w: second, why } });
+      }
+    }
+  });
+
   it('the move that wins carries the claim {w: winner, why: game}', () => {
     const game = playLog(s0, 400, { seed: 11 });
     const { n, by, action } = movesOf(META, game.actions).at(-1)!;
@@ -73,7 +101,7 @@ describe('prepareMove', () => {
   it('writes exactly the contract\'s moveUpdate paths', () => {
     const r = prepareMove(s0, first, { t: 'concede' }, { mid: MID, seq: 1, now: 5 });
     if (!r.ok) throw new Error(r.reason);
-    const map = moveUpdate(r.write, TS, { meta: META, head: { seq: 0, toAct: first, na: 0, nb: 0, ws: 1 } });
+    const map = moveUpdate(r.write, TS, { meta: META, head: { seq: 0, toAct: first, na: 0, nb: 0, ws: 1, pw: 1, ta: 0, tb: 0 } });
     expect(Object.keys(map).sort()).toEqual([actionPath(MID, 1), claimPath(MID), headPath(MID)].sort());
     expect(map[claimPath(MID)]).toEqual({ w: second, why: 'concede', by: first, at: TS, seq: 1, h: r.write.h });
   });
@@ -92,6 +120,7 @@ describe('toActOf and whyOf', () => {
     expect(whyOf({ ...s0, winner: A, endReason: 'imagination' })).toBe('game');
     expect(whyOf({ ...s0, winner: A, endReason: 'concede' })).toBe('concede');
     expect(whyOf({ ...s0, winner: A, endReason: 'afk' })).toBe('afk');
+    expect(whyOf({ ...s0, winner: A, endReason: 'time' })).toBe('time');
     expect(whyOf({ ...s0, winner: A, endReason: 'abandon' })).toBe('abandon');
   });
 

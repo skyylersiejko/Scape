@@ -1,14 +1,20 @@
 // @vitest-environment happy-dom
-// The Saturday Cup in the real lobby (screens/lobby/CupPanel.ts): the tab and the box on Play, on the
-// fake database of chat-fakes.ts with the real page's cup (net/cup.ts). The clock's words and the
-// calendar file: test/ui/cup.test.ts; how games are handed in: test/net/cup.test.ts.
+// The Saturday Cup in the real lobby (screens/lobby/CupPanel.ts, CupSignUp.ts): the tab, the box on Play,
+// and signing up in both, on the fake database of chat-fakes.ts with the real page's cup (net/cup.ts). The
+// clock's words and the calendar file: test/ui/cup.test.ts; how games are handed in: test/net/cup.test.ts;
+// what signing up reads and sends: test/net/cup-sign-up.test.ts.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { accountOf } from '../../src/net/account';
-import { CUP_QUERY_MAX, cupRowsPath, type CupRow } from '../../src/net/contract';
+import { CUP_QUERY_MAX, CUP_SIGN_UP_GAP_MS, cupCountPath, cupEntryPath, cupRowsPath, cupStampPath, type CupRow } from '../../src/net/contract';
 import { cupOf } from '../../src/net/cup';
+import { cupSignUpOf } from '../../src/net/cupSignUp';
+import { ENDS_SEARCH } from '../../src/net/matchmaking';
+import { ANSWER_MS } from '../../src/net/waiting';
 import { LobbyScreen } from '../../src/screens/LobbyScreen';
 import { CUP_TEXT, cupPanel, cupTile } from '../../src/screens/lobby/CupPanel';
+import { SIGN_UP_TEXT } from '../../src/screens/lobby/CupSignUp';
 import * as panelItems from '../../src/screens/lobby/panel-items';
+import type { LobbyPanel } from '../../src/screens/lobby/panels';
 import { cupDay, cupHours, hourText } from '../../src/ui/cup';
 import { productionConfig } from '../../tools/config/lib/config.mjs';
 import { CLOCK_AHEAD_MS, FakeServer, guest, poster, settle, type FakePage } from '../net/chat-fakes';
@@ -23,6 +29,7 @@ const CUPS = { '2026-12-12': times(LAST), '2026-12-19': times(TODAY) };
 const [last, today] = [cup('2026-12-12', LAST), cup('2026-12-19', TODAY)];
 const row = (n: string, p: number, w = 1, at = 5): CupRow => ({ n, p, w, l: 1, g: 9, at });
 const [LAST_ROWS, TODAY_ROWS] = [cupRowsPath(last.k), cupRowsPath(today.k)];
+const [COUNT, ENTRY] = [cupCountPath(today.k), cupEntryPath(today.k, 'me1')];
 
 const $ = (selector: string) => document.querySelector<HTMLElement>(selector);
 const text = (selector: string) => ($(selector)!.closest('[hidden]') ? null : $(selector)!.textContent);
@@ -30,13 +37,17 @@ const text = (selector: string) => ($(selector)!.closest('[hidden]') ? null : $(
 const table = () => ($('#cup-table')!.hidden ? null : [...document.querySelectorAll('#cup-table tbody tr')]
   .map((tr) => `${[...tr.children].map((cell) => cell.textContent).join(' ')}${tr.matches('.is-me[aria-current="true"]') ? ' *' : ''}`));
 const openTab = async (tab = 'cup') => { $(`#lobby-tab-${tab}`)!.click(); await settle(); };
-const tile = () => ($('#btn-lobby-cup')!.hidden ? null : [$('.lobby-tile-title')!.textContent, $('.lobby-tile-note')!.textContent]);
+const tile = () => ($('#lobby-cup-box')!.hidden ? null : [$('.lobby-tile-title')!.textContent, $('.lobby-tile-note')!.textContent]);
+/** Signing up as the player sees it in `at`: the number, then the buttons and the words that show. */
+const signUp = (at: 'cup' | 'cup-box') => [`#${at}-count`, `#btn-${at}-sign-up`, `#${at}-is-in`, `#btn-${at}-take-back`, `#btn-${at}-gate`, `#${at}-sign-up-note`].map(text).filter((words) => words !== null);
 
 let server: FakeServer;
 let mm: FakeMatchmaker;
 let close: () => void = () => {};
+/** Another tab, with nothing of the cup in it. */
+const elsewhere: LobbyPanel = { id: 'elsewhere', place: 'profile', order: 1, mount: () => ({ el: document.createElement('div'), dispose() {} }) };
 const screenOf = (page: FakePage) => new LobbyScreen(page.ctx, mm, {
-  subscribeOnline: fakeOnline().subscribe, panels: [cupPanel, cupTile], account: accountOf(page.ctx), cup: cupOf(page.ctx),
+  subscribeOnline: fakeOnline().subscribe, panels: [cupPanel, cupTile, elsewhere], account: accountOf(page.ctx), cup: cupOf(page.ctx),
 });
 async function lobby(page: FakePage): Promise<FakePage> {
   page.clockBehindMs = CLOCK_AHEAD_MS; // one clock for the page: it has not asked for the server's
@@ -45,6 +56,7 @@ async function lobby(page: FakePage): Promise<FakePage> {
   document.body.replaceChildren(screen.getElement());
   close = () => {
     screen.destroy();
+    cupSignUpOf(page.ctx).stop();
     cupOf(page.ctx).stop();
     accountOf(page.ctx).stop();
     close = () => {};
@@ -165,25 +177,39 @@ describe('the tab', () => {
     expect(text('#cup-heading')).toBe('The Saturday Cup starts in');
   });
 
-  it('what an account still lacks to play shows as soon as it is known', async () => {
+  it('what an account still lacks shows as soon as it is known, in one button: to sign up, or to play without a cup to sign up for', async () => {
     await lobby(poster(server, 'me1', 'Fox'));
     await openTab();
-    expect(text('#btn-cup-play')).toBeNull(); // nothing, and no cup is on
+    expect([text('#btn-cup-play'), text('#btn-cup-gate')]).toEqual([null, null]); // nothing, and no cup is on
     server.put({ 'profiles/me1': null });
     await settle();
-    expect(text('#btn-cup-play')).toBe('Choose a username to play ranked');
+    expect([text('#btn-cup-play'), text('#btn-cup-gate')]).toEqual([null, 'Choose a username to sign up for the cup']);
+    server.put({ 'config/cups': { [last.k]: times(LAST) } });
+    await settle();
+    expect([text('#btn-cup-play'), text('#btn-cup-gate')]).toEqual(['Choose a username to play ranked', null]);
   });
 
-  it('a guest: how everybody stands, and what is missing to play', async () => {
-    server.put({ [LAST_ROWS]: { sample1: row('Thistle', 31, 9) } });
+  it('a guest: how everybody stands, and what is missing to be one of them', async () => {
+    server.put({ [LAST_ROWS]: { sample1: row('Thistle', 31, 9) }, [COUNT]: 14 });
     const page = await lobby(guest(server, 'me1'));
     await openTab();
-    expect([text('#cup-mine'), text('#btn-cup-play'), table()]).toEqual([null, 'Create an account to play ranked', ['1 Thistle 9 31']]);
+    expect([text('#cup-mine'), text('#btn-cup-play'), table()]).toEqual([null, null, ['1 Thistle 9 31']]);
+    for (const at of ['cup', 'cup-box'] as const) {
+      await openTab(at === 'cup' ? 'cup' : 'play');
+      expect(signUp(at)).toEqual(['14 players signed up', 'Create an account to sign up for the cup']);
+      mm.set(searching(Date.now()));
+      expect(text(`#${at}-gate`)).toBe(ENDS_SEARCH);
+      mm.set({ phase: 'idle' });
+      page.navigate.mockClear();
+      $(`#btn-${at}-gate`)!.click();
+      expect(page.navigate).toHaveBeenCalledExactlyOnceWith({ name: 'account' });
+    }
+    // Without a cup to sign up for, the way to ranked games is the one button.
+    server.put({ 'config/cups': { [last.k]: times(LAST) } });
+    await openTab();
+    expect(text('#btn-cup-play')).toBe('Create an account to play ranked');
     mm.set(searching(Date.now()));
     expect(text('#btn-cup-play')).toBeNull(); // the way there would end the search
-    mm.set({ phase: 'idle' });
-    $('#btn-cup-play')!.click();
-    expect(page.navigate).toHaveBeenCalledWith({ name: 'account' });
   });
 
   it('is followed while it is on screen only; what was read stays for when it is opened again', async () => {
@@ -265,6 +291,170 @@ describe('the tab', () => {
     vi.stubGlobal('URL', undefined);
     $('#btn-cup-calendar')!.click();
     expect(text('#cup-saved')).toBe(CUP_TEXT.failed);
+  });
+});
+
+describe('signing up', () => {
+  it('how many have, for everybody, in the box and in the tab', async () => {
+    await lobby(guest(server, 'me1'));
+    for (const at of ['cup-box', 'cup'] as const) {
+      await openTab(at === 'cup' ? 'cup' : 'play');
+      for (const [n, words] of [[null, 'Nobody has signed up yet'], [1, '1 player signed up'], [14, '14 players signed up'], [12_345, '12345 players signed up']] as const) {
+        server.put({ [COUNT]: n });
+        await settle();
+        expect(text(`#${at}-count`)).toBe(words);
+      }
+    }
+  });
+
+  it('a number that isn\'t known keeps its place, and the button waits until it is known whether the player is in', async () => {
+    vi.mocked(console.warn).mockImplementation(() => {});
+    server.mayRead = (path) => path !== COUNT && path !== ENTRY;
+    await lobby(poster(server, 'me1', 'Fox'));
+    expect([signUp('cup-box'), $('#btn-cup-box-sign-up')]).toEqual([['…', 'Sign up', SIGN_UP_TEXT.why], expect.objectContaining({ disabled: true })]);
+  });
+
+  it('an account: in the box, and back in the tab', async () => {
+    server.put({ [COUNT]: 13 });
+    await lobby(poster(server, 'me1', 'Fox'));
+    expect(signUp('cup-box')).toEqual(['13 players signed up', 'Sign up', "You don't have to: every ranked game in the cup's hours counts."]);
+    $('#btn-cup-box-sign-up')!.click();
+    expect($('#btn-cup-box-sign-up')).toMatchObject({ disabled: true });
+    await settle(1_000);
+    expect(signUp('cup-box')).toEqual(['14 players signed up', "You're in", 'Take it back']);
+    await openTab();
+    expect(signUp('cup')).toEqual(['14 players signed up', "You're in", 'Take it back']);
+    $('#btn-cup-take-back')!.click();
+    await settle(1_000);
+    expect(signUp('cup')).toEqual(['13 players signed up', 'Sign up', SIGN_UP_TEXT.why]);
+    expect([server.value(COUNT), server.value(ENTRY)]).toEqual([13, null]);
+  });
+
+  it('what went wrong is said in the place of the note, until the player comes back to it', async () => {
+    const page = await lobby(poster(server, 'me1', 'Fox'));
+    await openTab();
+    const press = async () => { $('#btn-cup-sign-up')!.click(); await settle(1_000); return signUp('cup'); };
+    server.put({ [cupStampPath('me1')]: { at: server.now() } });
+    expect(await press()).toEqual(['Nobody has signed up yet', 'Sign up', 'You can sign up again in a minute']);
+    server.put({ [cupStampPath('me1')]: null });
+    server.rule = () => false;
+    expect(await press()).toEqual(['Nobody has signed up yet', 'Sign up', "That didn't work. Try again"]);
+    page.setConnected(false);
+    expect(await press()).toEqual(['Nobody has signed up yet', 'Sign up', 'No connection. Try again when it is back']);
+    page.setConnected(true);
+    await openTab('play');
+    await openTab();
+    expect(signUp('cup')).toEqual(['Nobody has signed up yet', 'Sign up', SIGN_UP_TEXT.why]);
+    server.rule = () => true;
+    expect(await press()).toEqual(['1 player signed up', "You're in", 'Take it back']);
+  });
+
+  it('what is no longer true goes by itself: the connection is back, the minute is over, or the number and the row have changed', async () => {
+    const page = await lobby(poster(server, 'me1', 'Fox'));
+    const press = async () => { $('#btn-cup-box-sign-up')!.click(); await settle(1_000); return signUp('cup-box').at(-1); };
+    page.setConnected(false);
+    expect(await press()).toBe(SIGN_UP_TEXT.problem.offline);
+    page.setConnected(true);
+    await settle();
+    expect(signUp('cup-box').at(-1)).toBe(SIGN_UP_TEXT.why);
+    server.put({ [cupStampPath('me1')]: { at: server.now() } });
+    expect(await press()).toBe(SIGN_UP_TEXT.problem.early);
+    await vi.advanceTimersByTimeAsync(CUP_SIGN_UP_GAP_MS - 2_000);
+    expect(signUp('cup-box').at(-1)).toBe(SIGN_UP_TEXT.problem.early);
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(signUp('cup-box').at(-1)).toBe(SIGN_UP_TEXT.why);
+    server.put({ [cupStampPath('me1')]: null });
+    server.rule = () => false;
+    expect(await press()).toBe(SIGN_UP_TEXT.problem.refused);
+    server.put({ [ENTRY]: server.now(), [COUNT]: 1 }); // they did it in another tab
+    await settle();
+    server.put({ [ENTRY]: null, [COUNT]: 0 }); // and took it back there
+    await settle();
+    expect(signUp('cup-box')).toEqual(['Nobody has signed up yet', 'Sign up', SIGN_UP_TEXT.why]);
+  });
+
+  it('no answer: it says so until there is one, and nothing can be pressed', async () => {
+    vi.mocked(console.warn).mockImplementation(() => {});
+    const page = await lobby(poster(server, 'me1', 'Fox'));
+    server.rule = ({ root }) => root(ENTRY) === null; // sent twice, it counts once
+    page.loseAnswers = 1;
+    $('#btn-cup-box-sign-up')!.click();
+    await settle(ANSWER_MS + 1_000);
+    expect(signUp('cup-box').slice(1)).toEqual(["You're in", 'Take it back', 'No answer yet. Keep the game open until the connection is back']);
+    await openTab();
+    expect([signUp('cup').at(-1), $('#btn-cup-take-back')]).toEqual([SIGN_UP_TEXT.unanswered, expect.objectContaining({ disabled: true })]);
+    expect($('#cup-sign-up')!.hasAttribute('data-unfinished')).toBe(true); // no update restarts the app now (ui/UpdateBar.ts): the answer would be lost
+    page.setConnected(true);
+    await settle();
+    expect($('#cup-sign-up')!.hasAttribute('data-unfinished')).toBe(false);
+    expect([signUp('cup'), $('#btn-cup-take-back')]).toEqual([['1 player signed up', "You're in", 'Take it back'], expect.objectContaining({ disabled: false })]);
+  });
+
+  it('while the cup is on: who has points is in, and there is no way back', async () => {
+    vi.setSystemTime(TODAY + HOUR);
+    server.put({ [COUNT]: 2, [ENTRY]: 5 });
+    await lobby(poster(server, 'me1', 'Fox'));
+    expect(signUp('cup-box')).toEqual(['2 players signed up', "You're in", 'Take it back']);
+    server.put({ [TODAY_ROWS]: { me1: row('Fox', 9, 3) } });
+    await settle();
+    expect(signUp('cup-box')).toEqual(['2 players signed up', "You're in"]);
+    await openTab();
+    expect([signUp('cup'), text('#btn-cup-play')]).toEqual([['2 players signed up', "You're in"], 'Play ranked']);
+  });
+
+  it('after its hours it is about the next one, and says when that is; without one there is nothing to sign up for', async () => {
+    vi.setSystemTime(TODAY + 3 * HOUR - 1_000);
+    const next = cup('2026-12-26', TODAY + 7 * 24 * HOUR);
+    server.put({ [`config/cups/${next.k}`]: times(next.from), [COUNT]: 9, [ENTRY]: 5, [TODAY_ROWS]: { me1: row('Fox', 9, 3) }, [cupCountPath(next.k)]: 2 });
+    await lobby(poster(server, 'me1', 'Fox'));
+    expect([text('#cup-box-day'), signUp('cup-box')]).toEqual([null, ['9 players signed up', "You're in"]]);
+    await vi.advanceTimersByTimeAsync(2_000);
+    for (const at of ['cup-box', 'cup'] as const) {
+      await openTab(at === 'cup' ? 'cup' : 'play');
+      expect([text(`#${at}-day`), signUp(at)]).toEqual([`Next cup: ${cupDay(next)}`, ['2 players signed up', 'Sign up', SIGN_UP_TEXT.why]]);
+    }
+    server.put({ [`config/cups/${next.k}`]: null });
+    await settle();
+    expect(signUp('cup')).toEqual([]);
+    await openTab('play');
+    expect([signUp('cup-box'), tile()]).toEqual([[], ['Saturday Cup', `Games that began before ${hourText(today.to)} still count.`]]);
+  });
+
+  it('whoever uses the keyboard goes on with the button that takes the other\'s place', async () => {
+    await lobby(poster(server, 'me1', 'Fox'));
+    for (const [button, next] of [['sign-up', 'take-back'], ['take-back', 'sign-up']]) {
+      const pressed = $(`#btn-cup-box-${button}`)!;
+      pressed.focus();
+      pressed.dispatchEvent(new MouseEvent('click', { detail: 0 }));
+      await settle(1_000);
+      expect(document.activeElement?.id).toBe(`btn-cup-box-${next}`);
+    }
+  });
+
+  it('and with the same one when nothing came of it: a browser takes the focus from a button that can not be pressed', async () => {
+    await lobby(poster(server, 'me1', 'Fox'));
+    server.rule = () => false;
+    const pressed = $('#btn-cup-box-sign-up')!;
+    pressed.focus();
+    pressed.dispatchEvent(new MouseEvent('click', { detail: 0 }));
+    expect(pressed).toMatchObject({ disabled: true });
+    pressed.blur();
+    await settle(1_000);
+    expect([document.activeElement?.id, signUp('cup-box').at(-1)]).toEqual(['btn-cup-box-sign-up', SIGN_UP_TEXT.problem.refused]);
+  });
+
+  it('is read only where it shows: one number, and for an account its own row', async () => {
+    const page = await lobby(poster(server, 'me1', 'Fox'));
+    const listening = () => [page.listening(COUNT), page.listening(ENTRY)];
+    expect(listening()).toEqual([1, 1]);
+    await openTab();
+    expect(listening()).toEqual([1, 1]);
+    await openTab('profile');
+    expect(listening()).toEqual([0, 0]);
+    await openTab('play');
+    expect(listening()).toEqual([1, 1]);
+    close();
+    expect(listening()).toEqual([0, 0]);
   });
 });
 

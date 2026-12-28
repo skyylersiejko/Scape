@@ -26,7 +26,6 @@ export async function rebuild(mid: string, m: MatchNode, limits: Limits): Promis
   const start = buildStartState({ mid, meta: m.meta, seed, picks: m.setup?.anc ?? {}, limits });
   if (!start.ok) throw new Error(`match ${mid}: ${start.reason}`);
   const replayed = replay(start.state, m.actions ?? {}, {
-    startAt: start.at,
     limits,
     head: m.head ?? null,
     claim: m.result?.claim ?? null,
