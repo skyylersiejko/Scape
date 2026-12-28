@@ -196,6 +196,12 @@ function setupRules(p) {
 }
 
 /**
+ * The match was begun by this version. In one of any other version nobody can replay a move or check a
+ * claim, so neither is taken: it can only end without a winner.
+ */
+const THIS_VERSION = (p) => `${M('meta/v')}.val() === ${p.version}`;
+
+/**
  * The game clock of the player that the match waits for (`head` before the write, §6.8) ran out `ms` ago:
  * all their waits that are over, and the one that runs.
  */
@@ -226,6 +232,7 @@ function headRules(p, ABANDON_OK) {
       AUTH,
       'newData.exists()',
       PART,
+      THIS_VERSION(p),
       // Any claim, dispute or void freezes the log.
       `!${M('result')}.exists()`,
       `${NEW('by')} === auth.uid`,
@@ -292,11 +299,12 @@ function headRules(p, ABANDON_OK) {
                 `${PREV_TO} !== ''`,
                 `${PREV_TO} !== auth.uid`,
                 or(elapsed(OLD('at'), L.turnGraceMs), gameClockOver(p, L.turnGraceMs)),
-                // and not before the time from which their own client may claim it, which it says itself
-                or(`!${act('/due')}.exists()`, `now >= ${act('/due')}.val()`),
               ),
             ),
           ),
+          // A claimTimeout, whoever writes it, not before the time from which its writer's own client may claim it,
+          // which the entry says itself.
+          or(`!${act('/due')}.exists()`, `now >= ${act('/due')}.val()`),
         ),
       ),
     ),
@@ -473,7 +481,7 @@ function resultRules(p, ABANDON_OK) {
   const STALE = and(`${WHY} === 'stale'`, `${M('meta/at')}.isNumber()`, elapsed(`${M('meta/at')}.val()`, L.staleMatchMs));
   const MAXSEQ = and(`${WHY} === 'maxseq'`, `${M('head/seq')}.isNumber()`, `${M('head/seq')}.val() >= ${L.maxSeq}`);
   // Begun under the rules of another version, which nobody can play on under these.
-  const VERSION = and(`${WHY} === 'version'`, `${M('meta/v')}.val() !== ${p.version}`);
+  const VERSION = and(`${WHY} === 'version'`, not(THIS_VERSION(p)));
 
   return {
     claim: {
@@ -482,6 +490,7 @@ function resultRules(p, ABANDON_OK) {
         '!data.exists()',
         'newData.exists()',
         PART,
+        THIS_VERSION(p),
         "newData.child('by').val() === auth.uid",
         "newData.child('at').val() === now",
         or(`${W} === ${MA}`, `${W} === ${MB}`),
@@ -531,7 +540,7 @@ function resultRules(p, ABANDON_OK) {
         ),
         // It names the version that replayed the match. An app of an older version that the same player has
         // still open somewhere finds a mismatch in every game of this one, and must not end it.
-        '.validate': and("newData.hasChildren(['seq', 'why', 'at'])", or(`${M('meta/v')}.val() !== ${p.version}`, "newData.hasChild('v')")),
+        '.validate': and("newData.hasChildren(['seq', 'why', 'at'])", or(not(THIS_VERSION(p)), "newData.hasChild('v')")),
         seq: {
           '.validate': `newData.isNumber() && newData.val() >= 0 && newData.val() <= ${L.maxSeq} && newData.val() % 1 === 0`,
         },

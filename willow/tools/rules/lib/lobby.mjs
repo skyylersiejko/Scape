@@ -186,10 +186,11 @@ export function activeRules(p) {
       '.write': or(
         lockSet(2),
         // Clear (delete only): by the owner or a player of that match, once
-        // the match has a claim, a void or a dispute (also one written in this
-        // same update), or when $uid has no seat in it: the match does not
-        // exist, or its id was used again after the prune by two others, and
-        // the lock would stay for good.
+        // the match has a void or a dispute (also one written in this same
+        // update), or when $uid has no seat in it: the match does not exist,
+        // or its id was used again after the prune by two others, and the lock
+        // would stay for good. While it has a claim, by the owner alone: the
+        // lock brings them back to a claim that they can still dispute.
         and(
           AUTH,
           'data.exists()',
@@ -206,7 +207,7 @@ export function activeRules(p) {
               `root.child('matches/' + ${OLD} + '/meta/a').val() !== $uid`,
               `root.child('matches/' + ${OLD} + '/meta/b').val() !== $uid`,
             ),
-            `${nr}.child('matches/' + ${OLD} + '/result/claim').exists()`,
+            and('auth.uid === $uid', `${nr}.child('matches/' + ${OLD} + '/result/claim').exists()`),
             `${nr}.child('matches/' + ${OLD} + '/result/void').exists()`,
             `${nr}.child('matches/' + ${OLD} + '/result/dispute').exists()`,
           ),

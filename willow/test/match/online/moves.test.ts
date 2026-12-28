@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { decodeAction, encodeAction } from '../../../src/game/actions/parse';
 import { computeDeadline } from '../../../src/game/clock';
 import { moveUpdate, actionPath, headPath, claimPath } from '../../../src/net/contract';
-import { ANY_TIME_ACTIONS, prepareMove, stateDigest, toActOf, whyOf } from '../../../src/match/online/moves';
+import { ANY_TIME_ACTIONS, claimDue, prepareMove, stateDigest, toActOf, whyOf } from '../../../src/match/online/moves';
 import { movesOf } from '../../lib/log';
 import { A, B, META, MID, playLog, start } from './fixtures';
 
@@ -11,6 +11,19 @@ const s0 = start().state;
 const first = toActOf(s0) as string;
 const second = first === A ? B : A;
 const TS = { '.sv': 'timestamp' };
+
+describe('claimDue', () => {
+  it('a player\'s own time from the deadline on, the other player\'s once the grace after it is over', () => {
+    const { at } = s0.deadline!;
+    expect(claimDue(s0, first, { t: 'claimTimeout' }, { turnGraceMs: 700 })).toBe(at);
+    expect(claimDue(s0, second, { t: 'claimTimeout' }, { turnGraceMs: 700 })).toBe(at + 700);
+  });
+
+  it('nothing for any other move, or without a deadline', () => {
+    for (const t of ['passPriority', 'concede', 'claimAbandon'] as const) expect(claimDue(s0, first, { t }, { turnGraceMs: 700 })).toBeUndefined();
+    expect(claimDue({ ...s0, deadline: null }, first, { t: 'claimTimeout' }, { turnGraceMs: 700 })).toBeUndefined();
+  });
+});
 
 describe('prepareMove', () => {
   it('builds the canonical payload, the timeless digest and the next actor', () => {

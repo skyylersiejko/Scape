@@ -30,13 +30,15 @@ export function whyOf(state: GameState): LogWhy | null {
 }
 
 /**
- * From when on `me` may claim that the time of the player to act is up (§6.8): once the grace after the deadline is
- * over. Undefined for every other move, a player's own timeout included. The log entry carries it (`due`), and the
- * rules refuse a claim that comes sooner, which is then sent again. Without it a page whose clock is ahead of the
- * server's would claim too early, and the replay would find a move out of turn.
+ * From when on `me` may claim that the time of the player to act is up (§6.8): their own from the deadline on, the
+ * other player's once the grace after it is over. Undefined for every other move. The log entry carries it (`due`),
+ * and the rules refuse a claim that comes sooner, which is then sent again. Without it a page whose clock is ahead
+ * of the server's would end its own player's time early, or claim the other's too early, where the replay would
+ * find a move out of turn.
  */
 export function claimDue(state: GameState, me: Uid, action: GameAction, { turnGraceMs }: Pick<Limits, 'turnGraceMs'>): number | undefined {
-  return action.t === 'claimTimeout' && state.deadline && toActOf(state) !== me ? state.deadline.at + turnGraceMs : undefined;
+  if (action.t !== 'claimTimeout' || !state.deadline) return undefined;
+  return state.deadline.at + (toActOf(state) === me ? 0 : turnGraceMs);
 }
 
 /** The timeless digest every head and log entry carries (§7). */

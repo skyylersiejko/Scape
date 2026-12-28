@@ -278,22 +278,24 @@ describe.skipIf(!DB_EMU)('pairing: matches/{mid}/meta + mm/q claims + active loc
       expect(await s.get(`matches/${m}`)).toBeNull();
     });
 
-    it('allowed: clear after a claim (owner or the other player), a void, a dispute, or with no match', async () => {
+    it('allowed: clear after a claim (the owner alone), a void or a dispute (the other player too), or with no match', async () => {
       const now = Date.now();
       const cases: Array<[string, Record<string, unknown>]> = [
         ['claim', { claim: { w: 'x', why: 'game', by: 'x', at: now, seq: 1, h: 'h1' } }],
         ['void', { void: { why: 'stale', by: 'x', at: now } }],
         ['dispute', { dispute: { x: { seq: 0, why: 'start', at: now } } }],
       ];
-      for (const [, result] of cases) {
+      for (const [what, result] of cases) {
+        // The lock brings its owner back to a claim that they can still dispute, so whoever made the claim can't take it away.
+        const other = what === 'claim' ? assertFails : assertSucceeds;
         const { a, b } = cast();
         const m = newMid();
         await seedMatch(s, m, { a, b, stage: 'started' });
         await s.put(`matches/${m}/result`, result);
         await assertSucceeds(s.as(a).ref(`active/${a}`).remove()); // the owner
-        await assertSucceeds(s.as(a).ref(`active/${b}`).remove()); // the other player
+        await other(s.as(a).ref(`active/${b}`).remove()); // the other player
         await s.put(`active/${a}`, m);
-        await assertSucceeds(s.as(b).ref(`active/${a}`).remove()); // and the other way round
+        await other(s.as(b).ref(`active/${a}`).remove()); // and the other way round
       }
       const u = uid('dangling');
       await s.put(`active/${u}`, newMid()); // a lock whose match does not exist

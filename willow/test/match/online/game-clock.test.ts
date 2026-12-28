@@ -5,8 +5,8 @@
 // both take the waiting player's claim from the same millisecond on, for both
 // seats and under the test and the production limits. Of a turn clock that still
 // runs the rules know only what the claim says itself (`due`). From a modified client
-// that leaves it out they take more than the replay, never less. Only the moves of a
-// player whose game clock has been over for the grace they refuse and the replay doesn't.
+// that leaves it out they take more than the replay, never less. A player's own timeout the
+// replay takes at any time, and the rules once it is due by what it says.
 import { describe, expect, it } from 'vitest';
 import type { GameState } from '../../../src/types';
 import type { GameAction, Uid } from '../../../src/game/actions/types';
@@ -135,7 +135,10 @@ describe.each([['the test limits', roomy(TEST_LIMITS)], ['the production limits'
       for (const past of [turnGraceMs - 1, turnGraceMs, turnGraceMs + 500, 3_600_000]) {
         for (const move of moves) {
           const x = m.attempt(you, move, over + past);
-          expect({ past, move: move.t, honest: x.honest, verdicts: verdicts(x) }).toEqual({ past, move: move.t, honest: true, verdicts: [past < turnGraceMs, true] });
+          const counts = past < turnGraceMs;
+          expect({ past, move: move.t, honest: x.honest, verdicts: verdicts(x) }).toEqual({ past, move: move.t, honest: true, verdicts: [counts, counts] });
+          // The replay says so too: a head that was false for a while may have kept the time from the rules (turn-check.test.ts).
+          if (!counts) expect(x.finding).toEqual({ seq: m.seq + 1, why: 'toAct', detail: `${move.t} by ${you}, ${past} ms after the end of their game clock` });
         }
         for (const move of [claim, { t: 'concede' }]) expect(verdicts(m.attempt(you, move, over + past))).toEqual([true, true]);
       }
@@ -189,8 +192,11 @@ describe.each([['the test limits', roomy(TEST_LIMITS)], ['the production limits'
         const seen = new Set<string>();
         for (const [by, at] of [[you, since!], [you, since! + 1], [you, end], [you, due + 5], [me, due], [me, due + 1], [me, due + 3_600_000]] as const) {
           for (const skew of [2_000, 900, 0, 1 - turnGraceMs]) {
-            const x = m.attempt(by, claim, at, skew);
-            expect({ up, by, at: at - end, skew, honest: x.honest, verdicts: verdicts(x) }).toEqual({ up, by, at: at - end, skew, honest: true, verdicts: [true, true] });
+            // Their own timeout before its time: an honest client's is refused, for it says when it is due. One that doesn't say it harms its own player alone.
+            const soon = at < end;
+            if (soon) expect({ up, at: at - end, skew, verdicts: verdicts(m.attempt(by, claim, at, skew)) }).toEqual({ up, at: at - end, skew, verdicts: [false, true] });
+            const x = m.attempt(by, claim, at, skew, soon ? { due: null } : {});
+            expect({ up, by, at: at - end, skew, honest: x.honest, verdicts: verdicts(x) }).toEqual({ up, by, at: at - end, skew, honest: !soon, verdicts: [true, true] });
             for (const s of [x.signed, x.replayed!]) seen.add(JSON.stringify([stateDigest(s), outcome(s), turnClocks(s)]));
           }
         }
@@ -240,7 +246,7 @@ describe.each([['the test limits', roomy(TEST_LIMITS)], ['the production limits'
       }
     });
 
-    it('the waiting player can\'t say too soon that the time is over; whoever is asked may say it of their own at any time', () => {
+    it('the waiting player can\'t say too soon that the time is over; whoever is asked may say it of their own at any time, unless they say when it is', () => {
       const ends = { w: me, why: 'time' } as const;
       const m = fresh();
       const asked = m.head.at;
@@ -249,9 +255,10 @@ describe.each([['the test limits', roomy(TEST_LIMITS)], ['the production limits'
         expect({ at: at - over, head: lie.headRule, rules: lie.rules }).toEqual({ at: at - over, head: true, rules: false });
       }
       expect(m.attempt(me, claim, over + turnGraceMs, 0, { ends, due: null }).rules).toBe(true);
-      expect(m.attempt(you, claim, asked + 1, 0, { ends }).rules).toBe(true);
+      expect(m.attempt(you, claim, asked + 1, 0, { ends, due: null }).rules).toBe(true);
+      expect(m.attempt(you, claim, asked + 1, 0, { ends }).rules).toBe(false);
       // Nobody wins by their own timeout.
-      expect(m.attempt(you, claim, asked + 1, 0, { ends: { w: you, why: 'time' } }).rules).toBe(false);
+      expect(m.attempt(you, claim, asked + 1, 0, { ends: { w: you, why: 'time' }, due: null }).rules).toBe(false);
       expect(m.attempt(me, claim, over + turnGraceMs, 0, { ends: { w: you, why: 'time' } }).rules).toBe(false);
     });
 
@@ -298,7 +305,7 @@ describe('random play: the rules take whatever the replay takes, and both know t
   ] as const)('%s, %i games', (_name, games, base) => {
     const limits = roomy(base);
     const { turnGraceMs } = limits;
-    const seen = { moves: 0, own: 0, refused: 0, tooSoon: 0, tooLate: 0, turnRanOut: 0, usedUp: 0, afk: 0, time: 0, plays: 0 };
+    const seen = { moves: 0, own: 0, ownTooSoon: 0, refused: 0, tooSoon: 0, tooLate: 0, turnRanOut: 0, usedUp: 0, afk: 0, time: 0, plays: 0 };
     const wrong: unknown[] = [];
     for (let g = 0; g < games; g++) {
       const rand = seededRandom(1_000 + g);
@@ -330,7 +337,7 @@ describe('random play: the rules take whatever the replay takes, and both know t
         // A move of theirs once the grace after their game clock is over.
         if (up === 'time') {
           const late = m.attempt(P, passOn(m.state), Math.max(last, due) + upTo(500), skew[P]);
-          if (!late.honest || late.rules || !late.replay) report('a move after the game clock and the grace', { honest: late.honest, rules: late.rules, finding: late.finding });
+          if (!late.honest || late.rules || late.replay) report('a move after the game clock and the grace', { honest: late.honest, rules: late.rules, finding: late.finding });
           seen.tooLate++;
         }
         const edges = rand() < 0.4 ? [] : [last + turnGraceMs, due, m.gameOver + turnGraceMs].flatMap(e => [e - 1, e]);
@@ -358,9 +365,10 @@ describe('random play: the rules take whatever the replay takes, and both know t
           const plays = !own && rand() < 0.12 ? chooseAction(m.state, P, acts + skew[P], rand, rand() < 0.6 ? 'rush' : 'random') : null;
           const x = m.attempt(P, own ? claim : plays ?? passOn(m.state), acts, skew[P]);
           const tooLate = !own && acts >= m.gameOver + turnGraceMs;
-          if (!x.honest || x.rules === tooLate || !x.replay) report('a move of the player who is asked', { t: x.t, honest: x.honest, tooLate, rules: x.rules, finding: x.finding });
+          const tooSoon = own && acts < end;
+          if (!x.honest || x.rules !== !(tooLate || tooSoon) || x.replay !== !tooLate) report('a move of the player who is asked', { t: x.t, honest: x.honest, tooLate, tooSoon, rules: x.rules, finding: x.finding });
           else if (x.rules) land(x);
-          seen[own ? 'own' : plays ? 'plays' : 'moves']++;
+          seen[tooSoon ? 'ownTooSoon' : own ? 'own' : plays ? 'plays' : 'moves']++;
         }
       }
       // Another client reads the whole log later: the same states, digests and end.

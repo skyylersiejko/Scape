@@ -278,8 +278,8 @@ describe('watchTurnDeadlines', () => {
     w.dispose();
   });
 
-  it('does not retry what cannot change: stale, illegal, not-playing', async () => {
-    for (const code of ['stale', 'illegal', 'not-playing'] as const) {
+  it('does not retry what cannot change: stale, not-your-turn, disposed', async () => {
+    for (const code of ['stale', 'not-your-turn', 'disposed'] as const) {
       const session = new FakeSession(first);
       const { s0: begun } = startState(Date.now());
       session.tip(begun, 0, headOf(begun, 0, Date.now()));
@@ -292,6 +292,50 @@ describe('watchTurnDeadlines', () => {
       expect(session.calls).toHaveLength(1);
       w.dispose();
     }
+  });
+
+  it('retries what holds only for now: not-playing while a result of this page\'s own is on its way, illegal after its clock was put back', async () => {
+    for (const code of ['not-playing', 'illegal'] as const) {
+      const session = new FakeSession(first);
+      const { s0: begun } = startState(Date.now());
+      session.tip(begun, 0, headOf(begun, 0, Date.now()));
+      const { w } = watch(session);
+      await vi.advanceTimersByTimeAsync(TURN);
+      expect(session.calls).toHaveLength(1);
+      session.calls[0].reply.resolve(FAIL(code));
+      await flush();
+      await vi.advanceTimersByTimeAsync(RETRY - 1);
+      expect(session.calls).toHaveLength(1);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(session.calls.map((c) => c.opts?.ifSeq)).toEqual([0, 0]);
+      // The match really is over: nothing more.
+      session.setResult({ claim: { w: second, why: 'time', by: second, at: Date.now(), seq: 1, h: 'h1' } });
+      session.calls[1].reply.resolve(FAIL(code));
+      await flush();
+      await vi.advanceTimersByTimeAsync(5 * RETRY);
+      expect(session.calls).toHaveLength(2);
+      w.dispose();
+    }
+  });
+
+  it('waits after a refusal by a clock that nobody sets: one that was a minute ahead holds the claim up no longer than it was wrong', async () => {
+    const session = new FakeSession(second);
+    session.offset = 60_000;
+    session.tip(s0, 0, headOf(s0, 0, T0));
+    const { w } = watch(session);
+    // By the page's clock the time is over long ago. The server knows better.
+    await vi.advanceTimersByTimeAsync(0);
+    expect(session.calls).toHaveLength(1);
+    session.calls[0].reply.resolve(FAIL('refused'));
+    await flush();
+    session.offset = 0;
+    session.emit();
+    const due = T0 + TURN + GRACE;
+    await vi.advanceTimersByTimeAsync(due - 1 - Date.now());
+    expect(session.calls).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(session.calls).toHaveLength(2);
+    w.dispose();
   });
 
   it('stops when the match ends: a result, or the phase ended', async () => {

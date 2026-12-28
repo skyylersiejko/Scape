@@ -4,7 +4,7 @@
 import type { GameState } from '../../types';
 import { createInitialGameState } from '../../game/engine';
 import { applyAction } from '../../game/reducer';
-import { computeDeadline } from '../../game/clock';
+import { computeDeadline, gameClockEnd } from '../../game/clock';
 import { decodeAction } from '../../game/actions/parse';
 import type { Uid } from '../../game/actions/types';
 import type { GameEvent } from '../../game/events';
@@ -113,13 +113,21 @@ export type ClaimGrace = Pick<Limits, 'turnGraceMs'>;
  * rules check presence) and a claimTimeout by the waiting player at least
  * `turnGraceMs` after the pending player's deadline (§6.8). The rules know only
  * the game clock to the millisecond; of the turn clock they know that no claim comes
- * within that grace after the entry before. After the game has ended, applyAction
- * refuses every entry instead. Null when it checks out.
+ * within that grace after the entry before. The pending player's own moves count until
+ * that grace after the end of their game clock: the rules say so too, but by the stored
+ * head, and one that was false for a while may have put this player's time on the other
+ * one's clock. After the game has ended, applyAction refuses every entry instead. Null
+ * when it checks out.
  */
 export function checkTurn(state: GameState, move: Pick<AppliedMove, 'seq' | 'by' | 'action' | 'at'>, { turnGraceMs }: ClaimGrace): Finding | null {
   const toAct = toActOf(state);
   const t = move.action.t;
-  if (toAct === '' || move.by === toAct || t === 'concede' || t === 'claimAbandon') return null;
+  if (toAct === '' || t === 'concede' || t === 'claimAbandon') return null;
+  if (move.by === toAct) {
+    const past = t === 'claimTimeout' ? null : gameClockEnd(state);
+    if (past === null || move.at - past < turnGraceMs) return null;
+    return { seq: move.seq, why: 'toAct', detail: `${t} by ${move.by}, ${move.at - past} ms after the end of their game clock` };
+  }
   if (t !== 'claimTimeout') return { seq: move.seq, why: 'toAct', detail: `${t} by ${move.by}, but ${toAct} is to act` };
   const late = move.at - (state.deadline?.at ?? move.at);
   if (late >= turnGraceMs) return null;

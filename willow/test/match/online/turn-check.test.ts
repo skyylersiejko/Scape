@@ -6,6 +6,8 @@
 // concede, claimAbandon, and the waiting player's claimTimeout at least
 // turnGraceMs after the pending player's deadline (§6.8). Of that deadline the
 // rules know the game clock alone (game-clock.test.ts runs them beside the replay).
+// And it takes no move of the pending player once the same grace after the end of
+// their game clock is over.
 import { describe, expect, it } from 'vitest';
 import type { GameState } from '../../../src/types';
 import type { Uid } from '../../../src/game/actions/types';
@@ -85,6 +87,23 @@ describe('checkTurn', () => {
     expect(checkTurn(past(5_000), move(P2, 'claimTimeout', RT0 + GRACE - 5_000), LIMITS)).toBeNull();
     expect(checkTurn(past(GRACE - 1), move(P2, 'claimTimeout', RT0), LIMITS)?.detail).toBe(tooEarly(P2, GRACE - 1, P1));
     expect(checkTurn(past(GRACE), move(P2, 'claimTimeout', RT0), LIMITS)).toBeNull();
+  });
+
+  it('takes the pending player\'s moves until turnGraceMs after the end of their game clock, their own claimTimeout at any time', () => {
+    const over = RT0 + LIMITS.gameClockMs;
+    const low = waiting(baseState(), RT0, { [P1]: { game: LIMITS.gameClockMs - 5_000 } });
+    for (const [state, end] of [[s, over], [low, RT0 + 5_000]] as const) {
+      expect(checkTurn(state, move(P1, 'endTurn', end + GRACE - 1), LIMITS)).toBeNull();
+      expect(checkTurn(state, move(P1, 'endTurn', end + GRACE), LIMITS))
+        .toEqual({ seq: 7, why: 'toAct', detail: `endTurn by ${P1}, ${GRACE} ms after the end of their game clock` });
+      for (const t of ['claimTimeout', 'concede']) expect(checkTurn(state, move(P1, t, end + GRACE), LIMITS), t).toBeNull();
+      for (const [by, t] of [[P2, 'claimTimeout'], [P2, 'claimAbandon'], [P2, 'concede']] as const) {
+        expect(checkTurn(state, move(by, t, end + GRACE), LIMITS), t).toBeNull();
+      }
+    }
+    // A game without clocks has no end of one.
+    const { clocks: _clocks, ...none } = s;
+    expect(checkTurn(none as GameState, move(P1, 'endTurn', over + 3_600_000), LIMITS)).toBeNull();
   });
 
   it('finds every claim of the waiting player where no deadline runs', () => {

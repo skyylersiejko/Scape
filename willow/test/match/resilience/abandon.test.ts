@@ -171,18 +171,22 @@ describe('watchAbandon', () => {
     w2.dispose();
   });
 
-  it('a claim the reducer refuses waits for the next head', async () => {
+  it('a claim the reducer refuses for now goes again after a moment, or with the next head', async () => {
     const session = inPlay(first);
     const { w } = watch(session);
     session.setPresence({ on: false, at: T0 });
     await vi.advanceTimersByTimeAsync(L.abandonMs + DEADLINE_MARGIN_MS);
     session.calls[0].reply.resolve(FAIL('illegal', 'discard a card first'));
     await flush();
-    await vi.advanceTimersByTimeAsync(10 * RETRY);
+    await vi.advanceTimersByTimeAsync(RETRY - 1);
     expect(session.calls).toHaveLength(1);
-    // The viewer's own timeout default discarded: a new head, and the claim goes again.
+    await vi.advanceTimersByTimeAsync(1);
+    expect(session.calls).toHaveLength(2);
+    session.calls[1].reply.resolve(FAIL('illegal', 'discard a card first'));
+    await flush();
+    // The viewer's own timeout default discarded: a new head, and the claim goes again at once.
     session.tip(s2, 3, { ...headOf(s2, 3, Date.now(), first) });
-    expect(session.calls.map((c) => c.opts?.ifSeq)).toEqual([2, 3]);
+    expect(session.calls.map((c) => c.opts?.ifSeq)).toEqual([2, 2, 3]);
     w.dispose();
   });
 

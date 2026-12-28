@@ -34,13 +34,20 @@ export interface ClaimPlan {
 }
 
 /**
- * Failures worth another attempt at the same key: a refusal (the server's
+ * Failures worth another attempt at the same move: a refusal (the server's
  * clock was behind ours, or a race we lost; the session catches up, and a key
- * whose head moved is dropped by the owner) and a write error. Every other
- * failure ends the key: 'stale' (the match moved on), 'not-playing',
- * 'illegal', 'not-your-turn', 'disposed'.
+ * whose head moved is dropped by the owner) and a write error.
  */
 export const RETRY_CODES: ReadonlySet<SubmitFailure> = new Set<SubmitFailure>(['refused', 'error']);
+/**
+ * A claim is also tried again after an answer that holds only for now:
+ * 'not-playing', given while a result of this page's own is on its way, which
+ * the server may refuse, and 'illegal', given when this page's clock was put
+ * back since the claim was decided. When the match is really over, or its time
+ * is not, the owner wants no claim, or a later one. Every other failure ends
+ * the key: 'stale' (the match moved on), 'not-your-turn', 'disposed'.
+ */
+const CLAIM_RETRY_CODES: ReadonlySet<SubmitFailure> = new Set<SubmitFailure>([...RETRY_CODES, 'not-playing', 'illegal']);
 
 /** The longest a timer sleeps before the owner looks again (a safety net for clock jumps). */
 export const MAX_SLEEP_MS = 10_000;
@@ -52,6 +59,7 @@ interface KeyState {
   tries: number;
   inFlight: boolean;
   done: boolean;
+  /** Not before this time of performance.now(): a clock that is set in between doesn't move it. */
   retryAt: number;
 }
 
@@ -72,8 +80,7 @@ export class Claimer {
     if (this.stopped || !plan) return;
     const k = this.stateOf(plan.key);
     if (k.done || k.inFlight) return;
-    const due = Math.max(plan.at, k.retryAt);
-    const wait = due - this.session.serverNow();
+    const wait = Math.max(plan.at - this.session.serverNow(), k.retryAt - performance.now());
     if (wait <= 0) this.fire(plan, k);
     else this.sleep(wait);
   }
@@ -117,8 +124,8 @@ export class Claimer {
     if (this.stopped) return;
     if (result.ok) {
       k.done = true;
-    } else if (RETRY_CODES.has(result.code)) {
-      k.retryAt = this.session.serverNow() + retryAfter(k.tries) + DEADLINE_MARGIN_MS;
+    } else if (CLAIM_RETRY_CODES.has(result.code)) {
+      k.retryAt = performance.now() + retryAfter(k.tries) + DEADLINE_MARGIN_MS;
       if (k.tries === DEADLINE_QUICK_TRIES) this.log.warn(`[scape] ${plan.action.t}: refused ${k.tries} times, trying more slowly now:`, result.reason);
     } else {
       k.done = true;

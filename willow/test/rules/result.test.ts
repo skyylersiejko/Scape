@@ -4,7 +4,7 @@
 // is over (clocks), and what only a ranked match has (ranked-dispute, apply, ruling).
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
-  DISPUTE_WHYS, PROTOCOL_VERSION, activePath, claimPath, disputePath, okPath, resultDispute, voidPath, type DisputeWhy,
+  DISPUTE_WHYS, PROTOCOL_VERSION, activePath, claimPath, disputePath, okPath, resultDispute, startUpdate, voidPath, type DisputeWhy,
 } from '../../src/net/contract';
 import {
   DB_EMU,
@@ -17,6 +17,7 @@ import {
   cast,
   dig,
   hex64,
+  laterPick,
   logClaim,
   move,
   newMid,
@@ -469,6 +470,43 @@ describe.skipIf(!DB_EMU)('matches/{mid}/result', () => {
       const done = await match('started');
       await s.patch({ [`matches/${done.m}/meta/v`]: 8, [claimPath(done.m)]: { w: done.a, why: 'game', by: done.a, at: Date.now(), seq: 1, h: dig('s1') } });
       await assertFails(s.as(done.b).ref(voidPath(done.m)).set(voidOf('version', done.b)));
+    });
+
+    it('a match of another version takes no start marker, no move and no claim: nobody can replay it, or check what somebody says of it', async () => {
+      const silent = { at: { meta: ago(L.revealMs + 2 * SKEW), committed: ago(L.revealMs + SKEW) } };
+      const revealed = async (extra: Partial<MatchSeed>) => {
+        const g = await match('committed', extra);
+        await s.put(`matches/${g.m}/setup/r/${g.a}`, { s: hex64(`r${g.a}`), at: ago(SKEW) });
+        return g;
+      };
+      type Made = Awaited<ReturnType<typeof match>>;
+      const ways: Array<[what: string, make: () => Promise<Made>, write: (g: Made) => Promise<unknown>]> = [
+        ['the start marker', () => match('picked'), async (g) => upd(s.as(g.a), startUpdate(g.m, g.a, g.a, dig('start'), TS, await laterPick(s, g.m)))],
+        ['a move', () => match('started'), (g) => upd(s.as(g.a), move(g.m, 1, g.a, g.b))],
+        ['a won game', () => match('started'), (g) => upd(s.as(g.a), move(g.m, 1, g.a, '', { claim: logClaim(g.a, 'game', g.a, 1) }))],
+        ['a concede', () => match('started'), (g) => upd(s.as(g.b), move(g.m, 1, g.b, '', { t: 'concede', claim: logClaim(g.a, 'concede', g.b, 1) }))],
+        ['a player who left', () => match('started', { presence: { b: gone() } }), (g) => upd(s.as(g.a), move(g.m, 1, g.a, '', { t: 'claimAbandon', claim: logClaim(g.a, 'abandon', g.a, 1) }))],
+        ['a player who never revealed', () => revealed(silent), (g) => s.as(g.a).ref(claimPath(g.m)).set({ w: g.a, why: 'noreveal', by: g.a, at: TS })],
+      ];
+      for (const [what, make, write] of ways) {
+        for (const v of [V - 1, V + 1, null]) {
+          const g = await make();
+          await s.put(`matches/${g.m}/meta/v`, v);
+          await assertFails(write(g));
+          expect([what, v, await s.get(`matches/${g.m}/result`)]).toEqual([what, v, null]);
+          await s.put(`matches/${g.m}/meta/v`, V);
+          await assertSucceeds(write(g));
+        }
+      }
+      // What was claimed before the rules changed is as it was: agreed to, or disputed by the version that played it.
+      const claimed = async () => {
+        const g = await match('started');
+        await s.patch({ [`matches/${g.m}/meta/v`]: V - 1, [claimPath(g.m)]: { w: g.a, why: 'game', by: g.a, at: Date.now(), seq: 1, h: dig('s1') } });
+        return g;
+      };
+      const [agreed, disputed] = [await claimed(), await claimed()];
+      await assertSucceeds(s.as(agreed.b).ref(okPath(agreed.m, agreed.b)).set(TS));
+      await assertSucceeds(s.as(disputed.b).ref(disputePath(disputed.m, disputed.b)).set({ seq: 1, why: 'claim', at: TS }));
     });
 
     it('denied: any reason but the one that holds, since only some of them can be ruled in a ranked match', async () => {

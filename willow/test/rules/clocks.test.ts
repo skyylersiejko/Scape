@@ -487,7 +487,7 @@ describe.skipIf(!DB_EMU)('the clocks of a head', () => {
       }
     });
 
-    it('a timeout that says from when on it is due is refused before that, and one that says nothing, or an earlier time, goes by the other rules alone', async () => {
+    it('a timeout that says from when on it is due is refused before that, whoever writes it, and one that says nothing, or an earlier time, goes by the other rules alone', async () => {
       for (const p of ['a', 'b'] as const) {
         const says = async (began: Began, age: number, step: Step) => {
           const { m } = await game(began, age);
@@ -495,7 +495,9 @@ describe.skipIf(!DB_EMU)('the clocks of a head', () => {
         };
         const old: [Began, number] = [[[p, 100_000]], GRACE + SKEW]; // by the last move
         const over: [Began, number] = [[[p, OVER + SKEW]], 0]; // by the game clock
-        for (const [when, step] of [[old, timeout(p, p)], [old, timeout(p, other(p))], [over, timeout(p, other(p))], [over, onTime(p)]] as const) {
+        const q = other(p);
+        const own: Step[] = [{ by: p, t: 'claimTimeout', toAct: p }, { by: p, t: 'claimTimeout', toAct: q }, { by: p, t: 'claimTimeout', toAct: '', claim: { w: q, why: 'time' } }];
+        for (const [when, step] of [[old, timeout(p, p)], [old, timeout(p, q)], [over, timeout(p, q)], [over, onTime(p)], ...own.flatMap((x) => [[old, x], [over, x]] as const)] as const) {
           for (const due of [Date.now() + SKEW, Date.now() + 60_000, 2 ** 53]) expect([step, await says(...when, { ...step, due })]).toEqual([step, ['denied', null]]);
           for (const due of [ago(SKEW), ago(60_000), 0, -1, ago(SKEW) + 0.5]) expect([step, await says(...when, { ...step, due })]).toEqual([step, ['accepted', due]]);
           expect([step, await says(...when, step)]).toEqual([step, ['accepted', null]]);

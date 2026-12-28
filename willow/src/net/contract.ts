@@ -642,8 +642,8 @@ export interface ActionEntry {
   at: number;
   h: string;
   /**
-   * Only with a waiting player's claimTimeout: from when on they may claim it (match/online/moves.ts, claimDue). The
-   * rules take it no sooner. They can't work that time out, and the claimer's own idea of the time may be ahead.
+   * Only with a claimTimeout: from when on its writer may claim it (match/online/moves.ts, claimDue). The rules take
+   * it no sooner. They can't work that time out, and the writer's own idea of the time may be ahead.
    */
   due?: number;
 }

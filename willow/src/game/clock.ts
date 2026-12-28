@@ -210,6 +210,14 @@ export function computeDeadline(state: GameState, ctx: Pick<ApplyCtx, 'now' | 'o
   return { actors, kind, at: Math.min(Math.max(now, from) + left, now + cfg.gameMs - clock.game), since: now, from };
 }
 
+/** When the game clock of the player whom the game waits for is over; null in a game without clocks. */
+export function gameClockEnd(state: GameState): number | null {
+  const cfg = clocksOf(state, true);
+  const wait = state.deadline;
+  const clock = wait ? state.clocks?.[wait.actors[0]] : undefined;
+  return cfg && clock && wait?.since !== undefined ? wait.since + cfg.gameMs - clock.game : null;
+}
+
 /** How a wait ends whose time runs out: the player loses by their game clock, or by not being there, or the game answers for them. */
 export type TimeUp = 'time' | 'afk' | 'answer';
 
