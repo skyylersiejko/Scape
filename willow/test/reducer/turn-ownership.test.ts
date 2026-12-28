@@ -5,11 +5,11 @@
 import { describe, expect, it } from 'vitest';
 import type { CardInstance, GameState, PlayerGameState } from '../../src/types';
 import { applyAction } from '../../src/game/reducer';
-import { computeDeadline, getPending } from '../../src/game/pending';
+import { getPending } from '../../src/game/pending';
 import { createInitialGameState, getPlayerState } from '../../src/game/engine';
 import { onlineGameConfig } from '../../src/net/contract';
 import {
-  P1, P2, T0, accepted, cid, combatState, local, online, patchPlayer, pregameState, rejected, run, turnState, withStack,
+  P1, P2, T0, accepted, cid, combatState, local, online, patchPlayer, pregameState, rejected, run, turnState, waiting, withStack,
 } from './fixtures';
 
 const NOT_YOUR_TURN = 'it is not your turn';
@@ -78,10 +78,11 @@ describe('online, only the pending player acts (CONTRACT §8.1)', () => {
   });
 
   it('concede, claimTimeout and claimAbandon keep their own gates', () => {
-    const s = { ...turnState(P2), deadline: computeDeadline(turnState(P2), { now: T0, online: true }) };
+    const s = waiting(turnState(P2));
     expect(accepted(run(applyAction, s, P1, { t: 'concede' }, online(T0 + 1))).winner).toBe(P2);
     expect(rejected(run(applyAction, s, P1, { t: 'claimTimeout' }, online(T0 + 1)))).toBe('the deadline has not passed');
-    expect(accepted(run(applyAction, s, P1, { t: 'claimTimeout' }, online(T0 + 30_000))).timeouts).toEqual({ [P2]: 1 });
+    expect(rejected(run(applyAction, s, P1, { t: 'claimTimeout' }, online(T0 + 62_999)))).toBe('the deadline has not passed');
+    expect(accepted(run(applyAction, s, P1, { t: 'claimTimeout' }, online(T0 + 63_000))).timeouts).toEqual({ [P2]: 1 });
     expect(accepted(run(applyAction, s, P1, { t: 'claimAbandon' }, online(T0 + 1))).winner).toBe(P1);
     // The pending player's own claim, at any time.
     expect(accepted(run(applyAction, s, P2, { t: 'claimTimeout' }, online(T0 + 1))).timeouts).toEqual({ [P2]: 1 });

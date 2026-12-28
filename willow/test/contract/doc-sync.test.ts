@@ -1,10 +1,11 @@
-// Keeps docs/multiplayer/CONTRACT.md in step with src/net/contract.ts and
-// tools/config: the doc's machine-readable tables must equal the code. What
+// Keeps docs/multiplayer/CONTRACT.md in step with src/net/contract.ts, src/game/clock.ts
+// and tools/config: the doc's machine-readable tables must equal the code. What
 // must be listed is read from the code, so nothing can be added to contract.ts
 // or to /config without documenting it.
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
+import { ADDED } from '../../src/game/clock';
 import * as C from '../../src/net/contract';
 import { SKIN_COLORS, SKIN_EMBLEMS, SKIN_PATTERNS } from '../../src/ui/skin';
 import { productionConfig, testConfig } from '../../tools/config/lib/config.mjs';
@@ -43,7 +44,7 @@ function configLeaves(value: unknown, path = ''): Record<string, string> {
   return Object.assign({}, ...Object.entries(value).map(([k, v]) => configLeaves(v, path ? `${path}/${k}` : k)));
 }
 
-describe('CONTRACT.md stays in step with contract.ts and tools/config', () => {
+describe('CONTRACT.md stays in step with contract.ts, clock.ts and tools/config', () => {
   it('constants table: every limit and every exported number, with its value and test value', () => {
     const fixed = exported((v): v is number => typeof v === 'number');
     const doc: Record<string, number> = {};
@@ -112,6 +113,24 @@ describe('CONTRACT.md stays in step with contract.ts and tools/config', () => {
     expect(tableRows('contract-skins')).toEqual(
       C.SKIN_LOCKS.map((lock) => [`${lock.part} \`${lock.code}\``, names[lock.part].find(([code]) => code === lock.code)?.[1], opens(lock)]),
     );
+  });
+
+  it('added time table: what each move and step adds to the turn clocks, and all of it', () => {
+    const seconds = (cell: string) => [...cell.matchAll(/\+(\d+)( `\*`)?/g)].map(([, n, capped]) => (capped ? `${n}*` : Number(n)));
+    const { act, attack, attacker, blocks, damage, theirAct, theirCombat, theirDamage, block, blocker, second, blow } = ADDED;
+    const table = [
+      [[act], []],
+      [[], [`${theirAct}*`]],
+      [[], [`${theirCombat}*`]],
+      [[attack, attacker], []],
+      [[act], []],
+      [[blocks], [block, blocker]],
+      [[damage], [`${theirDamage}*`]],
+      [[], [second]],
+      [[blow], [blow]],
+    ];
+    expect(tableRows('contract-added-time').map(([, turn, other]) => [seconds(turn), seconds(other)])).toEqual(table);
+    expect(Object.keys(ADDED).sort()).toEqual(['act', 'attack', 'attacker', 'block', 'blocker', 'blocks', 'blow', 'damage', 'second', 'theirAct', 'theirCombat', 'theirDamage']);
   });
 
   it('mentions every exported function but the path builders and format checks', () => {

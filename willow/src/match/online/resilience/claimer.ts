@@ -2,14 +2,14 @@
 // from the session, which claim is due and from when; the claimer submits it
 // once it is due on the server clock, with submit(action, {ifSeq}), and never
 // twice for the same decision (`key`). After a refusal (the server's clock may
-// say "not yet") it retries after DEADLINE_RETRY_MS + DEADLINE_MARGIN_MS, at
-// most DEADLINE_MAX_TRIES times, for as long as the owner still wants that key.
+// say "not yet") it tries again, soon at first and slowly later (retryAfter),
+// for as long as the owner still wants that key.
 //
 // The owner calls set() with its current decision (or null) after every
 // change it hears of, and whenever the claimer wakes it (`wake`): when a
 // timer is due, and after each submit has settled.
 import type { GameAction } from '../../../game/actions/types';
-import { DEADLINE_MARGIN_MS, DEADLINE_MAX_TRIES, DEADLINE_RETRY_MS } from '../times';
+import { DEADLINE_MARGIN_MS, DEADLINE_QUICK_TRIES, retryAfter } from '../times';
 import type { SubmitFailure, SubmitOptions, SubmitResult } from '../types';
 
 /** The session members a claimer uses. */
@@ -118,12 +118,8 @@ export class Claimer {
     if (result.ok) {
       k.done = true;
     } else if (RETRY_CODES.has(result.code)) {
-      if (k.tries >= DEADLINE_MAX_TRIES) {
-        k.done = true;
-        this.log.warn(`[scape] ${plan.action.t}: giving up after ${k.tries} attempts:`, result.reason);
-      } else {
-        k.retryAt = this.session.serverNow() + DEADLINE_RETRY_MS + DEADLINE_MARGIN_MS;
-      }
+      k.retryAt = this.session.serverNow() + retryAfter(k.tries) + DEADLINE_MARGIN_MS;
+      if (k.tries === DEADLINE_QUICK_TRIES) this.log.warn(`[scape] ${plan.action.t}: refused ${k.tries} times, trying more slowly now:`, result.reason);
     } else {
       k.done = true;
       if (result.code !== 'stale' && result.code !== 'disposed') {

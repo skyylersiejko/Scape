@@ -9,23 +9,23 @@
 // | a move the reducer refuses, by the player to act | illegal |
 // | a broken entry: payload not JSON, not canonical, too long, `by`, `at` or `h` malformed | parse |
 // | a wrong `h` | digest |
-// | the waiting player's claimTimeout before `turnMs` and before the window's end | toAct |
+// | the waiting player's claimTimeout before `turnGraceMs` after the deadline, also where the rules let it through | toAct |
+// | such a claim by a clock that leaves out the extra time, the time added or the delay | toAct |
 // | a claim naming the wrong winner, reason or digest | claim, at the claim's seq |
 // | a gap | the replay stops before it, no finding |
 // | a move duplicated, or two moves swapped | the first check that fails at the first changed seq |
 // | a move after the claim | illegal, at that move |
 // | a concede whose claim names the conceder, or another reason | claim |
-// | a window claim timed from a wrong window start | toAct |
-// | the head naming the wrong player to act | toAct, at the tip |
+// | the head naming the wrong player to act, or with anything else in it that doesn't follow from the log | toAct, at the tip |
 //
 // Each change also has its honest twin where one exists (the claim by the other player,
-// the window claim timed from the right start, the right concede claim): those must pass.
+// the claim on time, the right concede claim): those must pass.
 import type { GameState } from '../../../src/types';
 import type { GameAction, Uid } from '../../../src/game/actions/types';
 import { applyAction } from '../../../src/game/reducer';
 import { encodeAction, decodeAction } from '../../../src/game/actions/parse';
 import {
-  CLAIM_WHYS, actionKey, type ActionEntry, type DisputeWhy, type MatchHead, type ResultClaim,
+  CLAIM_WHYS, actionKey, headAfter, type ActionEntry, type DisputeWhy, type MatchHead, type ResultClaim,
 } from '../../../src/net/contract';
 import { checkClaim, replay } from '../../../src/match/online/replay';
 import { stateDigest, toActOf, whyOf } from '../../../src/match/online/moves';
@@ -58,18 +58,15 @@ export interface HostileResult {
 const CLAIM: GameAction = { t: 'claimTimeout' };
 
 /**
- * The finding §6.6 steps 3-5 give for `entry` at seq `k` on `prev` (the state after k-1),
- * whose previous entry was at `prevAt`: the writer check, then legality, then the digest.
- * Only for duplicated and swapped entries, whose finding depends on what they hold.
+ * The finding §6.6 steps 3-5 give for the entry `e` on `prev`: the writer check, then
+ * legality, then the digest. Only for duplicated and swapped entries, whose finding
+ * depends on what they hold.
  */
-function oracle(g: FuzzGame, prev: GameState, prevAt: number, e: { by: Uid; action: GameAction; at: number; h: string }): DisputeWhy | null {
+function oracle(g: FuzzGame, prev: GameState, e: { by: Uid; action: GameAction; at: number; h: string }): DisputeWhy | null {
   const toAct = toActOf(prev);
   const t = e.action.t;
   if (toAct !== '' && e.by !== toAct && t !== 'concede' && t !== 'claimAbandon') {
-    if (t !== 'claimTimeout') return 'toAct';
-    const L = g.limits!;
-    const ws = prev.deadline?.windowAt;
-    if (!(e.at - prevAt >= L.turnMs || (ws !== undefined && e.at - ws >= L.windowMs))) return 'toAct';
+    if (t !== 'claimTimeout' || e.at < prev.deadline!.at + g.limits!.turnGraceMs) return 'toAct';
   }
   const r = applyAction(prev, e.by, e.action, { now: e.at, online: true });
   if (!r.ok) return 'illegal';
@@ -121,7 +118,7 @@ export function hostileCases(g: FuzzGame, rand: Rand): HostileCase[] {
   if (kc) {
     const by = other(S(0), M(kc).by);
     const e = { ...E(kc), by: seatOf(g.spec.a, by) };
-    const why = oracle(g, S(kc - 1), atOf(kc - 1), { by, action: CLAIM, at: e.at, h: e.h });
+    const why = oracle(g, S(kc - 1), { by, action: CLAIM, at: e.at, h: e.h });
     out.push({ kind: 'claim by the other player', detail: `claim at ${kc} by ${by === toActOf(S(kc - 1)) ? 'the pending' : 'the waiting'} player`, log: logWith(why ? kc : N, { [kc]: e }), expect: { why, seq: why ? kc : N } });
   }
 
@@ -169,49 +166,39 @@ export function hostileCases(g: FuzzGame, rand: Rand): HostileCase[] {
   const k4 = 1 + Math.floor(rand() * N);
   out.push({ kind: 'wrong digest', detail: `at ${k4}`, log: logWith(k4, { [k4]: { ...E(k4), h: otherDigest(E(k4).h) } }), expect: { why: 'digest', seq: k4 } });
 
-  // The waiting player's claim before the rules allow it, and its honest twin on time.
-  const k5 = pickK(k => toActOf(S(k - 1)) !== '');
-  if (k5) {
-    const prev = S(k5 - 1);
-    const W = other(prev, toActOf(prev) as Uid);
-    const prevAt = atOf(k5 - 1);
-    const due = Math.min(prevAt + L.turnMs, prev.deadline!.windowAt! + L.windowMs);
-    const early = rand() < 0.5 ? due - 1 : prevAt + 1 + Math.floor(rand() * Math.max(1, due - prevAt - 2));
-    const h = signed(prev, W, CLAIM, Math.max(early, prev.deadline!.at));
-    if (h && early > prevAt && early < due) {
-      out.push({ kind: 'early claim', detail: `${due - early} ms early at ${k5}`, log: logWith(k5 - 1, { [k5]: entryOf(W, CLAIM, early, h) }), expect: { why: 'toAct', seq: k5 } });
-      const onTime = signed(prev, W, CLAIM, due);
-      if (onTime) out.push({ kind: 'claim on time', detail: `at ${k5}`, log: logWith(k5 - 1, { [k5]: entryOf(W, CLAIM, due, onTime) }), expect: { why: null, seq: k5 } });
-    }
-  }
-
-  // The window claim timed from a wrong (earlier) window start, and from the right one.
-  const k6 = pickK(k => {
+  // The waiting player's claim before it counts, turnGraceMs after the deadline, and its honest twin on time.
+  const waits = (k: number) => toActOf(S(k - 1)) !== '';
+  const dueOf = (k: number): number => S(k - 1).deadline!.at + L.turnGraceMs;
+  const claimAt = (k: number, at: number): Record<string, unknown> => {
     const prev = S(k - 1);
-    if (toActOf(prev) === '') return false;
-    const ws = prev.deadline!.windowAt!;
-    return ws + L.windowMs < atOf(k - 1) + L.turnMs && ws + L.windowMs > atOf(k - 1);
-  }) ?? pickK(k => toActOf(S(k - 1)) !== '' && S(k - 1).deadline!.windowAt! > atOf(k - 1) - L.windowMs);
-  if (k6) {
-    const prev = S(k6 - 1);
     const W = other(prev, toActOf(prev) as Uid);
-    const prevAt = atOf(k6 - 1);
-    const ws = prev.deadline!.windowAt!;
-    // Too early by the rules' measure: the window counted from an earlier start (the
-    // earlier pick, or the start of the window before), and the turn time not yet over.
-    const lo = prevAt - L.windowMs;
-    const hi = Math.min(ws, prevAt + L.turnMs - L.windowMs);
-    const earlierPick = Math.min(...Object.values(g.spec.picks).map(p => p.at));
-    const natural = [earlierPick, ...Array.from({ length: k6 - 1 }, (_, i) => atOf(i)).filter(t => t < ws)].filter(t => t > lo && t < hi);
-    const wrongWs = natural.length ? natural[natural.length - 1] : lo + 1 + Math.floor(rand() * Math.max(1, hi - lo - 1));
-    const at = wrongWs + L.windowMs;
-    const h = signed(prev, W, CLAIM, Math.max(at, prev.deadline!.at));
-    if (h && wrongWs > lo && wrongWs < hi) {
-      out.push({ kind: 'wrong window start', detail: `window counted from ${ws - wrongWs} ms too early, claim ${prevAt + L.turnMs - at} ms before the turn time, at ${k6}`, log: logWith(k6 - 1, { [k6]: entryOf(W, CLAIM, at, h) }), expect: { why: 'toAct', seq: k6 } });
-    }
-    const right = ws + L.windowMs;
-    const hr = right > prevAt ? signed(prev, W, CLAIM, Math.max(right, prev.deadline!.at)) : null;
-    if (hr) out.push({ kind: 'window claim on time', detail: `${right < prevAt + L.turnMs ? 'only the window allows it' : 'the turn time allows it too'}, at ${k6}`, log: logWith(k6 - 1, { [k6]: entryOf(W, CLAIM, right, hr) }), expect: { why: null, seq: k6 } });
+    // Its writer signs it by a clock that says the deadline has passed: its own engine takes it.
+    return logWith(k - 1, { [k]: entryOf(W, CLAIM, at, signed(prev, W, CLAIM, Math.max(at, prev.deadline!.at))!) });
+  };
+  const early = (kind: string, k: number, at: number) =>
+    out.push({ kind, detail: `${dueOf(k) - at} ms early, ${at - atOf(k - 1)} ms after the last move, at ${k}`, log: claimAt(k, at), expect: { why: 'toAct', seq: k } });
+  const between = (lo: number, hi: number) => lo + Math.floor(rand() * (hi - lo + 1));
+  // Right after the last move, where the rules refuse it too.
+  const k5 = pickK(k => waits(k) && dueOf(k) - 1 > g.heads[k - 1].at);
+  if (k5) early('early claim', k5, between(g.heads[k5 - 1].at + 1, Math.min(g.heads[k5 - 1].at + L.turnGraceMs, dueOf(k5)) - 1));
+  // And later, where they don't: turnGraceMs after the last move they can't know better.
+  const k6 = pickK(k => waits(k) && dueOf(k) - 1 >= g.heads[k - 1].at + L.turnGraceMs);
+  if (k6) {
+    early('early claim that the rules let through', k6, rand() < 0.5 ? dueOf(k6) - 1 : between(g.heads[k6 - 1].at + L.turnGraceMs, dueOf(k6) - 1));
+    out.push({ kind: 'claim on time', detail: `at ${k6}`, log: claimAt(k6, dueOf(k6)), expect: { why: null, seq: k6 } });
+  }
+  // By a clock that leaves something out.
+  const leavesOut: ReadonlyArray<readonly [string, (s: GameState, P: Uid) => number]> = [
+    ['the extra time', (s, P) => s.clocks![P].extra * L.extraTimeMs],
+    ['the time added', (s, P) => s.clocks![P].length - (P === s.currentTurn ? L.turnClockMs : L.answerClockMs)],
+    ['the delay', s => Math.max(0, s.deadline!.from! - s.deadline!.since!)],
+  ];
+  for (const [what, ms] of leavesOut) {
+    const wrong = (k: number) => dueOf(k) - ms(S(k - 1), toActOf(S(k - 1)) as Uid);
+    // Where the turn clock ends the wait, and the wrong end of it is still ahead.
+    const k = pickK(x => waits(x) && wrong(x) < dueOf(x) && wrong(x) > atOf(x - 1)
+      && S(x - 1).deadline!.at < S(x - 1).deadline!.since! + L.gameClockMs - S(x - 1).clocks![toActOf(S(x - 1))].game);
+    if (k) early(`claim without ${what}`, k, wrong(k));
   }
 
   // A gap: the replay stops before it, with no finding.
@@ -221,13 +208,13 @@ export function hostileCases(g: FuzzGame, rand: Rand): HostileCase[] {
   // A move twice, and two moves swapped: the first check that fails at the first changed seq.
   if (N >= 3) {
     const k8 = 1 + Math.floor(rand() * (N - 1));
-    const why = oracle(g, S(k8), atOf(k8), M(k8));
+    const why = oracle(g, S(k8), M(k8));
     const shifted: Record<number, unknown> = { [k8 + 1]: E(k8) };
     for (let n = k8 + 1; n <= Math.min(N, k8 + 2); n++) shifted[n + 1] = E(n);
     if (why) out.push({ kind: 'duplicate', detail: `${M(k8).t} at ${k8} and ${k8 + 1}: ${why}`, log: logWith(k8 + 1, shifted), expect: { why, seq: k8 + 1 } });
 
     const k9 = 1 + Math.floor(rand() * (N - 1));
-    const why9 = oracle(g, S(k9 - 1), atOf(k9 - 1), M(k9 + 1));
+    const why9 = oracle(g, S(k9 - 1), M(k9 + 1));
     if (why9) out.push({ kind: 'swap', detail: `${M(k9).t} and ${M(k9 + 1).t} at ${k9}: ${why9}`, log: logWith(k9 + 1, { [k9]: E(k9 + 1), [k9 + 1]: E(k9) }), expect: { why: why9, seq: k9 } });
 
     // The [n, entry] pairs: the first copy of a seq counts, and their order does not matter.
@@ -247,6 +234,9 @@ export function hostileCases(g: FuzzGame, rand: Rand): HostileCase[] {
     const whys = CLAIM_WHYS.filter(w => w !== claim.why);
     out.push({ kind: 'claim: wrong winner', detail: `${claim.why} claim names the loser`, log: g.entries, head, claim: { ...claim, w: loser }, expect: { why: 'claim', seq: N } });
     out.push({ kind: 'claim: wrong reason', detail: `${claim.why} claimed as another`, log: g.entries, head, claim: { ...claim, why: whys[Math.floor(rand() * whys.length)] }, expect: { why: 'claim', seq: N } });
+    // The two ways to lose on time are not the same claim.
+    const mixed = claim.why === 'time' ? 'afk' : claim.why === 'afk' ? 'time' : null;
+    if (mixed) out.push({ kind: `claim: ${claim.why} as ${mixed}`, detail: `at ${N}`, log: g.entries, head, claim: { ...claim, why: mixed }, expect: { why: 'claim', seq: N } });
     out.push({ kind: 'claim: wrong digest', detail: `at ${N}`, log: g.entries, head, claim: { ...claim, h: otherDigest(claim.h!) }, expect: { why: 'claim', seq: N } });
     out.push({ kind: 'claim: honest', detail: `${claim.why} at ${N}`, log: g.entries, head, claim, expect: { why: null, seq: N } });
     // A move after the claim, by either player.
@@ -262,9 +252,20 @@ export function hostileCases(g: FuzzGame, rand: Rand): HostileCase[] {
   const k12 = pickK(k => k < N && toActOf(S(k)) !== '');
   if (k12) {
     const toAct = toActOf(S(k12)) as Uid;
-    const head: MatchHead = { seq: k12, by: M(k12).by, at: E(k12).at, toAct: other(S(0), toAct), h: E(k12).h, na: 0, nb: 0, ws: E(k12).at };
-    out.push({ kind: 'head: wrong toAct', detail: `at ${k12} of ${N}`, log: logWith(k12), head, expect: { why: 'toAct', seq: k12 } });
-    out.push({ kind: 'head: honest', detail: `at ${k12} of ${N}`, log: logWith(k12), head: { ...head, toAct }, expect: { why: null, seq: k12 } });
+    const head = g.heads[k12];
+    out.push({ kind: 'head: wrong toAct', detail: `at ${k12} of ${N}`, log: logWith(k12), head: { ...head, toAct: other(S(0), toAct) }, expect: { why: 'toAct', seq: k12 } });
+    out.push({ kind: 'head: honest', detail: `at ${k12} of ${N}`, log: logWith(k12), head, expect: { why: null, seq: k12 } });
+    // What a false toAct leaves behind once it is put right: a waiting time on the other player's clock. And any other false number.
+    const wrong: Array<[string, Partial<MatchHead>]> = [
+      ['the times swapped', { ta: head.tb, tb: head.ta }],
+      ...(['at', 'na', 'nb', 'ws', 'pw', 'ta', 'tb'] as const).map((f): [string, Partial<MatchHead>] => [`${f}`, { [f]: head[f] + (rand() < 0.5 ? 1 : -1) * (1 + Math.floor(rand() * 5_000)) }]),
+      ['by', { by: other(S(0), head.by) }],
+      ['h', { h: otherDigest(head.h) }],
+    ];
+    for (const [what, change] of wrong) {
+      if (what === 'the times swapped' && head.ta === head.tb) continue;
+      out.push({ kind: `head: wrong ${what}`, detail: `at ${k12} of ${N}`, log: logWith(k12), head: { ...head, ...change }, expect: { why: 'toAct', seq: k12 } });
+    }
   }
 
   // A concede whose claim names the wrong winner or reason, and the honest one.
@@ -277,7 +278,7 @@ export function hostileCases(g: FuzzGame, rand: Rand): HostileCase[] {
     if (r.ok) {
       const h = stateDigest(r.state);
       const entry = entryOf(X, { t: 'concede' }, at, h);
-      const head: MatchHead = { seq: k11, by: X, at, toAct: '', h, na: 0, nb: 0, ws: at };
+      const head: MatchHead = headAfter({ meta: g.spec, head: g.heads[k11 - 1] }, { seq: k11, by: X, toAct: '', h }, at);
       const honest: ResultClaim = { w: r.state.winner!, why: whyOf(r.state)!, by: X, at, seq: k11, h };
       const log = logWith(k11 - 1, { [k11]: entry });
       out.push({ kind: 'concede: claim names the conceder', detail: `at ${k11}`, log, head, claim: { ...honest, w: X }, expect: { why: 'claim', seq: k11 }, kept: r.state });
@@ -290,7 +291,7 @@ export function hostileCases(g: FuzzGame, rand: Rand): HostileCase[] {
 
 /** What the replay finds in `c`, as text, or null when it matches the expectation. */
 export function judgeCase(g: FuzzGame, c: HostileCase): string | null {
-  const r = replay(g.start!.state, c.log, { startAt: g.start!.at, limits: g.limits!, head: c.head ?? null, claim: c.claim ?? null });
+  const r = replay(g.start!.state, c.log, { limits: g.limits!, head: c.head ?? null, claim: c.claim ?? null });
   const got = r.finding ? `${r.finding.why} at ${r.finding.seq} (replayed to ${r.seq})` : `no finding (replayed to ${r.seq})`;
   const { why, seq } = c.expect;
   if (why === null) return r.ok && !r.finding && r.seq === seq ? null : got;

@@ -1,15 +1,18 @@
-// getPending, computeDeadline, the config they go by, and when the reducer
-// recomputes the deadline.
+// getPending, computeDeadline, how long a wait lasts against Willow and online, and when
+// the reducer recomputes the deadline. What the clocks of an online game do is in
+// test/engine/clock.test.ts.
 import { describe, expect, it } from 'vitest';
-import type { GameConfig, GameState } from '../../src/types';
-import { WILLOW_TIMERS, computeDeadline, deadlineMatches, gameConfig, getPending, PENDING_RULES } from '../../src/game/pending';
+import type { GameState, PendingKind } from '../../src/types';
+import { computeDeadline } from '../../src/game/clock';
+import { WILLOW_TIMERS, deadlineMatches, getPending, isMissed, timerFor } from '../../src/game/pending';
 import { applyAction } from '../../src/game/reducer';
 import {
   ONLINE_CFG, P1, P2, STRANGER, T0, accepted, baseState, cid, combatState, local, online, pregameState, rejected, run, turnState,
-  withStack,
+  waiting, withStack,
 } from './fixtures';
 
-const timed = (s: GameState, now = T0): GameState => ({ ...s, deadline: computeDeadline(s, { now, online: true }) });
+/** A game against Willow that began to wait at T0. An online one: `waiting`. */
+const timed = (s: GameState): GameState => ({ ...s, deadline: computeDeadline(s, local(T0)) });
 
 describe('getPending', () => {
   const cases: Array<[string, GameState, ReturnType<typeof getPending>]> = [
@@ -69,45 +72,66 @@ describe('getPending', () => {
   });
 });
 
-describe('config', () => {
-  it('is what the state names; a game against Willow names none and has no limit on timeouts', () => {
-    expect(gameConfig(baseState({ cfg: ONLINE_CFG }))).toBe(ONLINE_CFG);
-    expect(gameConfig(baseState())).toEqual({ afkLimit: 0, timers: WILLOW_TIMERS });
+describe('every pending kind', () => {
+  /** Whether a player whose time runs out in a wait of this kind has missed a deadline (`state.timeouts`). */
+  const MISSED: Record<PendingKind, boolean> = {
+    pregame: false, discard: true, recycle: true, finalBlow: true, damageChoice: true, blocks: true, stack: true, predamage: true,
+    early: false, respond: true, main: true,
+  };
+  const kinds = Object.keys(MISSED) as PendingKind[];
+
+  it('counts as a missed deadline, but for the choice of the Ancients and a step that nobody decides', () => {
+    expect(Object.fromEntries(kinds.map(k => [k, isMissed(k)]))).toEqual(MISSED);
   });
 
-  it('every pending kind has a timer and an AFK rule', () => {
-    expect(Object.keys(PENDING_RULES).sort()).toEqual(
-      ['blocks', 'damageChoice', 'discard', 'early', 'finalBlow', 'main', 'predamage', 'pregame', 'recycle', 'respond', 'stack'],
-    );
-    expect(Object.entries(PENDING_RULES).filter(([, r]) => !r.countsTowardAfk).map(([k]) => k).sort())
-      .toEqual(['early', 'pregame']);
+  it('has 30 s where no clock runs, the choice of the Ancients 60 s or what the config says', () => {
+    expect(WILLOW_TIMERS).toEqual({ answer: 30_000, pregame: 60_000 });
+    for (const [state, pregame] of [[baseState(), 60_000], [baseState({ cfg: { ...ONLINE_CFG, pregameMs: 2_000 } }), 2_000]] as const) {
+      for (const kind of kinds) expect(timerFor(state, kind), kind).toBe(kind === 'pregame' ? pregame : 30_000);
+    }
   });
 });
 
 describe('computeDeadline', () => {
-  const cfg: GameConfig = { afkLimit: 3, timers: { priority: 5_000, blocks: 7_000, pregame: 2_000 } };
-  it.each([
-    ['main', turnState(P1, P1, { cfg }), 5_000],
-    ['blocks', { ...combatState(P1, 'blocks', P2), cfg }, 7_000],
-    ['early', turnState(P1, P1, { phase: 'replenish', cfg }), 5_000],
-    ['respond', turnState(P1, P1, { phase: 'draw', cfg }), 5_000],
-    ['recycle', turnState(P1, P1, { pendingRecycle: { uid: P1 }, cfg }), 5_000],
-    ['pregame', pregameState({ cfg }), 2_000],
-    ['main, no config', turnState(P1), 30_000],
-  ] as const)('%s uses its timer', (name, state, ms) => {
-    const d = computeDeadline(state, { now: T0, online: true });
-    expect([d?.kind, d?.at]).toEqual([name.split(',')[0], T0 + ms]);
-    expect(deadlineMatches(d, getPending(state))).toBe(true);
+  // The kind of the wait, the state, and for how long the game waits: against Willow 30 s; online 2 s, and then the
+  // 61 s of the turn player or the 45 s of the other one, whoever is asked.
+  const ROWS: ReadonlyArray<readonly [PendingKind, string, GameState, number]> = [
+    ['main', P1, turnState(P1), 63_000],
+    ['respond', P1, turnState(P1, P1, { phase: 'draw' }), 63_000],
+    ['respond', P2, turnState(P1, P2), 47_000],
+    ['stack', P1, withStack(turnState(P1), P1, P1), 63_000],
+    ['stack', P2, withStack(turnState(P1), P1, P2), 47_000],
+    ['blocks', P2, combatState(P1, 'blocks', P2), 47_000],
+    ['damageChoice', P1, { ...combatState(P1, 'pre-damage'), pendingDamageChoice: true }, 63_000],
+    ['predamage', P2, combatState(P1, 'pre-damage', P2), 47_000],
+    ['discard', P1, turnState(P1, P1, { pendingDiscard: { uid: P1, n: 1 } }), 63_000],
+    ['recycle', P2, turnState(P1, P1, { pendingRecycle: { uid: P2 } }), 47_000],
+    ['finalBlow', P1, turnState(P1, P1, { finalBlow: { uid: P1, both: false } }), 63_000],
+    ['finalBlow', P2, turnState(P1, P1, { finalBlow: { uid: P2, both: false } }), 47_000],
+  ];
+  it.each(ROWS)('%s of %s', (kind, uid, state, ms) => {
+    const willow = computeDeadline(state, local(T0));
+    expect(willow).toEqual({ actors: [uid], kind, at: T0 + 30_000 });
+    const clocked = waiting(state).deadline;
+    expect(clocked).toEqual({ actors: [uid], kind, at: T0 + ms, since: T0, from: T0 + 2_000 });
+    for (const d of [willow, clocked]) expect(deadlineMatches(d, getPending(state))).toBe(true);
   });
 
-  it('a final-blow window: the striker, on the priority timer', () => {
-    const s = turnState(P1, P1, { cfg, finalBlow: { uid: P2, both: false } });
-    expect(computeDeadline(s, { now: T0, online: true })).toEqual({ actors: [P2], kind: 'finalBlow', at: T0 + 5_000 });
-    expect(PENDING_RULES.finalBlow).toEqual({ timer: 'priority', countsTowardAfk: true });
+  it('replenish, which only a game against Willow stops at', () => {
+    expect(computeDeadline(turnState(P1, P1, { phase: 'replenish' }), local(T0))).toEqual({ actors: [P1], kind: 'early', at: T0 + 30_000 });
+  });
+
+  it('the choice of the Ancients: no clock runs yet, online either', () => {
+    for (const ctx of [local(T0), online(T0)]) {
+      expect(computeDeadline(pregameState(), ctx)).toEqual({ actors: [P1, P2], kind: 'pregame', at: T0 + 60_000 });
+      const cfg = { ...ONLINE_CFG, pregameMs: 2_000 };
+      expect(computeDeadline(pregameState({ cfg }), ctx)).toEqual({ actors: [P1, P2], kind: 'pregame', at: T0 + 2_000 });
+    }
   });
 
   it('is null when nothing is pending', () => {
-    expect(computeDeadline(turnState(P1, P1, { winner: P2 }), { now: T0, online: true })).toBeNull();
+    for (const ctx of [local(T0), online(T0)]) expect(computeDeadline(turnState(P1, P1, { winner: P2 }), ctx)).toBeNull();
+    expect(waiting(turnState(P1, P1, { winner: P2 })).deadline).toBeNull();
   });
 
   it('matches only the same kind and the same actors', () => {
@@ -120,46 +144,52 @@ describe('computeDeadline', () => {
 });
 
 describe('the reducer recomputes the deadline', () => {
+  const sacrifice = (uid: string) => ({ t: 'sacrificeLandscape', cardId: cid(uid, 'l1') });
+
   it('when the pending actor changes', () => {
-    const s = timed(combatState(P1, 'pre-damage'));
-    const next = accepted(run(applyAction, s, P1, { t: 'passPriority' }, online(T0 + 100)));
-    expect(next.deadline).toEqual({ actors: [P2], kind: 'predamage', at: T0 + 100 + 30_000 });
+    const s = combatState(P1, 'pre-damage');
+    const willow = accepted(run(applyAction, timed(s), P1, { t: 'passPriority' }, local(T0 + 100)));
+    expect(willow.deadline).toEqual({ actors: [P2], kind: 'predamage', at: T0 + 100 + 30_000 });
+    const clocked = accepted(run(applyAction, waiting(s), P1, { t: 'passPriority' }, online(T0 + 100)));
+    expect(clocked.deadline).toEqual({ actors: [P2], kind: 'predamage', at: T0 + 100 + 47_000, since: T0 + 100, from: T0 + 2_100 });
   });
 
   it('when the pending actor acts, even if the wait stays the same', () => {
-    const s = timed(turnState(P1));
-    const next = accepted(run(applyAction, s, P1, { t: 'sacrificeLandscape', cardId: cid(P1, 'l1') }, online(T0 + 100)));
-    expect(next.deadline).toEqual({ actors: [P1], kind: 'main', at: T0 + 100 + 30_000 });
+    const willow = accepted(run(applyAction, timed(turnState(P1)), P1, sacrifice(P1), local(T0 + 100)));
+    expect(willow.deadline).toEqual({ actors: [P1], kind: 'main', at: T0 + 100 + 30_000 });
+    // Online the same clock goes on, with the 7 s that the landscape adds.
+    const clocked = accepted(run(applyAction, waiting(turnState(P1)), P1, sacrifice(P1), online(T0 + 100)));
+    expect(clocked.deadline).toEqual({ actors: [P1], kind: 'main', at: T0 + 70_000, since: T0 + 100, from: T0 + 2_000 });
   });
 
   it('not when the other player acts and the wait stays the same (locally; online only the pending player acts)', () => {
     const s = timed(turnState(P1));
-    const next = accepted(run(applyAction, s, P2, { t: 'sacrificeLandscape', cardId: cid(P2, 'l1') }, local(T0 + 100)));
+    const next = accepted(run(applyAction, s, P2, sacrifice(P2), local(T0 + 100)));
     expect(next.deadline).toBe(s.deadline);
-    expect(rejected(run(applyAction, s, P2, { t: 'sacrificeLandscape', cardId: cid(P2, 'l1') }, online(T0 + 100))))
-      .toBe('it is not your turn');
+    expect(rejected(run(applyAction, waiting(turnState(P1)), P2, sacrifice(P2), online(T0 + 100)))).toBe('it is not your turn');
   });
 
   it('when the state had no deadline yet', () => {
-    const next = accepted(run(applyAction, turnState(P1), P2, { t: 'sacrificeLandscape', cardId: cid(P2, 'l1') }, local(T0)));
+    const next = accepted(run(applyAction, turnState(P1), P2, sacrifice(P2), local(T0)));
     expect(next.deadline).toEqual({ actors: [P1], kind: 'main', at: T0 + 30_000 });
   });
 
   it('to null when the game ends', () => {
-    const next = accepted(run(applyAction, timed(turnState(P1)), P2, { t: 'concede' }, online()));
-    expect(next.deadline).toBeNull();
+    for (const [s, ctx] of [[timed(turnState(P1)), local()], [waiting(turnState(P1)), online()]] as const) {
+      expect(accepted(run(applyAction, s, P2, { t: 'concede' }, ctx)).deadline).toBeNull();
+    }
   });
 });
 
-describe('a claimed timeout in a final-blow window', () => {
-  it('is the striker\'s decline, and counts toward AFK', () => {
-    const s = timed(turnState(P1, P1, { finalBlow: { uid: P2, both: false } }));
-    const next = accepted(run(applyAction, s, P1, { t: 'claimTimeout' }, online(s.deadline!.at)));
-    expect([next.winner, next.finalBlow, next.timeouts]).toEqual([P1, undefined, { [P2]: 1 }]);
+describe.each([['online', waiting, online], ['local', timed, local]] as const)('a claimed timeout in a final-blow window, %s', (_mode, begun, ctx) => {
+  it('is the striker\'s decline, and counts as a deadline missed', () => {
+    const s = begun(turnState(P1, P1, { finalBlow: { uid: P2, both: false } }));
+    const next = accepted(run(applyAction, s, P1, { t: 'claimTimeout' }, ctx(s.deadline!.at)));
+    expect([next.winner, next.endReason, next.finalBlow, next.timeouts]).toEqual([P1, 'life', undefined, { [P2]: 1 }]);
   });
 
-  it.each([['online', online], ['local', local]] as const)('%s: the timeout event names the finalBlow wait', (_mode, ctx) => {
-    const s = timed(turnState(P2, P2, { finalBlow: { uid: P2, both: false } }));
+  it('the timeout event names the finalBlow wait', () => {
+    const s = begun(turnState(P2, P2, { finalBlow: { uid: P2, both: false } }));
     const r = run(applyAction, s, P1, { t: 'claimTimeout' }, ctx(s.deadline!.at));
     if (!r.ok) throw new Error(r.reason);
     expect(r.events.filter(e => e.k === 'timeout')).toEqual([{ k: 'timeout', uid: P2, kind: 'finalBlow' }]);

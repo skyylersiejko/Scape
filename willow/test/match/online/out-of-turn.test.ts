@@ -2,7 +2,7 @@
 // review's unit repro, a hidden head.toAct lie behind which the waiting player
 // made an any-time move (here sacrificeLandscape, +1 WP) that replay() and
 // applyEntry() accepted. Both now find it (toAct). The emulator variants
-// (reload, reconnect, a timeout claim before turnMs, a connected peer, a lying
+// (reload, reconnect, a timeout claimed too soon, a connected peer, a lying
 // start marker) are in session.emulator.test.ts.
 import { describe, expect, it } from 'vitest';
 import { applyAction } from '../../../src/game/reducer';
@@ -47,13 +47,15 @@ describe('protocol review P1: an out-of-turn move behind a toAct lie the peer ne
     for (let i = 1; i <= n; i++) actions[actionKey(i)] = log.actions[actionKey(i)];
     actions[actionKey(n + 1)] = { by: seatOf(A, C), a: encodeAction(action), at, h };
     // The head as the cheater left it: seq n + 1, toAct told truthfully again.
-    const head = { seq: n + 1, by: C, at, toAct: toActOf(forged.state), h, na: 0, nb: 0, ws: at };
-    const r = replay(s.state, actions, { startAt: s.at, limits: TEST_LIMITS, head });
+    const head = { seq: n + 1, by: C, at, toAct: toActOf(forged.state), h, na: 0, nb: 0, ws: at, pw: at, ta: 0, tb: 0 };
+    const r = replay(s.state, actions, { limits: TEST_LIMITS, head });
     expect(r).toMatchObject({ ok: false, seq: n, finding: { seq: n + 1, why: 'toAct' } });
     expect(getPlayerState(r.state, C).willPower).toBe(getPlayerState(stN, C).willPower);
-    const one = applyEntry(stN, n + 1, actions[actionKey(n + 1)], { prevAt: log.actions[actionKey(n)].at, turnMs: TEST_LIMITS.turnMs });
+    const one = applyEntry(stN, n + 1, actions[actionKey(n + 1)], TEST_LIMITS);
     expect(one).toMatchObject({ ok: false, finding: { seq: n + 1, why: 'toAct' } });
     // The tip check alone would have needed the head at seq n, which a reload or reconnect never sees.
-    expect(checkTip(stN, n, { seq: n, toAct: C })).not.toBeNull();
+    const right = { ...head, seq: n, toAct: toActOf(stN) };
+    expect(checkTip(right, right)).toBeNull();
+    expect(checkTip(right, { ...right, toAct: C })).not.toBeNull();
   });
 });

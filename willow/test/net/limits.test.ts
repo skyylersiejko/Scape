@@ -41,16 +41,16 @@ describe('resolveLimits', () => {
 });
 
 describe('E2E_LIMITS', () => {
-  it('is TEST_LIMITS with longer setup windows and turn grace, and nothing else changed', () => {
+  it('is TEST_LIMITS with longer setup windows, clocks and grace, and nothing else changed', () => {
     const keys = Object.keys(TEST_LIMITS) as Array<keyof Limits>;
     expect(Object.keys(E2E_LIMITS).sort()).toEqual([...keys].sort());
     const changed = keys.filter((k) => E2E_LIMITS[k] !== TEST_LIMITS[k]);
     expect(changed.sort()).toEqual([
-      'ancientMs', 'disputeWindowMs', 'noShowMs', 'revealMs', 'turnGraceMs', 'turnMs', 'windowMs', 'windowShownMs',
+      'ancientMs', 'answerClockMs', 'disputeWindowMs', 'gameClockMs', 'idleMs', 'noShowMs', 'revealMs', 'ropeMs', 'turnClockMs', 'turnGraceMs',
     ]);
     expect(E2E_LIMITS).toMatchObject({
-      noShowMs: 6_000, revealMs: 6_000, ancientMs: 6_000, turnGraceMs: 3_000, turnMs: 5_000,
-      disputeWindowMs: 6_000, windowMs: 15_000, windowShownMs: 12_000,
+      noShowMs: 6_000, revealMs: 6_000, ancientMs: 6_000, disputeWindowMs: 6_000,
+      turnClockMs: 4_000, answerClockMs: 4_000, ropeMs: 2_000, idleMs: 10_000, gameClockMs: 120_000, turnGraceMs: 3_000,
     });
     // Longer than the tests' windows, still far shorter than production's.
     for (const k of changed) {
@@ -60,13 +60,10 @@ describe('E2E_LIMITS', () => {
     expect(Object.isFrozen(E2E_LIMITS)).toBe(true);
   });
 
-  it('keeps the AFK pace: the own claim at turnShownMs, the waiting player\'s 3 s later, afkLimit 3', () => {
-    expect(E2E_LIMITS.turnShownMs).toBe(TEST_LIMITS.turnShownMs);
-    expect(E2E_LIMITS.afkLimit).toBe(TEST_LIMITS.afkLimit);
-    expect(E2E_LIMITS.turnMs - E2E_LIMITS.turnShownMs).toBeGreaterThanOrEqual(3_000);
-    // contract.ts: turnMs = turnShownMs + turnGraceMs, in every set.
-    for (const limits of [LIMITS, TEST_LIMITS, E2E_LIMITS]) {
-      expect(limits.turnMs).toBe(limits.turnShownMs + limits.turnGraceMs);
-    }
+  it('keeps the two claims of a timeout 3 s apart, and has the game answer for an idle player twice before they lose, long before their game clock ends', () => {
+    // The player's own client claims at the deadline, the waiting player's turnGraceMs after it.
+    expect(E2E_LIMITS.turnGraceMs).toBeGreaterThanOrEqual(3_000);
+    expect(E2E_LIMITS.idleMs).toBeGreaterThan(2 * E2E_LIMITS.turnClockMs);
+    expect(E2E_LIMITS.idleMs).toBeLessThan(E2E_LIMITS.gameClockMs / 5);
   });
 });

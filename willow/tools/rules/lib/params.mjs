@@ -11,7 +11,7 @@ import * as C from '../../../src/net/contract.ts';
 import * as S from '../../../src/net/social-contract.ts';
 
 /** The claim reasons decided by the action log; the others are decided by the setup. */
-const LOG_WHYS = ['game', 'concede', 'afk', 'abandon'];
+const LOG_WHYS = ['game', 'concede', 'afk', 'time', 'abandon'];
 const SETUP_WHYS = ['noreveal', 'noancient'];
 
 /**
@@ -22,7 +22,7 @@ const SETUP_WHYS = ['noreveal', 'noancient'];
 const RULED_WORDS = [
   ['CLAIM_WHYS', C.CLAIM_WHYS, [...LOG_WHYS, ...SETUP_WHYS], 'lib/matches.mjs'],
   ['FORFEIT_WHYS', C.FORFEIT_WHYS, ['abandon', ...SETUP_WHYS], 'lib/matches.mjs'],
-  ['VOID_WHYS', C.VOID_WHYS, ['noshow', 'noancient', 'stale', 'maxseq'], 'lib/matches.mjs'],
+  ['VOID_WHYS', C.VOID_WHYS, ['noshow', 'noancient', 'stale', 'maxseq', 'version'], 'lib/matches.mjs'],
   ['MATCH_MODES', C.MATCH_MODES, ['casual', 'ranked'], 'lib/matches.mjs'],
   ['HISTORY_WHYS', C.HISTORY_WHYS, [...LOG_WHYS, ...SETUP_WHYS, 'ruled'], 'lib/ranked.mjs'],
   ['CONFIG_FLAGS', C.CONFIG_FLAGS, ['ranked', 'chat', 'dm', 'chatRead'], 'lib/config.mjs'],

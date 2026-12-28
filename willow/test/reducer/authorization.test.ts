@@ -11,9 +11,9 @@ import type { ApplyCtx } from '../../src/game/actions/types';
 import { applyAction, createReducer } from '../../src/game/reducer';
 import { buildRegistry, HANDLERS } from '../../src/game/actions/registry';
 import { turnHandlers } from '../../src/game/actions/turn';
-import { computeDeadline } from '../../src/game/pending';
+import { computeDeadline } from '../../src/game/clock';
 import {
-  P1, P2, STRANGER, T0, baseState, card, cid, combatState, other, patchPlayer, run, turnState, withStack,
+  P1, P2, STRANGER, T0, baseState, card, cid, combatState, local, other, patchPlayer, run, turnState, waiting, withStack,
 } from './fixtures';
 
 type Situation =
@@ -36,8 +36,8 @@ const MODES: Mode[] = ['local', 'online'];
 /** Ten spells in a player's yard: one to study, and enough of them for Last Breath. */
 const yardOf = (uid: string) => Array.from({ length: 10 }, (_, i) => card(`c${uid === P1 ? 1 : 2}${50 + i}`, 'ignite'));
 
-/** The situation with `turn` as the turn player and `holder` holding priority, deadline set at T0. */
-function situation(sit: Situation, turn: string, holder: string): GameState {
+/** The situation with `turn` as the turn player and `holder` holding priority. The wait began at T0, online on new clocks. */
+function situation(sit: Situation, turn: string, holder: string, mode: Mode): GameState {
   const opp = other(turn);
   // The player who does not hold priority cast the spell.
   const cast = (at: GameState) => withStack(at, holder === turn ? opp : turn, holder);
@@ -52,7 +52,7 @@ function situation(sit: Situation, turn: string, holder: string): GameState {
     case 'stackPredamage': s = cast(combatState(turn, 'pre-damage')); break;
   }
   for (const uid of [P1, P2]) s = patchPlayer(s, uid, { yard: yardOf(uid) });
-  return { ...s, deadline: computeDeadline(s, { now: T0, online: true }) };
+  return mode === 'online' ? waiting(s) : { ...s, deadline: computeDeadline(s, local(T0)) };
 }
 
 /** Who the game waits on in each situation: the blockers are the defender's, the damage choice the attacker's, all else the priority holder's. */
@@ -142,7 +142,7 @@ function check(name: string, mode: Mode, now = T0 + 1): string[] {
     for (const sit of SITUATIONS) {
       for (const holder of HOLDERS) {
         for (const role of ROLES) {
-          const state = situation(sit, turn, holder === 'T' ? turn : other(turn));
+          const state = situation(sit, turn, holder === 'T' ? turn : other(turn), mode);
           const ctx: ApplyCtx = { now, online: mode === 'online' };
           const actor = actorFor(role, turn);
           const result = run(applyAction, state, actor, spec.action(turn, role === 'S' ? turn : actor), ctx);
@@ -174,9 +174,10 @@ describe('authorization matrix', () => {
     }
   }
 
-  for (const mode of MODES) {
+  // Against Willow 30 s after the wait began, online when the longest clock has run out: 2 s and the turn player's 61 s.
+  for (const [mode, ms] of [['local', 30_000], ['online', 63_000]] as const) {
     it(`claimTimeout after the deadline: either player (${mode})`, () => {
-      expect(check('claimTimeout', mode, T0 + 60_000)).toEqual([]);
+      expect(check('claimTimeout', mode, T0 + ms)).toEqual([]);
     });
   }
 });

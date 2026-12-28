@@ -196,10 +196,18 @@ function setupRules(p) {
 }
 
 /**
- * head = {seq, by, at, toAct, h, na, nb, ws}: the start marker (seq 0) once both
- * Ancients are picked, then one write per move together with its write-once
- * action. na and nb count the moves of a and of b; ws is when the window of the
- * current toAct started.
+ * The game clock of the player that the match waits for (`head` before the write, §6.8) ran out `ms` ago:
+ * all their waits that are over, and the one that runs.
+ */
+const gameClockOver = (p, ms) =>
+  `${tern(`${M('head/toAct')}.val() === ${MA}`, `${M('head/ta')}.val()`, `${M('head/tb')}.val()`)} + now - ${M('head/ws')}.val() >= ${p.limits.gameClockMs + ms}`;
+
+/**
+ * head = {seq, by, at, toAct, h, na, nb, ws, pw, ta, tb}: the start marker (seq 0) once
+ * both Ancients are picked, then one write per move together with its write-once
+ * action. na and nb count the moves of a and of b. ws is when the match began to wait for
+ * toAct, pw when it began to wait for the other player before that; ta and tb are how
+ * long a and b were asked in all their waits before those two.
  */
 function headRules(p, ABANDON_OK) {
   const L = p.limits;
@@ -207,9 +215,12 @@ function headRules(p, ABANDON_OK) {
   const NM = 'newData.parent()'; // the match after the write
   const act = (suffix) => `${NM}.child('actions/' + ${KEY(S)}${suffix ? ` + '${suffix}'` : ''})`;
   const isMove = (t) => IS_MOVE(`${act('/a')}.val()`, t); // the action this head points at
+  const pick = (x) => `${NM}.child('setup/anc/' + ${x} + '/at')`; // when x picked their Ancient
   const TO = NEW('toAct');
   const PREV_TO = OLD('toAct');
   const counted = (x, f) => `${NEW(f)} === ${tern(`${x} === auth.uid`, `${OLD(f)} + 1`, OLD(f))}`;
+  // The match begins to wait for x: x's last wait, from pw to ws, is over and joins their time.
+  const asked = (x, f) => `${NEW(f)} === ${tern(`${TO} === ${x} && ${PREV_TO} !== ${x}`, `${OLD(f)} + ${OLD('ws')} - ${OLD('pw')}`, OLD(f))}`;
   return {
     '.write': and(
       AUTH,
@@ -225,17 +236,21 @@ function headRules(p, ABANDON_OK) {
         and(
           '!data.exists()',
           `${S} === 0`,
-          `${NM}.child('setup/anc/' + ${MA}).exists()`,
-          `${NM}.child('setup/anc/' + ${MB}).exists()`,
+          `${pick(MA)}.isNumber()`,
+          `${pick(MB)}.isNumber()`,
           `${TO} !== ''`,
           `${NEW('na')} === 0`,
           `${NEW('nb')} === 0`,
-          `${NEW('ws')} === now`,
+          // The first wait began with the later pick.
+          `${NEW('ws')} === ${max2(`${pick(MA)}.val()`, `${pick(MB)}.val()`)}`,
+          `${NEW('pw')} === ${NEW('ws')}`,
+          `${NEW('ta')} === 0`,
+          `${NEW('tb')} === 0`,
         ),
         // Move: seq + 1, with actions/KEY(seq) written in this same update.
         and(
           'data.exists()',
-          ...['seq', 'at', 'na', 'nb', 'ws'].map((f) => `data.child('${f}').isNumber()`),
+          ...['seq', 'at', 'na', 'nb', 'ws', 'pw', 'ta', 'tb'].map((f) => `data.child('${f}').isNumber()`),
           `${S} === ${OLD('seq')} + 1`,
           `${S} <= ${L.maxSeq}`,
           `${act('')}.exists()`,
@@ -243,8 +258,11 @@ function headRules(p, ABANDON_OK) {
           // The writer's count goes up by one, the other one stays.
           counted(MA, 'na'),
           counted(MB, 'nb'),
-          // The window goes on while the turn stays with the same player.
+          // The wait goes on while the match waits for the same player.
           `${NEW('ws')} === ${tern(`${TO} === ${PREV_TO}`, OLD('ws'), 'now')}`,
+          `${NEW('pw')} === ${tern(`${TO} === ${PREV_TO}`, OLD('pw'), OLD('ws'))}`,
+          asked(MA, 'ta'),
+          asked(MB, 'tb'),
           // The writer's action budget, which never keeps anyone from leaving or claiming a deadline.
           or(
             `${tern(`${MA} === auth.uid`, NEW('na'), NEW('nb'))} <= ${L.maxActsPerPlayer}`,
@@ -263,22 +281,26 @@ function headRules(p, ABANDON_OK) {
             // Anyone's claimAbandon needs the opponent's presence off for abandonMs.
             ABANDON_OK,
             or(
-              `${PREV_TO} === auth.uid`, // the pending player, any action
+              // the pending player, any action, until turnGraceMs after the end of their game clock: then only that
+              // their time is up. Or a stream of moves could keep the other player's claim out.
+              and(`${PREV_TO} === auth.uid`, or(isMove('claimTimeout'), not(gameClockOver(p, L.turnGraceMs)))),
               isMove('concede'), // either player, any time
               and(
-                // the waiting player, turnMs after the last action or windowMs after the
-                // pending player's window started (server clock)
+                // the waiting player, turnGraceMs after the last action (a turn clock may be used up: when it
+                // runs out, the players' own clients know), or that long after the end of the game clock
                 isMove('claimTimeout'),
                 `${PREV_TO} !== ''`,
                 `${PREV_TO} !== auth.uid`,
-                or(elapsed(OLD('at'), L.turnMs), elapsed(OLD('ws'), L.windowMs)),
+                or(elapsed(OLD('at'), L.turnGraceMs), gameClockOver(p, L.turnGraceMs)),
+                // and not before the time from which their own client may claim it, which it says itself
+                or(`!${act('/due')}.exists()`, `now >= ${act('/due')}.val()`),
               ),
             ),
           ),
         ),
       ),
     ),
-    '.validate': "newData.hasChildren(['seq', 'by', 'at', 'toAct', 'h', 'na', 'nb', 'ws'])",
+    '.validate': "newData.hasChildren(['seq', 'by', 'at', 'toAct', 'h', 'na', 'nb', 'ws', 'pw', 'ta', 'tb'])",
     seq: IS_NUMBER,
     by: IS_STRING,
     at: IS_NUMBER,
@@ -287,6 +309,9 @@ function headRules(p, ABANDON_OK) {
     na: IS_NUMBER,
     nb: IS_NUMBER,
     ws: IS_NUMBER,
+    pw: IS_NUMBER,
+    ta: IS_NUMBER,
+    tb: IS_NUMBER,
     $other: OTHER_FALSE,
   };
 }
@@ -298,7 +323,7 @@ function headRules(p, ABANDON_OK) {
  */
 const payload = (types) => new RegExp(`^[{]"t":"(${types.join('|')})"[ -~]*$`);
 
-/** actions/{KEY(n)} = {by, a, at, h}: write-once, only together with head seq n. */
+/** actions/{KEY(n)} = {by, a, at, h, due?}: write-once, only together with head seq n. */
 function actionsRules(p) {
   const NM = 'newData.parent().parent()';
   const SEQ = `${NM}.child('head/seq')`;
@@ -321,6 +346,8 @@ function actionsRules(p) {
       a: { '.validate': `newData.isString() && newData.val().length <= ${p.limits.actionMaxLen} && newData.val().matches(${re(payload(p.vocab.actionTypes))})` },
       at: IS_NUMBER,
       h: { '.validate': formatCheck(p.re.digest) },
+      // when a claimTimeout is due, by its writer's own client (headRules)
+      due: { '.validate': and('newData.isNumber()', IS_MOVE("newData.parent().child('a').val()", 'claimTimeout')) },
       $other: OTHER_FALSE,
     },
   };
@@ -371,8 +398,16 @@ function resultRules(p, ABANDON_OK) {
         and(
           not(endedBy('concede')),
           not(endedBy('claimAbandon')),
-          // afk: a timeout ended it, and the idle (pending) player loses
-          or(`${WHY} === 'game'`, and(endedBy('claimTimeout'), `${W} !== ${M('head/toAct')}.val()`)),
+          // afk, time: a timeout ended it, and the idle (pending) player loses. That their game clock is over
+          // the rules know themselves; whoever says it of their own needs no proof.
+          or(
+            `${WHY} === 'game'`,
+            and(
+              endedBy('claimTimeout'),
+              `${W} !== ${M('head/toAct')}.val()`,
+              or(`${WHY} === 'afk'`, `${M('head/toAct')}.val() === auth.uid`, gameClockOver(p, L.turnGraceMs)),
+            ),
+          ),
         ),
       ),
     ),
@@ -437,6 +472,8 @@ function resultRules(p, ABANDON_OK) {
   );
   const STALE = and(`${WHY} === 'stale'`, `${M('meta/at')}.isNumber()`, elapsed(`${M('meta/at')}.val()`, L.staleMatchMs));
   const MAXSEQ = and(`${WHY} === 'maxseq'`, `${M('head/seq')}.isNumber()`, `${M('head/seq')}.val() >= ${L.maxSeq}`);
+  // Begun under the rules of another version, which nobody can play on under these.
+  const VERSION = and(`${WHY} === 'version'`, `${M('meta/v')}.val() !== ${p.version}`);
 
   return {
     claim: {
@@ -492,7 +529,9 @@ function resultRules(p, ABANDON_OK) {
           not(FINAL),
           or(not(RANKED), RECORDED),
         ),
-        '.validate': "newData.hasChildren(['seq', 'why', 'at'])",
+        // It names the version that replayed the match. An app of an older version that the same player has
+        // still open somewhere finds a mismatch in every game of this one, and must not end it.
+        '.validate': and("newData.hasChildren(['seq', 'why', 'at'])", or(`${M('meta/v')}.val() !== ${p.version}`, "newData.hasChild('v')")),
         seq: {
           '.validate': `newData.isNumber() && newData.val() >= 0 && newData.val() <= ${L.maxSeq} && newData.val() % 1 === 0`,
         },
@@ -500,6 +539,7 @@ function resultRules(p, ABANDON_OK) {
           '.validate': `newData.isString() && newData.val().length <= ${p.disputeWhyMaxLen} && newData.val().matches(${oneOf(V.disputeWhys)})`,
         },
         at: { '.validate': 'newData.val() === now' },
+        v: { '.validate': `newData.val() === ${M('meta/v')}.val()` },
         $other: OTHER_FALSE,
       },
     },
@@ -514,7 +554,7 @@ function resultRules(p, ABANDON_OK) {
         "!newData.parent().child('claim').exists()",
         "!newData.parent().child('dispute').exists()",
         "newData.child('why').isString()",
-        or(NOSHOW, and(not(RANKED), NOANCIENT), STALE, MAXSEQ),
+        or(NOSHOW, and(not(RANKED), NOANCIENT), STALE, MAXSEQ, VERSION),
       ),
       '.validate': "newData.hasChildren(['why', 'by', 'at'])",
       why: { '.validate': enumCheck(V.voidWhys) },

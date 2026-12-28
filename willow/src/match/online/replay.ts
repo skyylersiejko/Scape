@@ -4,12 +4,12 @@
 import type { GameState } from '../../types';
 import { createInitialGameState } from '../../game/engine';
 import { applyAction } from '../../game/reducer';
-import { computeDeadline, turnWindow } from '../../game/pending';
+import { computeDeadline } from '../../game/clock';
 import { decodeAction } from '../../game/actions/parse';
 import type { Uid } from '../../game/actions/types';
 import type { GameEvent } from '../../game/events';
 import {
-  ANCIENT_IDS, LIMITS, actionEntries, isDigest, onlineGameConfig,
+  ANCIENT_IDS, LIMITS, actionEntries, headAfter, headAtStart, isDigest, onlineGameConfig,
   type DisputeWhy, type Limits, type MatchHead, type ResultClaim,
 } from '../../net/contract';
 import { isObject } from '../../net/rows';
@@ -28,7 +28,7 @@ export interface StartState {
   /**
    * S0's server time: the later pick's `at`. The start marker is written with
    * the second pick or after it, so this is at or before the marker's `at`.
-   * Entry 1's turn check measures from it, and so does the first turn window (§6.6).
+   * The first wait and its clocks run from it (§6.8).
    */
   readonly at: number;
 }
@@ -51,10 +51,9 @@ export function buildGenesis(g: Pick<GenesisInputs, 'mid' | 'meta' | 'seed' | 'l
 
 /**
  * S0 (CONTRACT.md §7): the genesis, then selectAncient for `a` with
- * ctx.now = its pick's `at`, then for `b` with its own `at`. The pending
- * deadline and the first player's turn window are then measured from the later
- * pick (§6.8: before the first move both run from the later Ancient pick),
- * which only matters when `b` picked first. Never throws.
+ * ctx.now = its pick's `at`, then for `b` with its own `at`. The first wait is
+ * then measured from the later pick (§6.8), which only matters when `b` picked
+ * first. Never throws.
  */
 export function buildStartState(g: GenesisInputs): StartResult {
   try {
@@ -72,7 +71,7 @@ export function buildStartState(g: GenesisInputs): StartResult {
     const second = applyAction(first.state, b, { t: 'selectAncient', defId: pb.d }, { now: pb.at, online: true });
     if (!second.ok) return { ok: false, reason: `b's pick: ${second.reason}` };
     const later = Math.max(pa.at, pb.at);
-    // Without the deadline b's pick left: its window started at b's pick, and would go on.
+    // Without the deadline that b's pick left: its turn clock runs from b's pick, and would go on.
     const picked: GameState = { ...second.state, deadline: null };
     const s0: GameState = { ...picked, deadline: computeDeadline(picked, { now: later, online: true }) };
     const toAct = toActOf(s0);
@@ -104,57 +103,40 @@ export type EntryResult = { readonly ok: true; readonly applied: AppliedEntry } 
 
 const finding = (seq: number, why: DisputeWhy, detail: string): EntryResult => ({ ok: false, finding: { seq, why, detail } });
 
-/** What the turn check of entry n needs besides the state before it (§6.6 step 3). */
-export interface TurnClock {
-  /** Server time of entry n - 1; for entry 1, StartState.at. */
-  readonly prevAt: number;
-  /**
-   * How long the waiting player's claimTimeout has to wait (limits.turnMs). The turn
-   * window, the other way to claim, is in the state: its length in `cfg`, its start
-   * in the deadline.
-   */
-  readonly turnMs: number;
-}
+/** What the turn check needs besides the state before the entry (§6.6 step 3). */
+export type ClaimGrace = Pick<Limits, 'turnGraceMs'>;
 
 /**
  * §6.6 step 3: the rules' writer check (§4.7) against the replayed state, which
  * no head can falsify. The writer of entry `move.seq` must be toActOf(state),
  * the state before it, except for concede (either player), claimAbandon (the
- * rules check presence) and a claimTimeout by the waiting player, either
- *  - at least `turnMs` after the previous entry. The rules measure it from
- *    head.at, which is entry n - 1's `at`; or
- *  - at least windowMs after the pending player's turn window started, as the
- *    replayed state has it (§6.8). The rules measure it from head.ws, which is the
- *    `at` of the last entry that changed who is to act.
- * Before there is such an entry the rules measure both from the start marker's
- * `at`, at or after StartState.at, so no honest log fails this. After the game has
- * ended, applyAction refuses every entry instead. Null when it checks out.
+ * rules check presence) and a claimTimeout by the waiting player at least
+ * `turnGraceMs` after the pending player's deadline (§6.8). The rules know only
+ * the game clock to the millisecond; of the turn clock they know that no claim comes
+ * within that grace after the entry before. After the game has ended, applyAction
+ * refuses every entry instead. Null when it checks out.
  */
-export function checkTurn(state: GameState, move: Pick<AppliedMove, 'seq' | 'by' | 'action' | 'at'>, clock: TurnClock): Finding | null {
+export function checkTurn(state: GameState, move: Pick<AppliedMove, 'seq' | 'by' | 'action' | 'at'>, { turnGraceMs }: ClaimGrace): Finding | null {
   const toAct = toActOf(state);
   const t = move.action.t;
   if (toAct === '' || move.by === toAct || t === 'concede' || t === 'claimAbandon') return null;
   if (t !== 'claimTimeout') return { seq: move.seq, why: 'toAct', detail: `${t} by ${move.by}, but ${toAct} is to act` };
-  const waited = move.at - clock.prevAt;
-  if (waited >= clock.turnMs) return null;
-  const window = turnWindow(state, true);
-  const kept = move.at - (state.deadline?.windowAt ?? move.at);
-  if (window && kept >= window.ms) return null;
+  const late = move.at - (state.deadline?.at ?? move.at);
+  if (late >= turnGraceMs) return null;
   return {
     seq: move.seq,
     why: 'toAct',
-    detail: `claimTimeout by ${move.by}, ${waited} ms after the previous entry; the waiting player needs ${clock.turnMs} ms`
-      + (window ? `, or ${window.ms} ms of ${toAct}'s turn window (${kept} ms so far)` : ''),
+    detail: `claimTimeout by ${move.by}, ${late} ms after ${toAct}'s deadline; the waiting player needs ${turnGraceMs} ms`,
   };
 }
 
 /**
  * Checks and applies log entry `n` (the raw value read from actions/{actionKey(n)})
  * on `state`, CONTRACT.md §6.6 steps 1-5: the entry's shape, its payload
- * (decodeAction), its writer (checkTurn with `clock`), legality
+ * (decodeAction), its writer (checkTurn with `grace`), legality
  * (applyAction with ctx.now = the entry's server `at`), and its digest.
  */
-export function applyEntry(state: GameState, n: number, raw: unknown, clock: TurnClock): EntryResult {
+export function applyEntry(state: GameState, n: number, raw: unknown, grace: ClaimGrace): EntryResult {
   if (!isObject(raw)) return finding(n, 'parse', 'the entry is not an object');
   const { by: seat, at, h, a } = raw;
   if (seat !== 'a' && seat !== 'b') return finding(n, 'parse', 'entry by is not a seat');
@@ -165,7 +147,7 @@ export function applyEntry(state: GameState, n: number, raw: unknown, clock: Tur
   const action = decoded.action;
   const by = seat === 'a' ? state.player1 : state.player2; // as buildGenesis seats them
   const move: AppliedMove = { seq: n, by, action, at };
-  const turn = checkTurn(state, move, clock);
+  const turn = checkTurn(state, move, grace);
   if (turn) return { ok: false, finding: turn };
   const applied = applyAction(state, by, action, { now: at, online: true });
   if (!applied.ok) return finding(n, 'illegal', `${action.t} by ${by}: ${applied.reason}`);
@@ -174,11 +156,20 @@ export function applyEntry(state: GameState, n: number, raw: unknown, clock: Tur
   return { ok: true, applied: { move, state: applied.state, events: applied.events, digest: d } };
 }
 
-/** At the tip (`seq === head.seq`, seq >= 1): head.toAct must be toActOf(state) (§6.6). Null when it checks out. */
-export function checkTip(state: GameState, seq: number, head: Pick<MatchHead, 'seq' | 'toAct'> | null | undefined): Finding | null {
-  if (!head || seq < 1 || head.seq !== seq) return null;
-  const expected = toActOf(state);
-  return head.toAct === expected ? null : { seq, why: 'toAct', detail: `head toAct ${String(head.toAct)}, expected ${expected}` };
+/** What of a head follows from the log. */
+const OF_THE_LOG = ['toAct', 'by', 'at', 'h', 'na', 'nb', 'ws', 'pw', 'ta', 'tb'] as const satisfies ReadonlyArray<keyof MatchHead>;
+
+/**
+ * The stored head against the one that follows from the log (§6.6), once both are at the same move. The rules count
+ * the players' time by the stored one, and can't know a false toAct: it lets a player's waiting time run on the other
+ * player's game clock. One that is taken back leaves the right toAct and wrong times behind it. So everything is
+ * compared. Null when it checks out, and for the start marker, which checkStartMarker() looks at.
+ */
+export function checkTip(own: MatchHead, stored: MatchHead | null | undefined): Finding | null {
+  if (!stored || own.seq < 1 || stored.seq !== own.seq) return null;
+  const off = OF_THE_LOG.filter((f) => stored[f] !== own[f]);
+  if (off.length === 0) return null;
+  return { seq: own.seq, why: 'toAct', detail: `head ${off.map((f) => `${f} ${String(stored[f])}, expected ${String(own[f])}`).join('; ')}` };
 }
 
 /**
@@ -204,11 +195,9 @@ export function checkClaim(
 }
 
 export interface ReplayOptions {
-  /** S0's server time (StartState.at): entry 1's turn check measures from it. */
-  readonly startAt: number;
-  /** The rules' limits (turnMs, for the turn check). Defaults to LIMITS; tests pass TEST_LIMITS. */
-  readonly limits?: Pick<Limits, 'turnMs'>;
-  /** Check the tip against this head: toAct once the replay reaches head.seq. */
+  /** The rules' limits (the grace of the turn check). Defaults to LIMITS; tests pass TEST_LIMITS. */
+  readonly limits?: ClaimGrace;
+  /** Check this stored head once the replay reaches head.seq (checkTip). */
   readonly head?: MatchHead | null;
   /** Check this log-based claim once the replay reaches claim.seq. */
   readonly claim?: ResultClaim | null;
@@ -244,7 +233,7 @@ export interface ReplayResult {
  * matches with it (match/replay/ReplayModel.ts); a session, also one that resumes,
  * applies the entries one by one (applyEntry) and reaches the same states.
  */
-export function replay(start: GameState, log: unknown, opts: ReplayOptions): ReplayResult {
+export function replay(start: GameState, log: unknown, opts: ReplayOptions = {}): ReplayResult {
   const pairs = Array.isArray(log) ? (log as Array<[number, unknown]>) : actionEntries(log);
   const byN = new Map<number, unknown>();
   for (const [n, v] of pairs) if (!byN.has(n)) byN.set(n, v);
@@ -252,25 +241,26 @@ export function replay(start: GameState, log: unknown, opts: ReplayOptions): Rep
   let seq = 0;
   const states: GameState[] = [start];
   const digests: string[] = [stateDigest(start)];
+  const meta = { a: start.player1, b: start.player2 }; // as buildGenesis seats them
+  let own: MatchHead = headAtStart('', toActOf(start), digests[0], 0, start.deadline?.since ?? 0);
   const moves: AppliedMove[] = [];
   const events: Array<readonly GameEvent[]> = [];
   const done = (f: Finding | null): ReplayResult => ({ ok: f === null, state, seq, states, digests, moves, events, finding: f });
   const upTo = opts.upTo ?? Number.POSITIVE_INFINITY;
   const tipAndClaim = (): Finding | null => {
-    const tip = checkTip(state, seq, opts.head);
+    const tip = checkTip(own, opts.head);
     if (tip) return tip;
     const claim = opts.claim;
     if (claim && typeof claim.seq === 'number' && claim.seq === seq) return checkClaim(state, claim, opts.head);
     return null;
   };
-  const turnMs = (opts.limits ?? LIMITS).turnMs;
-  let prevAt = opts.startAt;
+  const grace = opts.limits ?? LIMITS;
   for (let n = 1; n <= upTo && byN.has(n); n++) {
-    const r = applyEntry(state, n, byN.get(n), { prevAt, turnMs });
+    const r = applyEntry(state, n, byN.get(n), grace);
     if (!r.ok) return done(r.finding);
-    prevAt = r.applied.move.at;
     state = r.applied.state;
     seq = n;
+    own = headAfter({ meta, head: own }, { seq, by: r.applied.move.by, toAct: toActOf(state), h: r.applied.digest }, r.applied.move.at);
     states.push(state);
     digests.push(r.applied.digest);
     moves.push(r.applied.move);

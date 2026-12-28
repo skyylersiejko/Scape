@@ -1,7 +1,7 @@
 // The shape of a game's state, written down a second time: what the types say and what
 // they can't (the players where uids belong, every id once, a counter above them all).
 // The fuzz games check every state with it (test/fuzz/lib/invariants.ts).
-import type { CombatStep, GamePhase, GameState, PendingKind } from '../../src/types';
+import type { ClockConfig, CombatStep, GamePhase, GameState, PendingKind } from '../../src/types';
 import { CARD_DEFS } from '../../src/game/constants';
 import { canonicalJson } from '../../src/game/digest';
 
@@ -35,6 +35,9 @@ const COMBAT_STEPS: Record<CombatStep, true> = { none: true, pre: true, attacker
 const PENDING_KINDS: Record<PendingKind, true> = {
   pregame: true, discard: true, recycle: true, finalBlow: true, damageChoice: true, blocks: true, stack: true, predamage: true,
   early: true, respond: true, main: true,
+};
+const CLOCK_CONFIG: Record<keyof ClockConfig, true> = {
+  delayMs: true, turnMs: true, answerMs: true, ropeMs: true, extraMs: true, extraMax: true, quickTurns: true, addedMs: true, idleMs: true, gameMs: true,
 };
 
 const NUMBER_FIELDS = [
@@ -202,8 +205,19 @@ function check(state: unknown): void {
     list(d.actors, 'deadline.actors').forEach((a, i) => isPlayer(a, `deadline.actors[${i}]`));
     if (!has(PENDING_KINDS, d.kind)) fail('deadline.kind', `unknown kind ${JSON.stringify(d.kind)}`);
     num(d.at, 'deadline.at');
-    for (const key of ['since', 'windowAt'] as const) if (!absent(d[key])) num(d[key], `deadline.${key}`);
-    if (!absent(d.acted) && d.acted !== true) fail('deadline.acted', 'neither absent nor true');
+    for (const key of ['since', 'from'] as const) if (!absent(d[key])) num(d[key], `deadline.${key}`);
+  }
+  if (!absent(s.clocks)) {
+    const clocks = obj(s.clocks, 'clocks');
+    for (const uid of Object.keys(clocks)) isPlayer(uid, `clocks.${uid}`);
+    for (const uid of [p1, p2]) {
+      const path = `clocks.${uid}`;
+      const c = obj(clocks[uid], path);
+      for (const key of ['used', 'length', 'game', 'idle'] as const) num(c[key], `${path}.${key}`, 0);
+      if ((c.used as number) > (c.length as number)) fail(`${path}.used`, 'more than the length');
+      bool(c.rope, `${path}.rope`);
+      for (const key of ['quick', 'extra'] as const) int(c[key], `${path}.${key}`);
+    }
   }
   if (!absent(s.pendingDiscard)) {
     const d = obj(s.pendingDiscard, 'pendingDiscard');
@@ -220,9 +234,8 @@ function check(state: unknown): void {
   if (!absent(s.aborted)) str(obj(s.aborted, 'aborted').why, 'aborted.why');
   if (!absent(s.cfg)) {
     const c = obj(s.cfg, 'cfg');
-    int(c.afkLimit, 'cfg.afkLimit');
-    const t = obj(c.timers, 'cfg.timers');
-    for (const key of ['priority', 'blocks', 'pregame'] as const) num(t[key], `cfg.timers.${key}`, 0);
-    for (const key of ['windowMs', 'windowShownMs'] as const) if (!absent(c[key])) num(c[key], `cfg.${key}`, 0);
+    num(c.pregameMs, 'cfg.pregameMs', 0);
+    const clock = obj(c.clock, 'cfg.clock');
+    for (const key of Object.keys(CLOCK_CONFIG)) num(clock[key], `cfg.clock.${key}`, 0);
   }
 }

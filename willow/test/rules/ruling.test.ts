@@ -143,6 +143,7 @@ describe.skipIf(!DB_EMU)('rulings', () => {
       ['void as noshow', voided('noshow', 'meta'), 'denied'],
       ['void as noshow, though there is a head', voided('noshow', 'started'), 'denied'],
       ['void as noancient, though there is a head', voided('noancient', 'started'), 'denied'],
+      ['void as version', voided('version', 'started'), 'denied'],
       ['a casual dispute', as('casual', () => disputed()), 'denied'],
       ['a casual maxseq', as('casual', voided('maxseq', 'started')), 'denied'],
       ['a dispute', () => disputed(), 'accepted'],

@@ -174,7 +174,7 @@ export function createInitialGameState(
     nextId,
   };
   if (!opts.cfg) return state;
-  return { ...state, cfg: { ...opts.cfg, timers: { ...opts.cfg.timers } } };
+  return { ...state, cfg: { ...opts.cfg, clock: { ...opts.cfg.clock } } };
 }
 
 export function getPlayerState(state: GameState, uid: string): PlayerGameState {

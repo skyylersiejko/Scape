@@ -58,11 +58,16 @@ export function writeAutoPass(setting: AutoPassSetting, store: KeyValueStore | n
 }
 
 /**
- * The viewer has missed a deadline and has not acted since (state.timeouts): online auto-pass passes
- * none of their windows until they act by hand.
+ * The viewer may have gone: they have missed a deadline and not acted since (state.timeouts), and by then the
+ * game had asked them for as long as their whole time in a turn of the other player (idle, game/clock.ts).
+ * Online auto-pass passes none of their windows until they act by hand. Somebody whose time ran out while they
+ * were playing is only slow: without auto-pass the next turn would stand still in its first window.
  */
 export function missedDeadline(state: GameState | null, viewer: Uid): boolean {
-  return (state?.timeouts?.[viewer] ?? 0) !== 0;
+  if (!state?.timeouts?.[viewer]) return false;
+  const clock = state.clocks?.[viewer];
+  const cfg = state.cfg?.clock;
+  return !clock || !cfg || clock.idle >= cfg.answerMs;
 }
 
 /** In the window that waits for `uid` there is nothing they haven't seen: it goes by as a rule, or it opened with a card that they cast themselves. */

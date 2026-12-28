@@ -26,6 +26,7 @@ import {
   rankedPairUpdate,
   rankedQueueEntryPath,
   ratingPath,
+  resultDispute,
   rkDzPath,
   rkPendPath,
   utcDay,
@@ -133,7 +134,7 @@ describe.skipIf(!DB_EMU)('a match id is never used twice', () => {
     // A casual game of the two; the victim's honest client disputes it and files the record; an admin reviews it.
     const M = newMid();
     await s.patch({ [`matches/${M}`]: matchNode({ a: cheat.uid, b: victim.uid, stage: 'started' }) });
-    expect(await send(victim, { [disputePath(M, victim.uid)]: { seq: 1, why: 'illegal', at: TS } })).toBe('accepted');
+    expect(await send(victim, { [disputePath(M, victim.uid)]: resultDispute({ seq: 1, why: 'illegal' }, TS) })).toBe('accepted');
     expect(await send(victim, disputeRecordUpdate({ mid: M, by: victim.uid, seq: 1, why: 'illegal', day: utcDay(Date.now()), rate: null }, TS))).toBe('accepted');
     expect(await send(boss, disputeReviewUpdate({ mid: M, uid: victim.uid, by: boss.uid, r: 'upheld', log: newMid() }, TS))).toBe('accepted');
     // The prune deletes the match and keeps the record.

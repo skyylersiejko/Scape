@@ -168,7 +168,8 @@ Two more files are shared: `ranked-world.ts` (players with ratings, ranked match
 | `default-deny` | everything not listed; containers; lists without their query; every Phase 1 area for strangers, other players and tokens that don't qualify |
 | `partial-writes` | rows of a match, the lobby and the queue, written field by field |
 | `presence`, `queue`, `pairing`, `setup`, `moves`, `match-presence`, `result` | the lobby, the casual queue and the match, path by path |
-| `head-v2`, `final-v2`, `noancient` | the action budget and the turn window; when a result is final; the ranked forfeit for not picking an Ancient |
+| `head-v2`, `final-v2`, `noancient` | the counters of the head and the action budget; when a result is final; the ranked forfeit for not picking an Ancient |
+| `clocks` | the times in the head: every other number than the true one refused; to the millisecond when a waiting player may claim a timeout or the win on time, not before the claim's own `due`, and when a player can't play on |
 | `action-text` | an action's payload: the characters every canonical action can hold (no emulator), then only a type there is, printable ASCII and at most `actionMaxLen` characters under the rules, the longest action of every type accepted |
 | `accounts` | usernames, profiles and inboxes |
 | `ranked-queue`, `ranked-pair` | who may queue for ranked, and the pairing with its frozen ratings, stakes and limits |

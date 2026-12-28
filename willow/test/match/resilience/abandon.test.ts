@@ -1,7 +1,7 @@
 // The abandon claim (CONTRACT.md §6.9) on a fake session and fake timers.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { TEST_LIMITS as L } from '../../../src/net/contract';
-import { DEADLINE_MARGIN_MS, DEADLINE_MAX_TRIES, DEADLINE_RETRY_MS } from '../../../src/match/online/times';
+import { DEADLINE_MARGIN_MS, DEADLINE_QUICK_TRIES, DEADLINE_RETRY_MS, DEADLINE_SLOW_RETRY_MS } from '../../../src/match/online/times';
 import { NO_ABANDON, planAbandon, watchAbandon, type AbandonView } from '../../../src/match/online/abandon';
 import type { WatchOptions } from '../../../src/match/online/resilience/watch';
 import { FAIL, FakeSession, FakeVisibility, OK, T0, headOf, play, quietLog, startState } from './fixtures';
@@ -137,7 +137,7 @@ describe('watchAbandon', () => {
     w.dispose();
   });
 
-  it('retries a refusal, at most DEADLINE_MAX_TRIES times; stops when the opponent returns', async () => {
+  it('retries a refusal, slowly after DEADLINE_QUICK_TRIES of them; stops when the opponent returns', async () => {
     const session = inPlay();
     const { w } = watch(session);
     session.setPresence({ on: false, at: T0 });
@@ -159,14 +159,15 @@ describe('watchAbandon', () => {
     const w2 = watch(again).w;
     again.setPresence({ on: false, at: Date.now() });
     await vi.advanceTimersByTimeAsync(L.abandonMs + DEADLINE_MARGIN_MS);
-    for (let i = 1; i <= DEADLINE_MAX_TRIES; i++) {
+    for (let i = 1; i <= DEADLINE_QUICK_TRIES; i++) {
       expect(again.calls).toHaveLength(i);
       again.calls[i - 1].reply.resolve(FAIL('refused'));
       await flush();
       await vi.advanceTimersByTimeAsync(RETRY);
     }
-    await vi.advanceTimersByTimeAsync(60_000);
-    expect(again.calls).toHaveLength(DEADLINE_MAX_TRIES);
+    expect(again.calls).toHaveLength(DEADLINE_QUICK_TRIES);
+    await vi.advanceTimersByTimeAsync(DEADLINE_SLOW_RETRY_MS - DEADLINE_RETRY_MS);
+    expect(again.calls).toHaveLength(DEADLINE_QUICK_TRIES + 1);
     w2.dispose();
   });
 

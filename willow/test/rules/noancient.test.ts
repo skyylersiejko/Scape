@@ -3,7 +3,7 @@
 // hands can be worked out once both secrets are out, so a free way out of a ranked
 // match would be a way to dodge a bad one.
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { claimPath, disputePath, pickPath, pickUpdate, voidPath } from '../../src/net/contract';
+import { claimPath, disputePath, pickPath, pickUpdate, resultDispute, voidPath } from '../../src/net/contract';
 import { ANC_A, ANC_B, DB_EMU, L, SKEW, TS, assertFails, assertSucceeds, cast, dig, hex64, newMid, openSuite, seedMatch, upd, waitPast, type Stage, type Suite } from './helpers';
 
 const ago = (ms: number) => Date.now() - ms;
@@ -34,7 +34,7 @@ describe.skipIf(!DB_EMU)('noancient: the opponent did not pick in time', () => {
   it('ranked: the player who picked claims the win, also with its pick in the same update; it is final at once', async () => {
     const g = await match('ranked', { picked: ['a'] });
     await assertSucceeds(s.as(g.a).ref(claimPath(g.m)).set(claim(g.a, g.a)));
-    await assertFails(s.as(g.b).ref(disputePath(g.m, g.b)).set({ seq: 0, why: 'start', at: TS }));
+    await assertFails(s.as(g.b).ref(disputePath(g.m, g.b)).set(resultDispute({ seq: 0, why: 'start' }, TS)));
     await assertFails(upd(s.as(g.b), pickUpdate(g.m, g.b, ANC_B, TS))); // the match is over
     const h = await match('ranked');
     await assertSucceeds(upd(s.as(h.b), { ...pickUpdate(h.m, h.b, ANC_B, TS), [claimPath(h.m)]: claim(h.b, h.b) }));
@@ -43,7 +43,7 @@ describe.skipIf(!DB_EMU)('noancient: the opponent did not pick in time', () => {
 
   it('ranked, denied: another reason for the same win', async () => {
     const g = await match('ranked', { picked: ['a'] });
-    for (const why of ['noreveal', 'abandon', 'concede', 'game', 'afk', 'stale', '']) await assertFails(s.as(g.a).ref(claimPath(g.m)).set(claim(g.a, g.a, { why })));
+    for (const why of ['noreveal', 'abandon', 'concede', 'game', 'afk', 'time', 'stale', '']) await assertFails(s.as(g.a).ref(claimPath(g.m)).set(claim(g.a, g.a, { why })));
     await assertSucceeds(s.as(g.a).ref(claimPath(g.m)).set(claim(g.a, g.a)));
   });
 

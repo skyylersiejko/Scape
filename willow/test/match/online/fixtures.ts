@@ -57,7 +57,8 @@ export function playLog(s0: GameState, moves: number, opts: { seed?: number; pol
   const digests: string[] = [];
   let state = s0;
   let now = opts.t0 ?? META.at + 10_000;
-  let head: MatchHead = { seq: 0, by: A, at: now, toAct: toActOf(s0), h: 'h0', na: 0, nb: 0, ws: now };
+  const since = s0.deadline!.since!; // the later pick: the first wait and both game clocks run from it
+  let head: MatchHead = { seq: 0, by: A, at: now, toAct: toActOf(s0), h: 'h0', na: 0, nb: 0, ws: since, pw: since, ta: 0, tb: 0 };
   let claim: ResultClaim | null = null;
   for (let n = 1; n <= moves && !state.winner; n++) {
     const actor = toActOf(state);

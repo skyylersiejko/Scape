@@ -111,7 +111,7 @@ describe.skipIf(!DB_EMU)('the Saturday Cup', () => {
 
   it('a loss brings its point only when the game was played to its end', async () => {
     const k = await newCup();
-    for (const why of ['concede', 'afk', 'abandon', 'noreveal', 'noancient', 'ruled'] as const) {
+    for (const why of ['concede', 'afk', 'time', 'abandon', 'noreveal', 'noancient', 'ruled'] as const) {
       const p = await rated(s, 'loser');
       await played(p, -1, { why });
       expect([why, await handIn(k, p)]).toEqual([why, 'denied']);
@@ -128,7 +128,7 @@ describe.skipIf(!DB_EMU)('the Saturday Cup', () => {
     await played(p, 1);
     expect(await send(p.db, { [row]: { ...(await rowOf(k, p)), p: 2 * loss, l: 2, g: p.rating.g + 2, at: TS }, [cupTopPath(k)]: { u: p.uid, n: p.n, p: 2 * loss } })).toBe('denied');
     // A win counts however the game ended.
-    for (const why of ['concede', 'afk', 'abandon', 'ruled'] as const) {
+    for (const why of ['concede', 'afk', 'time', 'abandon', 'ruled'] as const) {
       await played(p, 1, { why });
       expect([why, await handIn(k, p)]).toEqual([why, 'accepted']);
     }

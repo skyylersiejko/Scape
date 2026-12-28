@@ -24,16 +24,18 @@ function fakeClock(start: number) {
 
 describe('finality with a fake clock', () => {
   it('a claim nobody answers turns final disputeWindowMs after it was written', () => {
-    const clock = fakeClock(T + 10);
-    const result: MatchResult = { claim: claim() };
-    expect(outcomeAt(META, result, clock.now(), L)).toMatchObject({ kind: 'claimed', w: A });
-    const at = nextFinalityAt(META, result, clock.now(), L);
-    expect(at).toBe(T + L.disputeWindowMs);
-    clock.set(at! - 1);
-    expect(outcomeAt(META, result, clock.now(), L).kind).toBe('claimed');
-    clock.advance(1);
-    expect(outcomeAt(META, result, clock.now(), L)).toEqual({ kind: 'final', w: A, why: 'game' });
-    expect(nextFinalityAt(META, result, clock.now(), L)).toBeNull();
+    for (const why of ['game', 'afk', 'time'] as const) {
+      const clock = fakeClock(T + 10);
+      const result: MatchResult = { claim: claim({ why }) };
+      expect(outcomeAt(META, result, clock.now(), L)).toEqual({ kind: 'claimed', w: A, why });
+      const at = nextFinalityAt(META, result, clock.now(), L);
+      expect(at).toBe(T + L.disputeWindowMs);
+      clock.set(at! - 1);
+      expect(outcomeAt(META, result, clock.now(), L).kind).toBe('claimed');
+      clock.advance(1);
+      expect(outcomeAt(META, result, clock.now(), L)).toEqual({ kind: 'final', w: A, why });
+      expect(nextFinalityAt(META, result, clock.now(), L)).toBeNull();
+    }
   });
 
   it('the opponent\'s ok makes it final at once; forfeits and a concede are final when written', () => {
@@ -45,7 +47,7 @@ describe('finality with a fake clock', () => {
       expect(outcomeAt(META, { claim: claim({ why, seq: undefined, h: undefined }) }, T, L).kind, why).toBe('final');
       expect(nextFinalityAt(META, { claim: claim({ why }) }, T, L), why).toBeNull();
     }
-    expect(isForfeit('game')).toBe(false);
+    for (const why of ['game', 'afk', 'time'] as const) expect(isForfeit(why), why).toBe(false);
   });
 
   it('a dispute or a void is no contest, whatever the claim', () => {
@@ -86,7 +88,7 @@ describe('applyDueAt: whose turn a rating change is (CONTRACT.md §6.12)', () =>
   });
 
   it("every other claim waits for the opponent's ok, and then both may", () => {
-    for (const why of ['game', 'afk'] as const) {
+    for (const why of ['game', 'afk', 'time'] as const) {
       expect(due({ why }), why).toEqual([over, over]);
       expect(due({ why }, B), why).toEqual([0, 0]);
       expect(due({ why }, A), `${why}, with the claimer's own ok`).toEqual([over, over]);

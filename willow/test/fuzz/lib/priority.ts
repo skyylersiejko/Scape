@@ -20,7 +20,7 @@ import { CARD_DEFS } from '../../../src/game/constants';
 import { ritualMessages } from '../../../src/game/engine';
 import { getPending } from '../../../src/game/pending';
 import type { Found } from './invariants';
-import { other, show } from './model';
+import { other, show, stepOf } from './model';
 
 /** The steps of a turn, each with those that may follow it. A turn begins with the draw online, with replenish locally. */
 const AFTER: Readonly<Record<string, readonly string[]>> = {
@@ -39,7 +39,6 @@ const AFTER: Readonly<Record<string, readonly string[]>> = {
 /** The steps of one player: nobody else may act in them, and no card is cast. */
 const ONE_PLAYERS: ReadonlySet<string> = new Set(['replenish', 'attackers', 'blocks']);
 
-const stepOf = (s: GameState): string => (s.phase === 'combat' ? s.combatStep : s.phase);
 const sameStep = (x: GameState, y: GameState) => stepOf(x) === stepOf(y) && x.turnNumber === y.turnNumber;
 
 /** The timeouts whose default is a pass, or the end of a step that is one player's. */

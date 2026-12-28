@@ -2,13 +2,20 @@
 // database would hold, and every check that runs as the game goes.
 //
 // Online, a step is a write that reaches the server at `at` (its server time), signed by
-// its writer at `signedAt` (the writer's own clock, which may be off by seconds). The
-// head rule's turn check is modelled here (CONTRACT §4.7 rule 3, §6.6 step 3): the
-// writer must be head.toAct, except concede, claimAbandon, and the waiting player's
-// claimTimeout once `turnMs` has passed since head.at or `windowMs` since head.ws. A
-// step the model refuses does not land, as a refused write would not. The state every
-// check looks at is the one both peers rebuild from the log: the entry applied at its
-// server time.
+// its writer at `signedAt` (the writer's own clock, which may be off by seconds). Three
+// look at it before it lands, as in a match:
+// - the rules' turn check, modelled here (CONTRACT §4.7 rule 3): the writer must be
+//   head.toAct, except concede, claimAbandon, and the waiting player's claimTimeout once
+//   `turnGraceMs` has passed since head.at, or since the end of the game clock that the head
+//   counts for the other player (clocks.ts, rulesClock), and never before the time that the
+//   claim itself names (`due`). A loss on time goes in with its result, and there only that
+//   game clock counts (§4.9). `turnGraceMs` after its end its player can only claim or concede;
+// - the engine, by the writer's clock and by the server's;
+// - the replay's exact check of a waiting player's claim (§6.6 step 3): `turnGraceMs` after
+//   the deadline. The rules can't make it, for they don't know the turn clocks: an honest
+//   client's claim names that time, a modified one may leave it out.
+// A step that one of them refuses does not land. The state every check looks at is the one
+// both peers rebuild from the log: the entry applied at its server time.
 //
 // The same class replays a fixed list of steps for the shrinker: a step that no longer
 // fits is skipped.
@@ -20,24 +27,25 @@ import { getPending } from '../../../src/game/pending';
 import { digest } from '../../../src/game/digest';
 import { encodeAction } from '../../../src/game/actions/parse';
 import {
-  LIMITS, TEST_LIMITS, actionKey, type ActionEntry, type Limits, type MatchHead, type ResultClaim,
+  LIMITS, actionKey, headAfter, type ActionEntry, type Limits, type MatchHead, type ResultClaim,
 } from '../../../src/net/contract';
-import { buildStartState, type StartState } from '../../../src/match/online/replay';
-import { stateDigest, toActOf, whyOf } from '../../../src/match/online/moves';
+import { planTurnDeadline } from '../../../src/match/online/deadlines';
+import { buildStartState, checkTurn, type StartState } from '../../../src/match/online/replay';
+import { claimDue, stateDigest, toActOf, whyOf } from '../../../src/match/online/moves';
 import { seatOf } from '../../lib/log';
 import { throughJson } from '../../lib/state';
+import { seededRandom } from '../../match/online/driver';
 import { deepFreeze } from '../../reducer/fixtures';
+import { ClockWatch, noClockStats, rulesClock, whatIf, withOtherClocks, type ClockStats } from './clocks';
 import { stateFindings, stepFindings, type StateCtx } from './invariants';
 import { PriorityWatch, noPriorityStats, type PriorityStats } from './priority';
-import {
-  COUNTS_TOWARD_AFK, NOT_AN_ACT, T0, cardsIn, other, show, timerMs, type GameSpec, type Step, type Violation,
-} from './model';
+import { COUNTS_AS_MISSED, LIMIT_SETS, T0, WILLOW_MS, cardsIn, other, show, type GameSpec, type Step, type Violation } from './model';
 
 /**
  * Findings that are recorded without ending the game, because the game itself is fine:
- * `roundtrip-order`, a state read back from its JSON that plays on with the same cards in
- * another order (combat resolves blockers in the order their keys were added, which the
- * JSON does not keep).
+ * - `roundtrip-order`: a state read back from its JSON plays on with the same cards in
+ *   another order (combat resolves blockers in the order their keys were added, which the
+ *   JSON does not keep).
  */
 export const NOTES: ReadonlySet<string> = new Set(['roundtrip-order']);
 
@@ -46,7 +54,8 @@ export type Level = 'ci' | 'full';
 
 const CLAIM: GameAction = { t: 'claimTimeout' };
 
-export type Submit = 'landed' | 'rules' | 'engine' | 'signer';
+/** What became of a step: it landed, or who refused it (`signer`: its writer's own engine). */
+export type Submit = 'landed' | 'rules' | 'engine' | 'signer' | 'replay';
 
 export interface GameOptions {
   readonly level: Level;
@@ -60,17 +69,35 @@ export interface GameOptions {
 /** What happened, for the statistics and to show the fuzz is not vacuous. */
 export interface GameStats {
   byType: Record<string, number>;
-  claims: { own: number; waiting: number; windowOnly: number; struck: number; freeByWindow: number };
+  /** Timeouts claimed by the player whose time it was (`skipped`: with time left), and by the waiting player; and those that counted as a missed deadline. */
+  claims: { own: number; skipped: number; waiting: number; missed: number };
+  /** Claims of a modified client of the waiting player's, tried at times that give no right to one, by who refused them. */
+  forbidden: { rules: number; engine: number; replay: number };
   refusedByRules: number;
   windowsOpened: number;
   rituals: number;
   illegalTried: number;
   roundTrips: number;
   alternatives: number;
+  concedes: number;
   priority: PriorityStats;
-  /** Games whose idle player's end was checked: the AFK bound (silent) and the abandon claim (gone). */
-  bounds: { afk: number; abandon: number };
+  clocks: ClockStats;
+  /** The same for moves tried with other clocks than the game's own, and how many states got others. */
+  otherClocks: ClockStats & { states: number };
+  /** Games whose idle player's end was checked: the bound of their waits (silent) and the abandon claim (gone). */
+  bounds: { idle: number; abandon: number };
 }
+export const noGameStats = (): GameStats => ({
+  byType: {}, claims: { own: 0, skipped: 0, waiting: 0, missed: 0 }, forbidden: { rules: 0, engine: 0, replay: 0 }, refusedByRules: 0,
+  windowsOpened: 0, rituals: 0, illegalTried: 0, roundTrips: 0, alternatives: 0, concedes: 0,
+  priority: noPriorityStats(), clocks: noClockStats(), otherClocks: { ...noClockStats(), states: 0 }, bounds: { idle: 0, abandon: 0 },
+});
+
+/** The start of the running wait's clock and its end, as the state has them. */
+const waitOf = (s: GameState): { from: number; at: number } => {
+  const { at, since, from } = s.deadline!;
+  return { from: Math.max(since!, from!), at };
+};
 
 export class FuzzGame {
   readonly spec: GameSpec;
@@ -84,27 +111,23 @@ export class FuzzGame {
   readonly states: GameState[];
   readonly steps: Step[] = [];
   readonly entries: Record<string, ActionEntry> = {};
-  /** The head as the database holds it (online). */
+  /** The head as the database holds it (online), and the one after each step: heads[0] is the start marker. */
   head: MatchHead;
+  readonly heads: MatchHead[];
   claim: ResultClaim | null = null;
   readonly violations: Violation[] = [];
-  readonly stats: GameStats = {
-    byType: {}, claims: { own: 0, waiting: 0, windowOnly: 0, struck: 0, freeByWindow: 0 }, refusedByRules: 0,
-    windowsOpened: 0, rituals: 0, illegalTried: 0, roundTrips: 0, alternatives: 0,
-    priority: noPriorityStats(), bounds: { afk: 0, abandon: 0 },
-  };
+  readonly stats: GameStats = noGameStats();
   private readonly priority = new PriorityWatch(this.stats.priority);
-  /** Server time of the last entry; the later pick before the first (the replay's turn clock). */
+  private readonly clocks: ClockWatch | null = null;
+  /** Server time of the last entry; the later pick before the first (the first wait begins with it). */
   lastAt: number;
-  /** When the pending player's window began, as the log says (the engine's windowAt). */
-  windowAt: number;
-  /** Whether the pending player has acted in that window, as the log says. */
-  acted = false;
-  /** Whether toAct has changed hands since the start (before, the head's ws is the start marker's at). */
-  private handedOver = false;
-  /** The idle scenario: from when the idle player did nothing, and for how long the game has waited for it since. */
+  private readonly began: number;
+  /** When the game began to wait for the player it waits for, and for the other one before, as the log says; and the moves of each. */
+  private readonly log: { ws: number; pw: number; na: number; nb: number };
+  /** The idle scenario: from when the idle player did nothing, how long their clock has run since, and the longest it had left as a wait of theirs began. */
   idleSince: number | null = null;
-  idleWaited = 0;
+  idleRan = 0;
+  idleLongest = 0;
   readonly probe?: (prev: GameState, step: Step, next: GameState) => string | null;
   /** The last state read back from its JSON, until the next step is played on from it too (checkRoundTrip). */
   private readBack: GameState | null = null;
@@ -114,7 +137,8 @@ export class FuzzGame {
     this.level = opts.level;
     this.probe = opts.probe;
     this.online = spec.mode === 'online';
-    this.limits = this.online ? (spec.limits === 'prod' ? LIMITS : TEST_LIMITS) : null;
+    const limits = LIMIT_SETS[spec.limits];
+    this.limits = this.online ? { ...limits, gameClockMs: spec.gameMs ?? limits.gameClockMs } : null;
     this.ctx = { online: this.online, limits: this.limits };
     if (this.online) {
       const start = buildStartState({
@@ -123,10 +147,12 @@ export class FuzzGame {
       if (!start.ok) throw new Error(`fuzz: no start state: ${start.reason}`);
       this.start = start;
       this.state = deepFreeze(start.state);
-      this.lastAt = start.at;
-      this.windowAt = start.at;
-      const markerAt = start.at + spec.markerLag;
-      this.head = { seq: 0, by: spec.a, at: markerAt, toAct: start.toAct, h: start.digest, na: 0, nb: 0, ws: markerAt };
+      // The first wait begins with the later pick, whichever player's it is.
+      this.lastAt = Math.max(spec.picks[spec.a].at, spec.picks[spec.b].at);
+      this.clocks = new ClockWatch(this.state, this.lastAt, this.limits!, this.stats.clocks);
+      this.head = {
+        seq: 0, by: spec.a, at: this.lastAt + spec.markerLag, toAct: start.toAct, h: start.digest, na: 0, nb: 0, ws: this.lastAt, pw: this.lastAt, ta: 0, tb: 0,
+      };
     } else {
       this.start = null;
       let s = createInitialGameState(spec.mid, spec.a, spec.b, { seed: spec.matchSeed, now: T0 });
@@ -137,12 +163,16 @@ export class FuzzGame {
       }
       this.state = deepFreeze(s);
       this.lastAt = Math.max(spec.picks[spec.a].at, spec.picks[spec.b].at);
-      this.windowAt = this.lastAt;
-      this.head = { seq: 0, by: spec.a, at: this.lastAt, toAct: toActOf(s), h: '', na: 0, nb: 0, ws: this.lastAt };
+      this.head = { seq: 0, by: spec.a, at: this.lastAt, toAct: toActOf(s), h: '', na: 0, nb: 0, ws: this.lastAt, pw: this.lastAt, ta: 0, tb: 0 };
     }
+    this.began = this.lastAt;
+    this.log = { ws: this.began, pw: this.began, na: 0, nb: 0 };
+    this.heads = [this.head];
     this.states = [this.state];
     this.checkState(this.state, 0);
-    if (this.online) this.checkStartWindow();
+    if (this.start && this.start.at !== this.lastAt) this.violate('start', `S0's time is ${this.start.at}, the later pick was at ${this.lastAt}`, 0);
+    for (const [id, detail] of this.clocks?.start(this.state) ?? []) this.violate(id, detail, 0);
+    if (this.online) this.checkSides(this.state, this.head.at, 0);
   }
 
   get ended(): boolean {
@@ -168,30 +198,57 @@ export class FuzzGame {
     return this.violations.some(v => !NOTES.has(v.id));
   }
 
-  /** The earliest server time the rules let the waiting player claim the pending player's timeout. */
-  waitingClaimAt(): number {
-    const L = this.limits!;
-    return Math.min(this.head.at + L.turnMs, this.head.ws + L.windowMs);
+  /**
+   * The earliest server time at which a claim of the waiting player counts: `turnGraceMs` after the deadline. Before
+   * the first move the rules measure from the start marker, which may be later than the pick with which the wait began.
+   */
+  waitingClaimAt(s: GameState = this.state): number {
+    const { turnGraceMs, gameClockMs } = this.limits!;
+    const { head } = this;
+    const exact = Math.max(this.lastAt, head.at, s.deadline!.at + turnGraceMs);
+    if (head.seq > 0) return exact;
+    const overAt = head.at + gameClockMs - rulesClock(head, this.spec.a, head.toAct as Uid, head.at);
+    return Math.max(exact, Math.min(head.at, overAt) + turnGraceMs);
   }
 
-  /** The head rule's writer check (rule 3), for a write that reaches the server at `at`. */
-  rulesAllow(by: Uid, action: GameAction, at: number): boolean {
+  /**
+   * The rules' check of who writes, for a write on `s` that reaches the server at `at`: rule 3 of the head (§4.7), and
+   * that of the result, when the waiting player claims a loss on time (§4.9). `due`: what such a claim says of itself.
+   */
+  rulesAllow(by: Uid, action: GameAction, at: number, s: GameState = this.state, due?: number): boolean {
     if (!this.online) return true;
-    if (at < this.head.at) return false;
-    if (by === this.head.toAct) return true;
+    const { head } = this;
+    if (at < head.at) return false;
     if (action.t === 'concede' || action.t === 'claimAbandon') return true;
-    if (action.t === 'claimTimeout') return at - this.head.at >= this.limits!.turnMs || at - this.head.ws >= this.limits!.windowMs;
-    return false;
+    const { turnGraceMs, gameClockMs } = this.limits!;
+    const over = rulesClock(head, this.spec.a, head.toAct as Uid, at) >= gameClockMs + turnGraceMs;
+    if (by === head.toAct) return action.t === 'claimTimeout' || !over;
+    if (action.t !== 'claimTimeout' || (due !== undefined && at < due)) return false;
+    if (over) return true;
+    if (at - head.at < turnGraceMs) return false;
+    const claimed = applyAction(s, head.toAct as Uid, CLAIM, { now: at, online: true });
+    return !(claimed.ok && claimed.state.endReason === 'time');
+  }
+
+  /** The replay's turn check (§6.6 step 3) of a write that the rules let through. Only a waiting player's claim can still fail it. */
+  private replayAllows(s: GameState, by: Uid, action: GameAction, at: number): boolean {
+    const allowed = by === toActOf(s) || action.t !== 'claimTimeout' || at >= s.deadline!.at + this.limits!.turnGraceMs;
+    const finding = checkTurn(s, { seq: this.head.seq + 1, by, action, at }, this.limits!);
+    if (allowed !== (finding === null) || (finding && finding.why !== 'toAct')) {
+      const says = finding ? `${finding.why} (${finding.detail})` : 'nothing';
+      this.violate('turn', `${show(action)} by ${by} at ${at}, the deadline at ${s.deadline!.at}: the replay says ${says}`, this.head.seq + 1);
+    }
+    return allowed;
   }
 
   /**
    * One write: the rules' check, the writer's own apply at its clock, the apply both
-   * peers make at the server time, then every check. Nothing lands unless all three
-   * accept it.
+   * peers make at the server time after the replay's turn check, then every check.
+   * Nothing lands unless all of them accept it.
    */
   submit(step: Step): Submit {
     if (this.ended) return 'engine';
-    if (!this.rulesAllow(step.by, step.action, step.at)) {
+    if (!this.rulesAllow(step.by, step.action, step.at, this.state, step.due)) {
       this.stats.refusedByRules += 1;
       return 'rules';
     }
@@ -207,6 +264,7 @@ export class FuzzGame {
       if (!w.ok) return 'signer';
       signed = w.state;
     }
+    if (this.online && !this.replayAllows(prev, step.by, step.action, step.at)) return 'replay';
     const next = deepFreeze(r.state);
     const n = this.steps.length + 1;
     this.steps.push(step);
@@ -226,11 +284,23 @@ export class FuzzGame {
       const h = stateDigest(signed);
       if (h !== stateDigest(next)) this.violate('clocks', `the writer signed ${h} at ${step.signedAt}, the server time ${step.at} gives ${stateDigest(next)}`, n);
       if (toActOf(signed) !== toActOf(next)) this.violate('clocks', `toAct ${toActOf(signed)} signed, ${toActOf(next)} replayed`, n);
-      if (this.idleSince !== null && toActOf(prev) === this.spec.idle?.who) this.idleWaited += step.at - this.lastAt;
-      this.checkWindow(prev, step, next, n);
+      this.checkSides(prev, step.at, n);
+      for (const [id, detail] of [...this.clocks!.view(prev, step.at), ...this.clocks!.step(prev, step, next)]) this.violate(id, detail, n);
+      if (this.level === 'full' || n % 3 === 0 || prev.finalBlow) {
+        this.checkPlan(prev, n);
+        this.checkOtherClocks(prev, step, next, n);
+      }
+      if (step.action.t === 'claimTimeout') this.checkClaim(prev, step, next, n);
+      if (this.level === 'full' || step.action.t === 'claimTimeout') this.checkAlternatives(prev, n);
+      if (this.idleSince !== null && toActOf(prev) === this.spec.idle?.who && !prev.finalBlow) {
+        const { from, at } = waitOf(prev);
+        this.idleRan += Math.max(0, step.at - from);
+        this.idleLongest = Math.max(this.idleLongest, at - from);
+      }
       this.record(step, signed, h, n);
+      if (!next.winner) this.checkSides(next, step.at, n);
     } else {
-      this.checkLocalStrikes(prev, step, next, n);
+      this.checkLocal(prev, step, next, n);
       this.lastAt = step.at;
     }
     const probed = this.probe?.(prev, step, next);
@@ -245,23 +315,26 @@ export class FuzzGame {
     if (next.pendingRitualPopup !== undefined) this.stats.rituals += 1;
     if (t === 'claimTimeout') {
       const P = toActOf(prev);
-      if (step.by === P) this.stats.claims.own += 1;
-      else this.stats.claims.waiting += 1;
-      if ((next.timeouts?.[P] ?? 0) > (prev.timeouts?.[P] ?? 0)) this.stats.claims.struck += 1;
+      if (step.by !== P) this.stats.claims.waiting += 1;
+      else this.stats.claims[step.kind === 'skip' ? 'skipped' : 'own'] += 1;
+      if ((next.timeouts?.[P] ?? 0) > (prev.timeouts?.[P] ?? 0)) this.stats.claims.missed += 1;
     }
   }
 
   /** The log entry and the head after it, as the writer's update leaves them (CONTRACT §6.5). */
   private record(step: Step, signed: GameState, h: string, n: number): void {
-    this.entries[actionKey(n)] = { by: seatOf(this.spec.a, step.by), a: encodeAction(step.action), at: step.at, h };
+    this.entries[actionKey(n)] = { by: seatOf(this.spec.a, step.by), a: encodeAction(step.action), at: step.at, h, ...(step.due !== undefined && { due: step.due }) };
     const toAct = toActOf(signed);
-    const isA = step.by === this.spec.a;
-    const changed = toAct !== this.head.toAct;
-    if (changed) this.handedOver = true;
-    this.head = {
-      seq: n, by: step.by, at: step.at, toAct, h,
-      na: this.head.na + (isA ? 1 : 0), nb: this.head.nb + (isA ? 0 : 1), ws: changed ? step.at : this.head.ws,
-    };
+    const before = this.head;
+    this.head = headAfter({ meta: this.spec, head: before }, { seq: n, by: step.by, toAct, h }, step.at);
+    this.heads.push(this.head);
+    // The head's numbers but for the sums of the waits (checkSides), counted here from the log.
+    const { log } = this;
+    log[step.by === this.spec.a ? 'na' : 'nb'] += 1;
+    if (toAct !== before.toAct) [log.pw, log.ws] = [log.ws, step.at];
+    const expected = { seq: n, by: step.by, at: step.at, toAct, h, ...log };
+    const wrong = Object.entries(expected).filter(([key, v]) => this.head[key as keyof MatchHead] !== v);
+    if (wrong.length > 0) this.violate('head', `the head ${show(this.head)}, by the log ${show(Object.fromEntries(wrong))}`, n);
     if (signed.winner) {
       const why = whyOf(signed);
       if (!why) this.violate('end', `no claim reason for ${String(signed.endReason)}`, n);
@@ -274,103 +347,144 @@ export class FuzzGame {
     for (const [id, detail] of stateFindings(s, this.ctx)) this.violate(id, detail, n);
   }
 
-  /** S0: the first window starts at the later pick, and the first deadline with it (CONTRACT §6.8, §7). */
-  private checkStartWindow(): void {
-    const d = this.state.deadline;
-    const at = this.start!.at;
-    if (!d || d.windowAt !== at || d.since !== at || d.acted !== undefined) this.violate('window', `S0 deadline ${show(d)}, the later pick at ${at}`, 0);
+  /**
+   * The two sides count the same game clocks: the rules from the head alone (§4.7: ta or tb, and now - ws for the
+   * player who is asked), the engine from its own waits, to the millisecond, at `now` in the wait that runs in `s`.
+   * And together the two clocks are the time since the first wait began: it always runs for one of the players.
+   */
+  private checkSides(s: GameState, now: number, n: number): void {
+    const P = toActOf(s);
+    for (const uid of [this.spec.a, this.spec.b]) {
+      const engine = s.clocks![uid].game + (uid === P ? now - s.deadline!.since! : 0);
+      const rules = rulesClock(this.head, this.spec.a, uid, now);
+      if (engine !== rules) this.violate('sides', `at ${now} the rules count ${rules} ms of ${uid}'s game clock, the engine ${engine} (${show(this.head)})`, n);
+    }
+    const both = s.clocks![this.spec.a].game + s.clocks![this.spec.b].game;
+    const all = s.deadline!.since! - this.began;
+    if (both !== all) this.violate('sides', `the two game clocks have ${both} ms together, ${all} ms after the first wait began`, n);
   }
 
   /**
-   * The turn window (CONTRACT §6.8), from what the log alone says:
-   * - a new window starts exactly when the wait passes to the other player, at that entry's
-   *   time, and goes on while the same player is to act; the head's ws says the same;
-   * - `acted` is true exactly when the player has made a move in the window that is not a claim;
-   * - a claimed timeout takes a strike when its kind counts, unless only the window ended
-   *   the step and the player has acted in it; three strikes end the match, unless the
-   *   default ended it or opened a final-blow window;
-   * - whoever claims, and whenever, the state after the claim is the same.
+   * When the clients claim the wait that runs in `s` (match/online/deadlines.ts): the player's own at the deadline, the
+   * other one's turnGraceMs after it, with a few seconds to spare at most. While the opponent is gone, and their own client
+   * is about to claim the match for that, it holds a claim by which they would lose on time or give up a final blow.
    */
-  private checkWindow(prev: GameState, step: Step, next: GameState, n: number): void {
-    const L = this.limits!;
+  private checkPlan(s: GameState, n: number): void {
+    const P = toActOf(s) as Uid;
+    const { turnGraceMs } = this.limits!;
+    const { at, kind } = s.deadline!;
+    const head = { ...this.head, toAct: P };
+    const claimed = applyAction(s, P, CLAIM, { now: at, online: true });
+    const loses = kind === 'finalBlow' || (claimed.ok && (claimed.state.endReason === 'time' || claimed.state.endReason === 'afk'));
+    for (const viewer of [P, other(s, P)]) {
+      for (const abandonPending of [false, true]) {
+        const plan = planTurnDeadline({
+          viewer, limits: { turnGraceMs, maxSeq: LIMITS.maxSeq }, phase: 'playing', state: s, head, result: null, abandonPending,
+        });
+        const mine = viewer === P;
+        const due = plan?.autoClaimAt ?? null;
+        const spare = due === null ? -1 : due - at - (mine ? 0 : turnGraceMs);
+        if (abandonPending && mine && loses ? due !== null : !(spare >= 0 && spare <= (mine ? 0 : 5_000))) {
+          const who = `the client of the ${mine ? 'player who is asked' : 'waiting player'}${abandonPending ? ', whose opponent is gone,' : ''}`;
+          this.violate('plan', `${who} claims at ${String(due)}, the deadline is ${at} (${kind}${loses ? ', and the claim loses' : ''})`, n);
+        }
+      }
+    }
+  }
+
+  /** The same move, and claims in its stead, with other clocks: more often in a final-blow window, which few games have. */
+  private checkOtherClocks(prev: GameState, step: Step, next: GameState, n: number): void {
+    const { otherClocks } = this.stats;
+    // From the step's time alone, so that a shorter list of steps meets the same clocks.
+    const rand = seededRandom(Math.imul(step.at, 0x9e3779b1));
+    for (let i = 0; i < (prev.finalBlow ? 8 : 1); i++) {
+      const stood = deepFreeze(withOtherClocks(prev, this.limits!, rand));
+      otherClocks.states += 1;
+      for (const [id, detail] of whatIf(prev, step, next, stood, this.limits!, otherClocks, rand)) this.violate(id, detail, n);
+      this.checkPlan(stood, n);
+    }
+  }
+
+  /**
+   * What a claimed timeout counts as (§6.8), beside the time that it takes (clocks.ts): one more missed deadline of
+   * the player who was asked, when its kind is one and nobody loses by it, and none of the other player's.
+   */
+  private checkClaim(prev: GameState, step: Step, next: GameState, n: number): void {
     const P = toActOf(prev) as Uid;
     const W = other(prev, P);
-    const t = step.action.t;
-    if (t === 'claimTimeout') {
-      const kind = getPending(prev)!.kind;
-      const cut = this.lastAt + timerMs(kind, L) > this.windowAt + L.windowShownMs;
-      const due = COUNTS_TOWARD_AFK[kind] && !(cut && this.acted) ? 1 : 0;
-      const was = prev.timeouts?.[P] ?? 0;
-      const got = (next.timeouts?.[P] ?? 0) - was;
-      if (cut && step.at - this.lastAt < L.turnMs && step.by === W) this.stats.claims.windowOnly += 1;
-      if (cut && this.acted && COUNTS_TOWARD_AFK[kind]) this.stats.claims.freeByWindow += 1;
-      if (got !== due) {
-        this.violate('strikes', `${kind} timeout of ${P} claimed by ${step.by === P ? 'itself' : 'the waiting player'}: ${got} strike(s), the rule says ${due} (window cut ${cut}, acted ${this.acted})`, n);
-      }
-      if ((next.timeouts?.[W] ?? 0) !== (prev.timeouts?.[W] ?? 0)) this.violate('strikes', `a claim changed the claimer's strikes (${W})`, n);
-      const forfeit = due === 1 && was + 1 >= L.afkLimit && !(next.winner && next.endReason !== 'afk') && !next.finalBlow;
-      const afk = !prev.winner && next.endReason === 'afk';
-      if (forfeit !== afk || (afk && next.winner !== W)) {
-        this.violate('afk', `strikes ${was} → ${was + got}, limit ${L.afkLimit}: forfeit expected ${forfeit}, got ${afk ? `afk, winner ${next.winner}` : String(next.endReason ?? 'none')}`, n);
-      }
-    }
-    if (this.level === 'full' || t === 'claimTimeout') this.checkAlternatives(prev, n);
-
-    if (next.winner) return;
-    const Q = toActOf(next);
-    const d = next.deadline!;
-    const actedNow = this.acted || (step.by === P && !NOT_AN_ACT.has(t));
-    if (Q === P) {
-      if (d.windowAt !== this.windowAt) this.violate('window', `${P} is still to act, but the window moved from ${this.windowAt} to ${d.windowAt} on ${t}`, n);
-      this.acted = actedNow;
-    } else {
-      if (d.windowAt !== step.at) this.violate('window', `the turn went to ${Q} at ${step.at}, but its window starts at ${d.windowAt}`, n);
-      this.windowAt = step.at;
-      this.acted = false;
-    }
-    if ((d.acted === true) !== this.acted) this.violate('acted', `deadline.acted ${String(d.acted)}, the log says ${this.acted} (${t} by ${step.by})`, n);
-    if (d.since !== step.at) this.violate('window', `deadline since ${d.since}, the entry's time ${step.at}`, n);
-    const ws = Q === this.head.toAct ? this.head.ws : step.at;
-    if ((this.handedOver || Q !== this.head.toAct) && ws !== this.windowAt) this.violate('window', `head ws ${ws}, the engine's window ${this.windowAt}`, n);
+    const { kind } = getPending(prev)!;
+    const lost = next.endReason === 'time' || next.endReason === 'afk';
+    const due = COUNTS_AS_MISSED[kind] && !lost ? 1 : 0;
+    const got = (next.timeouts?.[P] ?? 0) - (prev.timeouts?.[P] ?? 0);
+    if (got !== due) this.violate('missed', `${kind} timeout of ${P} claimed by ${step.by === P ? 'itself' : 'the waiting player'}: ${got} missed deadline(s), the rule says ${due}`, n);
+    if ((next.timeouts?.[W] ?? 0) !== (prev.timeouts?.[W] ?? 0)) this.violate('missed', `a claim changed the count of the player who was not asked (${W})`, n);
   }
 
   /**
-   * "Both clients count the same strikes, whoever claims and whenever": the pending
-   * player's own claim at once, at its shown deadline and later, and the waiting
-   * player's as soon as the rules allow it and later, all give the same state. Each of
-   * these is a claim the engine must take.
+   * Whoever claims the wait of `prev`, and whenever, the same comes of it: the player's own claim at once, at their
+   * deadline and much later, and the waiting player's as soon as it counts and later. The same player loses by it,
+   * or the same answer is given for them, with the same missed deadlines and the same turn clocks and extra time;
+   * only how long the wait took differs. Each of these is a claim that the rules, the engine and the replay take,
+   * and a millisecond before it counts the waiting player's is not: the rules refuse it as soon as it says itself when it
+   * does. A concede counts at any moment of the wait, by either player, and says the same whenever it comes: only the
+   * clock of the player who is asked shows the moment.
    */
   private checkAlternatives(prev: GameState, n: number): void {
     const P = toActOf(prev) as Uid;
-    if (!P || !prev.deadline) return;
     const W = other(prev, P);
-    const due = this.waitingClaimAt();
-    const L = this.limits!;
-    const tries: Array<[Uid, number]> = [
-      [P, this.lastAt], [P, prev.deadline.at], [P, prev.deadline.at + L.turnMs], [W, due], [W, due + 2 * L.turnMs],
-    ];
-    const seen = new Map<string, string>();
-    for (const [who, now] of tries) {
-      const r = applyAction(prev, who, CLAIM, { now, online: true });
-      if (!r.ok) {
-        this.violate('claim', `${who === P ? 'the pending player\'s own' : 'the waiting player\'s'} claim at ${now} refused (rules allow it from ${due}): ${r.reason}`, n);
-        continue;
+    const due = this.waitingClaimAt(prev);
+    const late = 2 * this.limits!.turnClockMs;
+    const now = Math.max(this.lastAt, this.head.at);
+    const deadline = Math.max(now, prev.deadline!.at);
+    const outcome = (s: GameState) => {
+      const seen = s.endReason === 'concede' ? [W] : [P, W];
+      const clocks = seen.map(uid => { const { used, length, rope, quick, extra } = s.clocks![uid]; return [used, length, rope, quick, extra]; });
+      return `${s.winner ? `${s.winner} wins (${s.endReason})` : 'goes on'}, ${stateDigest(s)}, missed ${show(s.timeouts ?? {})}, clocks ${show(clocks)}`;
+    };
+    const compare = (action: GameAction, tries: ReadonlyArray<readonly [Uid, number]>) => {
+      const seen = new Map<string, string>();
+      for (const [who, at] of tries) {
+        const what = `${show(action)} by the ${who === P ? 'player who is asked' : 'waiting player'} ${at - now} ms after the last move`;
+        const r = applyAction(prev, who, action, { now: at, online: true });
+        if (!r.ok) this.violate('claim', `${what} (the deadline ${deadline - now}): the engine says ${r.reason}`, n);
+        else if (!this.rulesAllow(who, action, at, prev)) this.violate('claim', `${what} (the deadline ${deadline - now}): the rules refuse it`, n);
+        else if (!this.replayAllows(prev, who, action, at)) this.violate('claim', `${what} (the deadline ${deadline - now}): the replay refuses it`, n);
+        else seen.set(what, outcome(r.state));
       }
-      seen.set(`${who === P ? 'own' : 'waiting'}@${now - this.lastAt}`, `${stateDigest(r.state)} strikes ${show(r.state.timeouts ?? {})}`);
-    }
+      if (new Set(seen.values()).size > 1) this.violate('claim', `they differ: ${show(Object.fromEntries(seen))}`, n);
+    };
+    compare(CLAIM, [[P, now], [P, deadline], [P, deadline + late], [W, due], [W, due + late]]);
     this.stats.alternatives += 1;
-    if (new Set(seen.values()).size > 1) this.violate('strikes', `the claims differ: ${show(Object.fromEntries(seen))}`, n);
+    if (due - 1 >= now && this.rulesAllow(W, CLAIM, due - 1, prev) && this.replayAllows(prev, W, CLAIM, due - 1)) {
+      this.violate('claim', `the waiting player's claim counts ${due - 1 - now} ms after the last move already, the deadline is ${deadline - now}`, n);
+    }
+    const says = claimDue(prev, W, CLAIM, this.limits!);
+    if (says === undefined || !this.rulesAllow(W, CLAIM, due, prev, says) || (due - 1 >= now && this.rulesAllow(W, CLAIM, due - 1, prev, says))) {
+      this.violate('claim', `the waiting player's claim counts from ${due - now} ms after the last move on, and says ${String(says && says - now)} itself`, n);
+    }
+    if (n % 4 !== 0) return;
+    for (const who of [P, W]) compare({ t: 'concede' }, [[who, now], [who, deadline], [who, due + late]]);
+    this.stats.concedes += 1;
   }
 
-  /** Local games: a claimed timeout counts by its kind alone (no window), and never ends the game. */
-  private checkLocalStrikes(prev: GameState, step: Step, next: GameState, n: number): void {
+  /**
+   * Local games have no clocks: 30 s for each answer, from the last move of the player who is asked or the beginning
+   * of the wait, whichever is later. A claimed timeout counts by its kind alone, and nobody loses by it.
+   */
+  private checkLocal(prev: GameState, step: Step, next: GameState, n: number): void {
+    const before = getPending(prev)!;
+    const after = getPending(next);
+    const P = before.actors[0];
+    if (after) {
+      const again = step.by === P || step.action.t === 'claimTimeout' || after.kind !== before.kind || after.actors[0] !== P;
+      const at = again ? step.at + WILLOW_MS : prev.deadline!.at;
+      if (next.deadline?.at !== at) this.violate('deadline', `a local deadline at ${String(next.deadline?.at)}, the rule says ${at}`, n);
+    }
+    if (next.endReason === 'time' || next.endReason === 'afk') this.violate('loss', `a local game ended by ${next.endReason}`, n);
     if (step.action.t !== 'claimTimeout') return;
-    const pending = getPending(prev)!;
-    const P = pending.actors[0];
     const got = (next.timeouts?.[P] ?? 0) - (prev.timeouts?.[P] ?? 0);
-    const due = COUNTS_TOWARD_AFK[pending.kind] ? 1 : 0;
-    if (got !== due) this.violate('strikes', `local ${pending.kind} timeout: ${got} strike(s), expected ${due}`, n);
-    if (next.endReason === 'afk') this.violate('afk', 'a local game ended by AFK', n);
+    const due = COUNTS_AS_MISSED[before.kind] ? 1 : 0;
+    if (got !== due) this.violate('missed', `local ${before.kind} timeout: ${got} missed deadline(s), expected ${due}`, n);
   }
 
   /**

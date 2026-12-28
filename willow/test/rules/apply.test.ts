@@ -3,13 +3,17 @@
 // and only with the values that follow from it, whoever sends it.
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
+  CLAIM_WHYS,
+  HISTORY_WHYS,
   activePath,
   appliedPath,
   applyUpdate,
   claimPath,
+  headPath,
   historyPath,
   historyRowPath,
   leaderboardRowPath,
+  moveUpdate,
   okAndApplyUpdate,
   okPath,
   ratingPath,
@@ -24,7 +28,7 @@ import {
   type RatingRow,
 } from '../../src/net/contract';
 import { rankedBanPath } from '../../src/net/social-contract';
-import { DB_EMU, L, SKEW, TS, assertFails, assertSucceeds, newMid, openSuite, uid, upd, waitPast, type Db, type Suite } from './helpers';
+import { DB_EMU, L, SKEW, TS, assertFails, assertSucceeds, dig, fresh, newMid, openSuite, payload, uid, upd, waitPast, type Db, type Suite } from './helpers';
 import { CONFIG, SEASON, applyInputs, attempt, awayFromMidnight, byField, changed, endedMatch, rankedMatch, rated, today, withConfig, without, type ClaimSeed, type RankedMatch, type RankedSeed, type Rated } from './ranked-world';
 
 const FINAL = { age: L.disputeWindowMs + SKEW };
@@ -149,16 +153,20 @@ describe.skipIf(!DB_EMU)('the apply', () => {
       expect(await send(h.a, okAndApplyUpdate(await applyInputs(h, h.a), TS))).toBe('accepted');
     });
 
-    it('allowed at once after a forfeit or a concede; after game and afk only when the window is over', async () => {
+    it('allowed at once after a forfeit or a concede; after game, afk and time only when the window is over', async () => {
       for (const why of ['abandon', 'noreveal', 'noancient', 'concede'] as ClaimWhy[]) {
         const g = await endedMatch(s, { why });
         expect([why, await apply(g, g.a)]).toEqual([why, 'accepted']);
         expect((await s.get(historyRowPath(g.b.uid, g.mid))).why).toBe(why);
       }
-      const [x, y] = [await endedMatch(s, { why: 'afk' }), await endedMatch(s, { why: 'game' })];
-      for (const g of [x, y]) expect(await apply(g, g.a)).toBe('denied');
-      await waitPast((await s.get(`${claimPath(y.mid)}/at`)) as number, L.disputeWindowMs, 100);
-      for (const g of [x, y]) expect(await apply(g, g.a)).toBe('accepted');
+      const played: Array<[ClaimWhy, RankedMatch]> = [];
+      for (const why of ['afk', 'time', 'game'] as const) played.push([why, await endedMatch(s, { why })]);
+      for (const [why, g] of played) expect([why, await apply(g, g.a)]).toEqual([why, 'denied']);
+      await waitPast((await s.get(`${claimPath(played[2][1].mid)}/at`)) as number, L.disputeWindowMs, 100);
+      for (const [why, g] of played) {
+        expect([why, await apply(g, g.a)]).toEqual([why, 'accepted']);
+        for (const p of [g.a, g.b]) expect((await s.get(historyRowPath(p.uid, g.mid))).why).toBe(why);
+      }
     }, 15_000);
 
     it('denied: while the game goes on, after a void, after a dispute, after a ruling that lets the no contest stand, and for a casual match', async () => {
@@ -277,6 +285,19 @@ describe.skipIf(!DB_EMU)('the apply', () => {
       expect(await send(g.a, update)).toBe('accepted');
     }, 30_000);
 
+    it("denied: a history row with another reason than the claim's, for either player", async () => {
+      for (const why of CLAIM_WHYS) {
+        const g = await endedMatch(s, { why, ...FINAL });
+        const update = applyUpdate(await applyInputs(g, g.a), TS);
+        for (const p of [g.a, g.b]) {
+          const others = [...HISTORY_WHYS, 'timeout', ''].filter((x) => x !== why);
+          const says = await Promise.all(others.map((x) => send(g.a, changed(update, historyRowPath(p.uid, g.mid), { why: x }))));
+          expect([why, others.filter((_x, i) => says[i] !== 'denied')]).toEqual([why, []]);
+        }
+        expect([why, await send(g.a, update)]).toEqual([why, 'accepted']);
+      }
+    });
+
     it('denied: a third player drawn into it, whose rows would be right as well', async () => {
       const g = await endedMatch(s, FINAL);
       const c = await rated(s, 'carol'); // the same numbers as both players
@@ -391,6 +412,26 @@ describe.skipIf(!DB_EMU)('the apply', () => {
     expect([await apply(h, h.b), await apply(h, h.b, { banned: { a: true } })]).toEqual(['denied', 'accepted']);
   });
 
+  it("a game lost on time, from its last move to both histories: by the winner's claim, which the rules check, or by the loser's own", async () => {
+    const lost: RankedMatch[] = [];
+    for (const by of ['b', 'a'] as const) {
+      // The match has waited for a for longer than the game clock and the grace.
+      const g = await rankedMatch(s);
+      await s.patch({ [headPath(g.mid)]: { ...(await s.get(headPath(g.mid))), ...fresh(Date.now() - (L.gameClockMs + L.turnGraceMs + SKEW)) } });
+      const end = { mid: g.mid, seq: 1, by: g[by].uid, a: payload('claimTimeout'), h: dig('s1'), toAct: '', claim: { w: g.b.uid, why: 'time' as const } };
+      expect(await send(g[by], moveUpdate(end, TS, await s.get(`matches/${g.mid}`)))).toBe('accepted');
+      for (const p of [g.a, g.b]) expect(await apply(g, p)).toBe('denied');
+      lost.push(g);
+    }
+    await waitPast((await s.get(`${claimPath(lost[1].mid)}/at`)) as number, L.disputeWindowMs, 100);
+    for (const g of lost) {
+      expect(await apply(g, g.a)).toBe('accepted');
+      const { applied, a, b } = await rows(g);
+      expect([applied.w, a.history.w, b.history.w, a.history.why, b.history.why]).toEqual([g.b.uid, false, true, 'time', 'time']);
+      expect([a.rating.l - g.a.rating.l, b.rating.w - g.b.rating.w]).toEqual([1, 1]);
+    }
+  }, 15_000);
+
   it("history: a player's newest games in order, for anyone signed in; no row is changed, deleted or added by hand", async () => {
     const a = await rated(s, 'alice');
     const mids: string[] = [];
@@ -492,7 +533,7 @@ describe.skipIf(!DB_EMU)('the apply', () => {
       const a = pick(players);
       const b = pick(players.filter((p) => p !== a));
       const [ra, rb] = [await s.get(ratingPath(a.uid)), await s.get(ratingPath(b.uid))];
-      const g = await endedMatch(s, { a: { ...a, rating: ra }, b: { ...b, rating: rb }, w: pick(['a', 'b'] as const), by: pick(['a', 'b'] as const), why: pick(['game', 'afk', 'concede', 'abandon'] as const), ...FINAL });
+      const g = await endedMatch(s, { a: { ...a, rating: ra }, b: { ...b, rating: rb }, w: pick(['a', 'b'] as const), by: pick(['a', 'b'] as const), why: pick(['game', 'afk', 'time', 'concede', 'abandon'] as const), ...FINAL });
       const by = pick([g.a, g.b]);
       const update = applyUpdate(await applyInputs(g, by), TS);
       const paths = Object.keys(update).filter((p) => update[p] !== null);

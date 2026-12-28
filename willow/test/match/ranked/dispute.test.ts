@@ -42,7 +42,7 @@ describe('disputeMatch() in a ranked match', () => {
       `rk/pend/${A}`, `rk/pend/${B}`,
       `rk/pz/${A}/${B}`, `rk/pz/${B}/${A}`,
     ]);
-    expect(db.read(`matches/${MID}/result/dispute/${B}`)).toEqual({ seq: 9, why: 'claim', at: NOON });
+    expect(db.read(`matches/${MID}/result/dispute/${B}`)).toEqual({ seq: 9, why: 'claim', at: NOON, v: PROTOCOL_VERSION });
     expect(db.read(`rk/dz/${A}`)).toEqual({ n: 1, m: MID });
     expect(db.read(`rk/dz/${B}`)).toEqual({ n: 1, m: MID });
     expect(db.read(`rk/pz/${A}/${B}`)).toBe(MID);

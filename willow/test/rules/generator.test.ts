@@ -112,8 +112,7 @@ describe('rules generator', () => {
     expect(buildRulesText(TEST)).toContain(`% ${TEST_RINGS.lobby})`);
     const prod = buildRulesText();
     expect(prod).toContain(`% ${RINGS.lobby})`);
-    expect(prod).toContain(`>= ${LIMITS.turnMs}`);
-    expect(prod).toContain(`>= ${LIMITS.abandonMs}`);
+    for (const ms of [LIMITS.turnGraceMs, LIMITS.gameClockMs + LIMITS.turnGraceMs, LIMITS.abandonMs]) expect(prod).toMatch(new RegExp(`>= ${ms}\\b`));
     expect(prod).toContain(`<= ${LIMITS.maxSeq}`);
   });
 
@@ -152,7 +151,8 @@ describe('rules generator', () => {
   });
 
   it('refuses bad limits and rings, and a maxSeq that does not fit a 6-digit key', () => {
-    expect(() => buildRules({ limits: { ...LIMITS, turnMs: 0 } })).toThrow(/turnMs/);
+    expect(() => buildRules({ limits: { ...LIMITS, turnGraceMs: 0 } })).toThrow(/turnGraceMs/);
+    expect(() => buildRules({ limits: { ...LIMITS, gameClockMs: -1 } })).toThrow(/gameClockMs/);
     expect(() => buildRules({ limits: { ...LIMITS, abandonMs: 1.5 } })).toThrow(/abandonMs/);
     expect(() => buildRules({ limits: { ...LIMITS, maxSeq: 1_000_000 } })).toThrow(/6-digit/);
     expect(() => buildRules({ rings: { ...RINGS, dm: 0 } })).toThrow(/rings\.dm/);

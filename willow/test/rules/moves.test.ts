@@ -1,7 +1,7 @@
 // matches/{mid}/head and actions/{key} (CONTRACT.md §4.7, §4.8, §6.5, §6.8,
 // §6.9): the start marker, the write-once log with seq + 1 compare-and-set,
-// turn ownership, timeouts by server time, concede, abandon, and races. The
-// counters of the head (na, nb, ws) have their own suite: head-v2.test.ts.
+// turn ownership, timeouts by server time, concede, abandon, and races. In suites
+// of their own: the counters of the head (head-v2.test.ts) and its clocks (clocks.test.ts).
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { ActionType } from '../../src/game/actions/types';
 import { moveUpdate, pickUpdate, startUpdate } from '../../src/net/contract';
@@ -15,7 +15,9 @@ import {
   assertSucceeds,
   cast,
   dig,
+  fresh,
   key,
+  laterPick,
   logClaim,
   move,
   newMid,
@@ -48,13 +50,15 @@ describe.skipIf(!DB_EMU)('matches/{mid}/head + actions/{key}', () => {
     return moveUpdate({ mid: m, seq, by, a: payload(t), h: dig(`s${seq}`), toAct }, TS, before);
   };
   const head = (m: string) => s.get(`matches/${m}/head`);
+  /** The start marker as a client writes it when the picks are there: the first wait began with the later one. */
+  const start = async (m: string, by: string, toAct: string, h = dig('start')) => startUpdate(m, by, toAct, h, TS, await laterPick(s, m));
   /** The start marker's place in the log, which no action takes: the contract's actionKey refuses it. */
   const ZERO = 's000000';
 
   describe('start marker (head seq 0)', () => {
     it('allowed: either player, once both picks exist, through the contract startUpdate', async () => {
       const { a, b, m } = await match('picked');
-      await assertSucceeds(upd(s.as(b), startUpdate(m, b, a, dig('start'), TS)));
+      await assertSucceeds(upd(s.as(b), await start(m, b, a)));
       expect(await head(m)).toMatchObject({ seq: 0, by: b, toAct: a, h: dig('start') });
     });
 
@@ -69,32 +73,36 @@ describe.skipIf(!DB_EMU)('matches/{mid}/head + actions/{key}', () => {
 
     it('denied: before both picks exist (one pick, or none)', async () => {
       const { a, b, m } = await match('revealed');
-      await assertFails(upd(s.as(a), startUpdate(m, a, a, dig('start'), TS)));
+      const refused = async (g: { a: string; b: string; m: string }) => {
+        for (const by of [g.a, g.b]) {
+          await assertFails(upd(s.as(by), startUpdate(g.m, by, g.a, dig('start'), TS)));
+          await assertFails(upd(s.as(by), await start(g.m, by, g.a))); // since the only pick
+        }
+        expect(await head(g.m)).toBeNull();
+      };
+      await refused({ a, b, m });
       await assertSucceeds(upd(s.as(a), pickUpdate(m, a, 'misty_isle', TS)));
-      await assertFails(upd(s.as(a), startUpdate(m, a, a, dig('start'), TS)));
-      await assertFails(upd(s.as(b), startUpdate(m, b, a, dig('start'), TS)));
-      expect(await head(m)).toBeNull();
+      await refused({ a, b, m });
       // Only b's pick exists.
       const g = await match('revealed');
       await assertSucceeds(upd(s.as(g.b), pickUpdate(g.m, g.b, ANC_B, TS)));
-      await assertFails(upd(s.as(g.a), startUpdate(g.m, g.a, g.a, dig('start'), TS)));
-      await assertFails(upd(s.as(g.b), startUpdate(g.m, g.b, g.a, dig('start'), TS)));
-      expect(await head(g.m)).toBeNull();
+      await refused(g);
     });
 
     it('denied: an action logged with the start marker (at seq 0)', async () => {
       const { a, m } = await match('picked');
       const zero = { by: 'a', a: payload('passPriority'), at: TS, h: dig('start') };
-      await assertFails(upd(s.as(a), { ...startUpdate(m, a, a, dig('start'), TS), [`matches/${m}/actions/${ZERO}`]: zero }));
+      await assertFails(upd(s.as(a), { ...(await start(m, a, a)), [`matches/${m}/actions/${ZERO}`]: zero }));
       expect(await head(m)).toBeNull();
       expect(await s.get(`matches/${m}/actions`)).toBeNull();
-      await assertSucceeds(upd(s.as(a), startUpdate(m, a, a, dig('start'), TS)));
+      await assertSucceeds(upd(s.as(a), await start(m, a, a)));
     });
 
     it("denied: seq not 0, toAct '' or an outsider, by another player, a client clock, a bad digest, extra fields", async () => {
       const { a, b, c, m } = await match('picked');
+      const clocks = fresh((await laterPick(s, m))!);
       const h0 = (o: Record<string, unknown>) =>
-        s.as(a).ref(`matches/${m}/head`).set({ seq: 0, by: a, at: TS, toAct: a, h: dig('start'), na: 0, nb: 0, ws: TS, ...o });
+        s.as(a).ref(`matches/${m}/head`).set({ seq: 0, by: a, at: TS, toAct: a, h: dig('start'), na: 0, nb: 0, ...clocks, ...o });
       await assertFails(h0({ seq: 1 }));
       await assertFails(h0({ seq: -1 }));
       await assertFails(h0({ seq: '0' }));
@@ -108,19 +116,17 @@ describe.skipIf(!DB_EMU)('matches/{mid}/head + actions/{key}', () => {
       await assertFails(h0({ h: 'h'.repeat(17) }));
       await assertFails(h0({ x: 1 }));
       await assertFails(h0({ h: null }));
-      await assertFails(upd(s.as(c), startUpdate(m, c, a, dig('start'), TS)));
-      await assertFails(upd(s.anon(), startUpdate(m, a, a, dig('start'), TS)));
+      await assertFails(upd(s.as(c), await start(m, c, a)));
+      await assertFails(upd(s.anon(), await start(m, a, a)));
       await assertSucceeds(h0({}));
     });
 
     it('denied: a second start marker (the first one wins)', async () => {
       const { a, b, m } = await match('picked');
-      const results = await Promise.allSettled([
-        upd(s.as(a), startUpdate(m, a, a, dig('start'), TS)),
-        upd(s.as(b), startUpdate(m, b, a, dig('start'), TS)),
-      ]);
+      const [one, two] = [await start(m, a, a), await start(m, b, a)];
+      const results = await Promise.allSettled([upd(s.as(a), one), upd(s.as(b), two)]);
       expect(results.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
-      await assertFails(upd(s.as(b), startUpdate(m, b, b, dig('again'), TS)));
+      await assertFails(upd(s.as(b), await start(m, b, b, dig('again'))));
     });
   });
 
@@ -271,7 +277,7 @@ describe.skipIf(!DB_EMU)('matches/{mid}/head + actions/{key}', () => {
       const { a, b, m } = await match('started');
       const at = Date.now();
       await s.patch({
-        [`matches/${m}/head`]: { seq: L.maxSeq - 1, by: b, at, toAct: a, h: 'hx', na: 10, nb: 10, ws: at },
+        [`matches/${m}/head`]: { seq: L.maxSeq - 1, by: b, at, toAct: a, h: 'hx', na: 10, nb: 10, ...fresh(at) },
         [`matches/${m}/actions/${key(L.maxSeq - 1)}`]: { by: 'b', a: payload('endTurn'), at, h: 'hx' },
       });
       await assertSucceeds(upd(s.as(a), await step(m, L.maxSeq, a, b)));
@@ -291,7 +297,7 @@ describe.skipIf(!DB_EMU)('matches/{mid}/head + actions/{key}', () => {
     });
 
     it("race: the pending player's move and the waiting player's timeout claim; exactly one wins", async () => {
-      const { a, b, m } = await match('started', { at: { started: Date.now() - (L.turnMs + SKEW) } });
+      const { a, b, m } = await match('started', { at: { started: Date.now() - (L.turnGraceMs + SKEW) } });
       const [own, timeout] = [await step(m, 1, a, b), await step(m, 1, b, a, 'claimTimeout')];
       const results = await Promise.allSettled([upd(s.as(a), own), upd(s.as(b), timeout)]);
       expect(results.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
@@ -320,28 +326,28 @@ describe.skipIf(!DB_EMU)('matches/{mid}/head + actions/{key}', () => {
       await assertSucceeds(upd(s.as(a), await step(m, 1, a, b, 'claimTimeout')));
     });
 
-    it('denied before turnMs, allowed after it (head.at seeded in the past)', async () => {
-      const early = await match('started', { at: { started: Date.now() - (L.turnMs - SKEW) } });
+    it('denied before turnGraceMs, allowed after it (head.at seeded in the past)', async () => {
+      const early = await match('started', { at: { started: Date.now() - (L.turnGraceMs - SKEW) } });
       await assertFails(upd(s.as(early.b), await step(early.m, 1, early.b, early.a, 'claimTimeout')));
-      const late = await match('started', { at: { started: Date.now() - (L.turnMs + SKEW) } });
+      const late = await match('started', { at: { started: Date.now() - (L.turnGraceMs + SKEW) } });
       await assertSucceeds(upd(s.as(late.b), await step(late.m, 1, late.b, late.a, 'claimTimeout')));
     });
 
-    it('denied after turnMs: anything but claimTimeout from the waiting player', async () => {
-      const { a, b, m } = await match('started', { at: { started: Date.now() - (L.turnMs + SKEW) } });
+    it('denied after turnGraceMs: anything but claimTimeout from the waiting player', async () => {
+      const { a, b, m } = await match('started', { at: { started: Date.now() - (L.turnGraceMs + SKEW) } });
       for (const t of ['passPriority', 'endTurn', 'advancePhase', 'claimAbandon'] as const) {
         await assertFails(upd(s.as(b), await step(m, 1, b, a, t)));
       }
     });
 
-    it('server time: the waiting player waits turnMs from the head written by the last move', async () => {
+    it('server time: the waiting player waits turnGraceMs from the head written by the last move', async () => {
       const { a, b, m } = await match('started');
       await assertSucceeds(upd(s.as(a), await step(m, 1, a, b)));
       const at = (await head(m)).at as number;
       await assertFails(upd(s.as(a), await step(m, 2, a, b, 'claimTimeout')));
-      await sleep(Math.max(0, at + L.turnMs - SKEW - Date.now()));
-      await assertFails(upd(s.as(a), await step(m, 2, a, b, 'claimTimeout'))); // about 1 s early
-      await waitPast(at, L.turnMs);
+      await sleep(Math.max(0, at + L.turnGraceMs - 400 - Date.now()));
+      await assertFails(upd(s.as(a), await step(m, 2, a, b, 'claimTimeout'))); // about 0.4 s early
+      await waitPast(at, L.turnGraceMs);
       await assertSucceeds(upd(s.as(a), await step(m, 2, a, b, 'claimTimeout')));
     }, 15_000);
   });

@@ -4,7 +4,7 @@
 // The rows of matches, the lobby and the casual queue; the chats, the apply and
 // the other rows have the same attack in their own suites.
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { pairUpdate } from '../../src/net/contract';
+import { pairUpdate, resultDispute } from '../../src/net/contract';
 import { DB_EMU, TS, V, cast, dig, hex64, key, logClaim, move, newMid, openSuite, seedMatch, upd, type Stage, type Suite } from './helpers';
 
 type Update = Record<string, any>;
@@ -117,7 +117,7 @@ describe.skipIf(!DB_EMU)('rows written field by field', () => {
         await x.seed();
         await upd(s.as(x.a), move(x.m, 1, x.a, '', { t: 'lastBreath', claim: logClaim(x.a, 'game', x.a, 1, dig('s1')) }));
       };
-      await check('dispute', x.b, x.a, row, { [row]: { seq: 1, why: 'claim', at: TS } }, seed);
+      await check('dispute', x.b, x.a, row, { [row]: resultDispute({ seq: 1, why: 'claim' }, TS) }, seed);
     }
     {
       const { a, b } = cast();

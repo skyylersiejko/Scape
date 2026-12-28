@@ -25,7 +25,7 @@ import { applyConfigOf, readConfig } from '../../net/config';
 import {
   DIGEST_RE, DISPUTE_DETAIL_MAX_LEN, DISPUTE_UA_MAX_LEN, LIMITS, PROTOCOL_VERSION, activePath, applyUpdate, configPath,
   disputeDiagnosticsPath, disputePath, disputeRecordUpdate, finalAt, isDisputed, isMatchId, isRankedMeta, isUid,
-  matchOutcome, okAndApplyUpdate, okPath, otherPlayer, profilePath, rankedDisputeUpdate, ratingPath, rkPairPath,
+  matchOutcome, okAndApplyUpdate, okPath, otherPlayer, profilePath, rankedDisputeUpdate, ratingPath, resultDispute, rkPairPath,
   rkPendPath, utcDay, walletPath,
   type ApplyInputs, type DisputeDiagnostics, type DisputeWhy, type Limits, type MatchId, type MatchMeta,
   type MatchResult, type PairRow, type RankedMeta, type RatingRow, type RulingInput, type Seats, type WalletRow,
@@ -565,8 +565,7 @@ async function rankedDispute(client: FirebaseClient, input: DisputeInput, o: Ran
 async function casualDispute(client: FirebaseClient, input: DisputeInput, o: RankedSettings): Promise<DisputeAnswer> {
   const { mid } = input;
   const db = client.sdk.database;
-  const dispute = { seq: input.seq, why: input.why, at: db.serverTimestamp() };
-  if (!(await send(client, mid, { [disputePath(mid, o.uid)]: dispute }))) {
+  if (!(await send(client, mid, { [disputePath(mid, o.uid)]: resultDispute(input, db.serverTimestamp()) }))) {
     const result = (await readMatch(client, mid).catch(() => ({ result: null }))).result;
     return result?.dispute?.[o.uid] ? 'already' : 'too-late';
   }

@@ -5,7 +5,7 @@ import type { GameState } from '../../../src/types';
 import type { GameAction, Uid } from '../../../src/game/actions/types';
 import { applyAction } from '../../../src/game/reducer';
 import {
-  TEST_LIMITS, type Limits, type MatchHead, type MatchPresenceValue, type MatchResult,
+  TEST_LIMITS, headAfter, type Limits, type MatchHead, type MatchPresenceValue, type MatchResult,
 } from '../../../src/net/contract';
 import { buildStartState } from '../../../src/match/online/replay';
 import { stateDigest, toActOf, whyOf } from '../../../src/match/online/moves';
@@ -43,12 +43,12 @@ export function play(state: GameState, actor: Uid, action: GameAction, now: numb
   return r.state;
 }
 
-/** The head a writer would put on `state` at seq `seq`, server time `at`, as if its turn window started with it. */
+/** The head a writer would put on `state` at seq `seq`, server time `at`, as if nobody had been asked before it. */
 export function headOf(state: GameState, seq: number, at: number, by: Uid = A): MatchHead {
-  return { seq, by, at, toAct: toActOf(state), h: stateDigest(state), na: 0, nb: 0, ws: at };
+  return { seq, by, at, toAct: toActOf(state), h: stateDigest(state), na: 0, nb: 0, ws: at, pw: at, ta: 0, tb: 0 };
 }
 
-/** What the turn deadline's watcher has worked out for `session`, with the abandon watcher beside it. The screen gets two fields of it. */
+/** What the turn deadline's watcher works out for `session`, with the abandon watcher beside it. */
 export function turnPlan(session: Omit<ResilienceSession, 'submit' | 'onChange'>): TurnDeadlinePlan | null {
   const { limits, phase, isConnected: connected } = session;
   const now = { limits, phase, head: session.head(), result: session.result() };
@@ -213,10 +213,9 @@ export class AutoSession extends FakeSession {
     const seq = this.seq() + 1;
     const winner = r.state.winner ?? null;
     this.landed.push({ t: action.t, seq, at: now, timeouts: r.state.timeouts?.[this.viewerUid] ?? 0, winner });
-    // As the rules keep it: the turn window goes on while the same player is to act.
-    const before = this.head();
-    const head = headOf(r.state, seq, now, this.viewerUid);
-    this.tip(r.state, seq, before?.toAct === head.toAct ? { ...head, ws: before.ws } : head);
+    // The head as the rules want it: it counts on from the one before.
+    const move = { seq, by: this.viewerUid, toAct: toActOf(r.state), h: stateDigest(r.state) };
+    this.tip(r.state, seq, headAfter({ meta: { a: state.player1, b: state.player2 }, head: this.head()! }, move, now));
     const why = whyOf(r.state);
     if (winner && why) this.setResult({ claim: { w: winner, why, by: this.viewerUid, at: now, seq } });
     return OK(seq, r.state);

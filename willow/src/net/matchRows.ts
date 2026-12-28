@@ -14,7 +14,7 @@ export function metaOf(v: unknown): MatchMeta | null {
 
 /** matches/{mid}/head, or null for anything else. */
 export function headOf(v: unknown): MatchHead | null {
-  return numbersAt(v, ['seq', 'at', 'na', 'nb', 'ws']) && ['by', 'toAct', 'h'].every((key) => textAt(v, key) !== null) ? (v as MatchHead) : null;
+  return numbersAt(v, ['seq', 'at', 'na', 'nb', 'ws', 'pw', 'ta', 'tb']) && ['by', 'toAct', 'h'].every((key) => textAt(v, key) !== null) ? (v as MatchHead) : null;
 }
 
 /**

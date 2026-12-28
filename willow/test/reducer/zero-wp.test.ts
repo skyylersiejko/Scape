@@ -21,6 +21,7 @@ import { describe, expect, it } from 'vitest';
 import type { GameState, StackEntry } from '../../src/types';
 import type { ApplyCtx, GameAction } from '../../src/game/actions/types';
 import type { GameEvent } from '../../src/game/events';
+import { ADDED } from '../../src/game/clock';
 import { CARD_DEFS } from '../../src/game/constants';
 import { canonicalJson, digest } from '../../src/game/digest';
 import { getPlayerState } from '../../src/game/engine';
@@ -28,16 +29,16 @@ import {
   FINAL_BLOW_HARVEST_BELOW_1, FINAL_BLOW_NO_RESPONSE, FINAL_BLOW_ONLY, FINAL_BLOW_RACE_ONLY,
   canFinalBlow, cheapestBlows, finalBlowPlan, stackDamageTo, type BlowOptions, type FinalBlowPlan,
 } from '../../src/game/finalBlow';
-import { computeDeadline, getPending } from '../../src/game/pending';
+import { getPending } from '../../src/game/pending';
 import { applyAction } from '../../src/game/reducer';
 import { prepareMove, stateDigest, toActOf } from '../../src/match/online/moves';
 import { replay } from '../../src/match/online/replay';
-import type { MatchHead, MoveWrite, ResultClaim } from '../../src/net/contract';
-import { seatOf } from '../lib/log';
+import type { MoveWrite, ResultClaim } from '../../src/net/contract';
+import { headOfLog, seatOf } from '../lib/log';
 import { playsOf, resolveAll, resolveTop } from '../lib/stack';
 import {
-  ONLINE_CFG, P1, P2, STRANGER, T0, accepted, card, cid, combatState, deepFreeze, local, online, other, patchPlayer, rejected, run,
-  turnState, withStack,
+  P1, P2, STRANGER, T0, accepted, card, cid, combatState, deepFreeze, local, online, other, patchPlayer, rejected, run,
+  turnState, waiting, withStack,
 } from './fixtures';
 
 // ─── Positions ──────────────────────────────────────────────────────────────
@@ -384,6 +385,9 @@ function expectWindow(s: GameState, striker: string, both: boolean): void {
   expect(getPending(s)).toEqual({ kind: 'finalBlow', actors: [striker] });
 }
 
+/** The game waits from T0 on; online with both players' clocks new. */
+const begun = (s: GameState, ctx: ApplyCtx): GameState => (ctx.online ? waiting(s) : s);
+
 /**
  * On `turn`'s turn the opponent, at `casterWp` WP, Ignites `striker` (at 2 WP) and both
  * pass: `striker` hits zero. It can strike: three untapped landscapes and three Ignites in
@@ -392,10 +396,13 @@ function expectWindow(s: GameState, striker: string, both: boolean): void {
 function struck(striker: string, turn: string, ctx: ApplyCtx, casterWp = 3): GameState {
   const caster = other(striker);
   let s = patchPlayer(patchPlayer(turnState(turn, caster), striker, { willPower: 2 }), caster, { willPower: casterWp });
-  s = step(s, caster, cast(cid(caster, 'ign1'), 'opponent'), ctx);
+  s = step(begun(s, ctx), caster, cast(cid(caster, 'ign1'), 'opponent'), ctx);
   s = step(s, caster, PASS, ctx);
   return step(s, striker, PASS, ctx);
 }
+
+/** When a window that opened at T0 runs out: against Willow after 30 s; online after 2 s and the 61 s of the turn player, or the 45 s of the other one. */
+const windowEnd = (ctx: ApplyCtx, striker: string, turn: string): number => T0 + (!ctx.online ? 30_000 : (striker === turn ? 63_000 : 47_000) + ADDED.blow * 1_000);
 
 /** In its window, `striker` harvests `land` (l1), Ignites the opponent with `ignite` (ign2) and passes: the opponent holds priority. */
 function strikeAndPass(
@@ -411,7 +418,7 @@ function unblocked(attacker: string, attackerWp: number, defenderWp: number, ctx
   const defender = other(attacker);
   let s = combatState(attacker, 'blocks', defender);
   s = patchPlayer(patchPlayer(s, attacker, { willPower: attackerWp }), defender, { willPower: defenderWp });
-  s = step(s, defender, { t: 'finishBlocks' }, ctx);
+  s = step(begun(s, ctx), defender, { t: 'finishBlocks' }, ctx);
   expect([s.pendingDamageChoice, getPending(s)]).toEqual([true, { kind: 'damageChoice', actors: [attacker] }]);
   return s;
 }
@@ -519,7 +526,9 @@ describe.each(MODES)('the zero rule and FINAL BLOW (%s)', (_mode, mk) => {
     const s = struck(striker, turn, mk());
     expectWindow(s, striker, false);
     expect([wp(s, striker), wp(s, caster), lastLog(s)]).toEqual([0, 2, windowLine(striker)]);
-    expect(s.deadline).toEqual({ actors: [striker], kind: 'finalBlow', at: T0 + 30_000 });
+    expect(s.deadline).toEqual({
+      actors: [striker], kind: 'finalBlow', at: windowEnd(mk(), striker, turn), ...(mk().online && { since: T0, from: T0 + 2_000 }),
+    });
     const answers: GameAction[] = [
       harvest(cid(caster, 'l1')), { t: 'ritualAdd', cardId: cid(caster, 'l1') }, { t: 'useAncient' },
       cast(cid(caster, 'ign2'), 'opponent'), PASS, { t: 'advancePhase' }, { t: 'endTurn' },
@@ -573,8 +582,9 @@ describe.each(MODES)('the zero rule and FINAL BLOW (%s)', (_mode, mk) => {
       { k: 'log', lines: [`${caster} WINS!`] },
       { k: 'gameOver', winner: caster, why: 'life' },
     ]);
-    expect(refusal(s, caster, { t: 'claimTimeout' }, mk(T0 + 29_999))).toBe('the deadline has not passed');
-    const timedOut = stepWith(s, caster, { t: 'claimTimeout' }, mk(T0 + 30_000));
+    const end = windowEnd(mk(), striker, turn);
+    expect(refusal(s, caster, { t: 'claimTimeout' }, mk(end - 1))).toBe('the deadline has not passed');
+    const timedOut = stepWith(s, caster, { t: 'claimTimeout' }, mk(end));
     expect([timedOut.state.winner, timedOut.state.endReason, timedOut.state.finalBlow]).toEqual([caster, 'life', undefined]);
     expect(timedOut.events).toEqual([
       { k: 'log', lines: [`${caster} WINS!`] },
@@ -672,7 +682,7 @@ describe.each(MODES)('the zero rule and FINAL BLOW (%s)', (_mode, mk) => {
     expect(s.pendingDamageChoice).toBeUndefined();
     const declined = step(s, defender, PASS, mk());
     expect([declined.winner, declined.endReason]).toEqual([attacker, 'life']);
-    const { state, events } = stepWith(s, attacker, { t: 'claimTimeout' }, mk(T0 + 30_000));
+    const { state, events } = stepWith(s, attacker, { t: 'claimTimeout' }, mk(windowEnd(mk(), defender, attacker)));
     expect([state.winner, state.endReason]).toEqual([attacker, 'life']);
     expect(events.filter(e => e.k === 'timeout')).toEqual([{ k: 'timeout', uid: defender, kind: 'finalBlow' }]);
   });
@@ -897,7 +907,7 @@ describe.each(ONE_PLAYERS)("test 16 (%s): a window opened in the %s step, which 
 describe('test 13 (online): a match log through a window', () => {
   it.each(CASES)("%s's window on %s's turn: a replay gives every digest, toAct follows the window, only the deciding move claims", (striker, turn) => {
     const caster = other(striker);
-    const start = deepFreeze(patchPlayer(patchPlayer(turnState(turn, caster), striker, { willPower: 2 }), caster, { willPower: 3 }));
+    const start = deepFreeze(waiting(patchPlayer(patchPlayer(turnState(turn, caster), striker, { willPower: 2 }), caster, { willPower: 3 })));
     const moves: Array<[string, GameAction]> = [
       [caster, cast(cid(caster, 'ign1'), 'opponent')],
       [caster, PASS],
@@ -920,41 +930,64 @@ describe('test 13 (online): a match log through a window', () => {
 
     const log = writes.map((w, i): [number, unknown] => [w.seq, { by: seatOf(P1, w.by), a: w.a, at: T0 + i + 1, h: w.h }]);
     const tip = writes[writes.length - 1];
-    const head: MatchHead = { seq: tip.seq, by: tip.by, at: T0 + tip.seq, toAct: tip.toAct, h: tip.h, na: 0, nb: 0, ws: T0 };
+    const head = headOfLog(start, writes, seq => T0 + seq);
     const claim: ResultClaim = { w: striker, why: 'game', by: tip.by, at: T0 + tip.seq, seq: tip.seq, h: tip.h };
-    const replayed = replay(start, log, { startAt: T0, head, claim });
+    const replayed = replay(start, log, { head, claim });
     expect(replayed.finding).toBeNull();
     expect([replayed.ok, replayed.seq]).toEqual([true, moves.length]);
     expect(replayed.digests).toEqual([stateDigest(start), ...writes.map(w => w.h)]);
     expect(replayed.state).toEqual(s);
     expect([s.winner, s.endReason]).toEqual([striker, 'finalBlow']);
-    expect(replay(start, log, { startAt: T0, head, claim: { ...claim, w: caster } }).finding?.why).toBe('claim');
+    expect(replay(start, log, { head, claim: { ...claim, w: caster } }).finding?.why).toBe('claim');
   });
 });
 
-describe('R4 (online): the AFK forfeit leaves a window to decide the game', () => {
-  it.each(CASES)("%s, timed out twice, hits zero on %s's turn through its third timeout: no AFK forfeit; its window decides", (striker, turn) => {
+describe('R4 (online): a player who gave no answer for 150 s has lost, but not in a window: that decides the game', () => {
+  /** The caster's Ignite is on the stack and the caster has passed. The striker holds priority, and gave no answer for `idle` ms of being asked before. */
+  function idling(striker: string, turn: string, idle: number): GameState {
     const caster = other(striker);
-    // The caster's Ignite is on the stack and the caster has passed; the striker holds priority and idles.
-    let s = patchPlayer(patchPlayer(turnState(turn, caster), striker, { willPower: 2 }), caster, { willPower: 3 });
-    s = withStack(s, caster, striker);
-    s = { ...s, cfg: ONLINE_CFG, timeouts: { [striker]: 2 }, passedBy: caster };
-    s = deepFreeze({ ...s, deadline: computeDeadline(s, { now: T0, online: true }) });
-    const opened = stepWith(s, caster, { t: 'claimTimeout' }, online(T0 + 30_000));
-    expect(opened.state.timeouts?.[striker]).toBe(3);
+    const s = patchPlayer(patchPlayer(turnState(turn, caster), striker, { willPower: 2 }), caster, { willPower: 3 });
+    return deepFreeze(waiting({ ...withStack(s, caster, striker), passedBy: caster }, T0, { [striker]: { idle } }));
+  }
+  /** What the striker's clock has when it is new. */
+  const clock = (striker: string, turn: string) => (striker === turn ? 61_000 : 45_000);
+
+  it.each(CASES)("%s's clock runs out 1 ms before that on %s's turn, and the pass made for it hits it to zero: its window decides, and has a time of its own", (striker, turn) => {
+    const caster = other(striker);
+    const s = idling(striker, turn, 149_999 - clock(striker, turn));
+    const end = T0 + 2_000 + clock(striker, turn);
+    const opened = stepWith(s, caster, { t: 'claimTimeout' }, online(end));
+    expect(opened.state.timeouts).toEqual({ [striker]: 1 });
     expectWindow(opened.state, striker, false);
     expect(opened.events.filter(e => e.k !== 'log')).toEqual([{ k: 'timeout', uid: striker, kind: 'stack' }]);
-    const ended = stepWith(opened.state, caster, { t: 'claimTimeout' }, online(T0 + 60_000));
+    const late = end + ADDED.blow * 1_000;
+    expect(opened.state.deadline).toMatchObject({ kind: 'finalBlow', at: late });
+    const ended = stepWith(opened.state, caster, { t: 'claimTimeout' }, online(late));
     expect([ended.state.winner, ended.state.endReason]).toEqual([caster, 'life']);
     expect(gameOvers(ended.events)).toEqual([{ k: 'gameOver', winner: caster, why: 'life' }]);
+  });
+
+  it.each(CASES)("%s's window on %s's turn: however long it gave no answer, its time there ends it by life", (striker, turn) => {
+    const caster = other(striker);
+    const s = deepFreeze(waiting(struck(striker, turn, online()), T0, { [striker]: { idle: 600_000 } }));
+    const { state, events } = stepWith(s, caster, { t: 'claimTimeout' }, online(windowEnd(online(), striker, turn)));
+    expect([state.winner, state.endReason]).toEqual([caster, 'life']);
+    expect(gameOvers(events)).toEqual([{ k: 'gameOver', winner: caster, why: 'life' }]);
+  });
+
+  it.each(CASES)("%s has the 150 s full on %s's turn before any window is open: it loses at once, and nothing resolves", (striker, turn) => {
+    const caster = other(striker);
+    const s = idling(striker, turn, 150_000 - clock(striker, turn));
+    const { state, events } = stepWith(s, caster, { t: 'claimTimeout' }, online(s.deadline!.at));
+    expect([state.winner, state.endReason, state.finalBlow, wp(state, striker), state.stack.length]).toEqual([caster, 'afk', undefined, 2, 1]);
+    expect(events).toEqual([{ k: 'timeout', uid: striker, kind: 'stack' }, { k: 'gameOver', winner: caster, why: 'afk' }]);
   });
 });
 
 // Timeouts inside a window, and a timeout default that opens one (review of 584d49ab).
 // Inside a window the stack waits are ordinary 'stack' waits: the waiting player's claim
 // passes for the idle one, and the pass that resolves the window's stack decides it. The
-// last pass before the combat damage deals it, also as a default, and can open a window,
-// which the AFK forfeit leaves alone (R4).
+// last pass before the combat damage deals it, also as a default, and can open a window.
 describe('timeouts in and into a window (online)', () => {
   it.each(CASES)("%s's window on %s's turn: the striker idles over its blow, then the opponent over the striker's pass; each claim passes for the idle player, and the last one decides the window", (striker, turn) => {
     const caster = other(striker);
@@ -973,34 +1006,34 @@ describe('timeouts in and into a window (online)', () => {
     expect([r.write.toAct, r.write.claim]).toEqual(['', { w: striker, why: 'game' }]);
   });
 
-  it.each(SEATS)("%s, attacking with two timeouts, idles at the damage choice: the defender's claim chooses and deals nothing, so no window opens and the third timeout forfeits the game", (attacker) => {
+  it.each(SEATS)("%s, attacking, idles at the damage choice until it gave no answer for 150 s: the defender's claim takes the game, with nothing chosen and no damage dealt", (attacker) => {
     const defender = other(attacker);
-    const s = deepFreeze({ ...unblocked(attacker, 3, 2, online()), cfg: ONLINE_CFG, timeouts: { [attacker]: 2 } });
-    const { state, events } = stepWith(s, defender, { t: 'claimTimeout' }, online(s.deadline!.at));
-    expect([wp(state, defender), state.damageMode, state.pendingDamageChoice, state.finalBlow]).toEqual([2, 'additive', undefined, undefined]);
-    expect([state.timeouts?.[attacker], state.winner, state.endReason]).toEqual([3, defender, 'afk']);
-    expect(events.filter(e => e.k !== 'log'))
-      .toEqual([{ k: 'timeout', uid: attacker, kind: 'damageChoice' }, { k: 'gameOver', winner: defender, why: 'afk' }]);
+    const s = deepFreeze(waiting(unblocked(attacker, 3, 2, online()), T0, { [attacker]: { idle: 89_000 } }));
+    const { state, events } = stepWith(s, defender, { t: 'claimTimeout' }, online(T0 + 63_000));
+    expect([wp(state, defender), state.damageMode, state.finalBlow, state.winner, state.endReason]).toEqual([2, undefined, undefined, defender, 'afk']);
+    expect(events).toEqual([{ k: 'timeout', uid: attacker, kind: 'damageChoice' }, { k: 'gameOver', winner: defender, why: 'afk' }]);
   });
 
   it.each(SEATS)("%s, attacking, idles at the damage choice, then twice before the damage, for the defender's Ancient begins a new round of passes: the third claim deals the damage, which opens the defender's window and forfeits nothing; the defender's own claim declines", (attacker) => {
     const defender = other(attacker);
     let s = patchPlayer(unblocked(attacker, 3, 2, online()), defender, { ancient: card(cid(defender, 'anc'), 'nest_of_swarm') });
-    s = deepFreeze({ ...s, cfg: ONLINE_CFG });
+    s = deepFreeze(s);
     for (const count of [1, 2]) {
-      s = step(s, defender, { t: 'claimTimeout' }, online(s.deadline!.at));
+      // The attacker's whole clock goes with the first claim. What comes after it is claimed at once.
+      expect(s.deadline!.at).toBe(T0 + 63_000);
+      s = step(s, defender, { t: 'claimTimeout' }, online(T0 + 63_000));
       expect([s.timeouts?.[attacker], wp(s, defender), s.winner]).toEqual([count, 2, undefined]);
     }
-    s = step(step(s, defender, { t: 'useAncient' }, online()), defender, PASS, online());
-    expect(getPending(s)).toEqual({ kind: 'predamage', actors: [attacker] });
-    const opened = stepWith(s, defender, { t: 'claimTimeout' }, online(s.deadline!.at));
+    s = step(step(s, defender, { t: 'useAncient' }, online(T0 + 64_000)), defender, PASS, online(T0 + 65_000));
+    expect([getPending(s), s.deadline!.at]).toEqual([{ kind: 'predamage', actors: [attacker] }, T0 + 65_000]);
+    const opened = stepWith(s, defender, { t: 'claimTimeout' }, online(T0 + 65_000));
     expect(opened.state.timeouts?.[attacker]).toBe(3);
     expectWindow(opened.state, defender, false);
     expect([wp(opened.state, defender), opened.state.phase, opened.state.combatStep, opened.state.damageMode])
       .toEqual([0, 'combat', 'after', undefined]);
     expect(opened.events.filter(e => e.k === 'timeout' || e.k === 'gameOver'))
       .toEqual([{ k: 'timeout', uid: attacker, kind: 'predamage' }]);
-    const end = stepWith(opened.state, defender, { t: 'claimTimeout' }, online(T0));
+    const end = stepWith(opened.state, defender, { t: 'claimTimeout' }, online(T0 + 65_000));
     expect([end.state.winner, end.state.endReason]).toEqual([attacker, 'life']);
     expect(gameOvers(end.events)).toEqual([{ k: 'gameOver', winner: attacker, why: 'life' }]);
   });

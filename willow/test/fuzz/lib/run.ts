@@ -2,8 +2,7 @@
 // auto-pass measurement, with every finding shortened, as one summary. The CI part and
 // the long run (test/fuzz/*.test.ts, tools/fuzz/long.mjs) both use it.
 import { seededRandom } from '../../match/online/driver';
-import { NOTES, type GameStats, type Level } from './game';
-import { noPriorityStats } from './priority';
+import { NOTES, noGameStats, type GameStats, type Level } from './game';
 import { runHostile, type HostileResult } from './hostile';
 import { measureFuzzGame, measureLegalGame, mergeTally, type AutopassTally } from './autopass';
 import { shrink, type Repro } from './shrink';
@@ -56,15 +55,10 @@ export interface RunSummary {
   autopass: AutopassTally;
 }
 
-export const emptyStats = (): GameStats => ({
-  byType: {}, claims: { own: 0, waiting: 0, windowOnly: 0, struck: 0, freeByWindow: 0 }, refusedByRules: 0,
-  windowsOpened: 0, rituals: 0, illegalTried: 0, roundTrips: 0, alternatives: 0, priority: noPriorityStats(), bounds: { afk: 0, abandon: 0 },
-});
-
 export function emptySummary(from: number, to: number, level: Level): RunSummary {
   return {
     seeds: { from, to, done: 0 }, level, games: { online: 0, local: 0, natural: 0, wild: 0 }, steps: 0, ms: 0,
-    ends: {}, scenarios: {}, stats: emptyStats(), findings: [], notes: {}, hostile: { cases: 0, byKind: {}, wrong: [] }, autopass: {},
+    ends: {}, scenarios: {}, stats: noGameStats(), findings: [], notes: {}, hostile: { cases: 0, byKind: {}, wrong: [] }, autopass: {},
   };
 }
 
@@ -82,11 +76,13 @@ export function describeSpec(spec: GameSpec): string {
   const pol = `${spec.policy[spec.a]} vs ${spec.policy[spec.b]}`;
   const who = (uid: string) => (uid === spec.a ? 'a' : 'b');
   return [
-    spec.mode === 'local' ? `local, ${pol}` : `online, ${spec.limits} limits, ${pol}`,
+    spec.mode === 'local' ? `local, ${pol}` : `online, ${spec.limits} limits, ${pol}, ${spec.pace[spec.a]} vs ${spec.pace[spec.b]}`,
+    spec.mode === 'online' && spec.gameMs !== null ? `game clocks of ${spec.gameMs} ms` : '',
     spec.staller ? `${who(spec.staller)} stalls` : '',
+    ...spec.asleep.map(uid => `${who(uid)}'s client sleeps`),
     spec.keeper ? `${who(spec.keeper)} keeps its blows` : '',
     spec.careful ? 'both keep a landscape' : '',
-    spec.idle ? `${who(spec.idle.who)} ${spec.idle.kind} from step ${spec.idle.fromStep}` : '',
+    spec.idle ? `${who(spec.idle.who)} ${spec.idle.kind} from step ${spec.idle.fromStep}${spec.idle.inWindow ? ' or a final-blow window' : ''}` : '',
   ].filter(Boolean).join(', ');
 }
 
@@ -121,6 +117,10 @@ export function runSeeds(opts: RunOptions): { summary: RunSummary; repros: Repro
     bump(summary.ends, `${spec.mode}:${g.state.winner ? String(g.state.endReason) : 'running'}`);
     if (spec.mode === 'online') {
       bump(summary.scenarios, `limits:${spec.limits}`);
+      if (spec.gameMs !== null) bump(summary.scenarios, 'short game clock');
+      for (const uid of [spec.a, spec.b]) bump(summary.scenarios, `pace:${spec.pace[uid]}`);
+      if (spec.markerLag > g.limits!.turnGraceMs) bump(summary.scenarios, 'late marker');
+      if (spec.asleep.length > 0) bump(summary.scenarios, 'asleep');
       if (spec.staller) bump(summary.scenarios, 'staller');
       if (spec.keeper) bump(summary.scenarios, 'keeper');
       if (spec.idle) bump(summary.scenarios, `idle:${spec.idle.kind}`);
@@ -196,15 +196,23 @@ export function mergeSummaries(a: RunSummary, b: RunSummary): RunSummary {
 /** The summary in a few lines of plain words. */
 export function summaryText(s: RunSummary): string {
   const c = s.stats.claims;
+  const f = s.stats.forbidden;
   const p = s.stats.priority;
-  const ends = Object.entries(s.ends).sort((x, y) => y[1] - x[1]).map(([k, n]) => `${k} ${n}`).join(', ');
+  const t = s.stats.clocks;
+  const o = s.stats.otherClocks;
+  const counted = (r: Record<string, number>) => Object.entries(r).sort((x, y) => y[1] - x[1]).map(([k, n]) => `${k} ${n}`).join(', ') || 'none';
   return [
     `seeds ${s.seeds.from}-${s.seeds.to} (${s.seeds.done} done) at level ${s.level}: ${s.games.online} online and ${s.games.local} local games, ${s.steps} moves, ${(s.ms / 1000).toFixed(1)} s`,
-    `ends: ${ends}`,
-    `claims: ${c.own} by the player whose deadline it was, ${c.waiting} by the waiting player (${c.windowOnly} that only the turn window allowed); ${c.struck} took a strike, ${c.freeByWindow} took none because the player had acted in the window that cut the deadline`,
-    `writes the head rule refused: ${s.stats.refusedByRules}; alternative claims compared: ${s.stats.alternatives}; illegal actions tried: ${s.stats.illegalTried}; round trips: ${s.stats.roundTrips}; final-blow windows: ${s.stats.windowsOpened}; rituals: ${s.stats.rituals}`,
+    `ends: ${counted(s.ends)}`,
+    `claims: ${c.own} by the player whose time was up, ${c.skipped} by one who still had time, ${c.waiting} by the waiting player; ${c.missed} counted as a missed deadline. Refused, being too early: ${f.rules} by the rules, ${f.engine} by the engine, ${f.replay} by the replay alone`,
+    `answers: ${t.answers.delay} before the turn clock ran, ${t.answers.clock} before the rope, ${t.answers.rope} on it, ${t.answers.extra} on extra time, ${t.answers.late} after the deadline`,
+    `time added: ${counted(t.added)}; cut short at 45 s ${t.capped}; extra times: ${t.extra.earned} earned, ${t.extra.spent} spent, ${t.extra.kept} quick turns with four kept already`,
+    `waits: ${t.waits.wentOn} went on for the same player, ${t.waits.anew} began anew with their turn, ${t.waits.empty} began with nothing left, ${t.waits.byGameClock} ended with the game clock, ${t.waits.overdue} began after its end`,
+    `lost on time: ${t.losses.time} (${t.losses.timeInWindow} in a final-blow window); by not being there: ${t.losses.afk} (${t.losses.afkPrevented} more prevented by such a window)`,
+    `with other clocks: ${o.states} states; lost on time: ${o.losses.time} (${o.losses.timeInWindow} in a final-blow window); by not being there: ${o.losses.afk} (${o.losses.afkPrevented} more prevented by such a window)`,
+    `writes the rules refused: ${s.stats.refusedByRules}; waits whose claims were compared: ${s.stats.alternatives}, concedes ${s.stats.concedes}; illegal actions tried: ${s.stats.illegalTried}; round trips: ${s.stats.roundTrips}; final-blow windows: ${s.stats.windowsOpened}; rituals: ${s.stats.rituals}`,
     `priority: ${p.resolved} cards resolved, each after both had passed (${p.withMoreBelow} with more below); ${p.stepsPassed} steps ended by both passing; stack rituals: ${p.stackRituals}, broken by a Cancel: ${p.brokenRituals}; Ignites and Spikes that did not hit their target: ${p.missed}`,
-    `idle players: ${s.stats.bounds.afk} silent ones checked against the AFK bound, ${s.stats.bounds.abandon} gone ones against the abandon claim`,
+    `idle players: ${s.stats.bounds.idle} silent ones checked against the bound of their waits, ${s.stats.bounds.abandon} gone ones against the abandon claim`,
     `findings: ${s.findings.length}${s.findings.length ? ` (${s.findings.map(f => `seed ${f.seed} ${f.id} at ${f.step}`).join('; ')})` : ''}`,
     `notes: ${Object.entries(s.notes).map(([id, n]) => `${id} ${n.count} (first: seed ${n.first.seed}, step ${n.first.step})`).join('; ') || 'none'}`,
     `hostile logs: ${s.hostile.cases} cases, ${s.hostile.wrong.length} wrong`,

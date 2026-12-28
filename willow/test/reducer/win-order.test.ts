@@ -27,8 +27,8 @@ import { getPlayerState } from '../../src/game/engine';
 import { getPending } from '../../src/game/pending';
 import { prepareMove, stateDigest, toActOf } from '../../src/match/online/moves';
 import { replay } from '../../src/match/online/replay';
-import type { MatchHead, MoveWrite, ResultClaim } from '../../src/net/contract';
-import { seatOf } from '../lib/log';
+import type { MoveWrite, ResultClaim } from '../../src/net/contract';
+import { headOfLog, seatOf } from '../lib/log';
 import { resolveAll, resolveTop } from '../lib/stack';
 import { P1, P2, T0, card, cid, deepFreeze, local, online, other, patchPlayer, turnState } from './fixtures';
 
@@ -424,9 +424,9 @@ describe('C3 online: a win completed with cards left on the stack', () => {
 
     const log = writes.map((w, i): [number, unknown] => [w.seq, { by: seatOf(P1, w.by), a: w.a, at: T0 + i + 1, h: w.h }]);
     const tip = writes[writes.length - 1];
-    const head: MatchHead = { seq: tip.seq, by: tip.by, at: T0 + tip.seq, toAct: tip.toAct, h: tip.h, na: 0, nb: 0, ws: T0 };
+    const head = headOfLog(start, writes, seq => T0 + seq);
     const claim: ResultClaim = { w: me, why: 'game', by: tip.by, at: T0 + tip.seq, seq: tip.seq, h: tip.h };
-    const replayed = replay(start, log, { startAt: T0, head, claim });
+    const replayed = replay(start, log, { head, claim });
     expect(replayed.finding).toBeNull();
     expect([replayed.ok, replayed.seq]).toEqual([true, moves.length]);
     expect(replayed.digests).toEqual([stateDigest(start), ...writes.map(w => w.h)]);

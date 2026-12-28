@@ -353,7 +353,7 @@ describe('the locks an apply deletes', () => {
 });
 
 describe('disputes', () => {
-  const dispute = { seq: 41, why: 'illegal', at: TS };
+  const dispute = { seq: 41, why: 'illegal', at: TS, v: PROTOCOL_VERSION };
   const record = { m: M, u: 'alice', k: 'ranked', why: 'illegal', seq: 41, at: TS };
 
   it('the first ranked dispute counts against both players and keeps the pair apart', () => {
@@ -375,7 +375,7 @@ describe('disputes', () => {
   it('the second one adds only itself and its record: the first let the pending locks go', () => {
     const second = { mid: M, meta: META, by: 'bob', seq: 41, why: 'claim', first: false, clearPend: true, active: null } as const;
     const rows = {
-      [`matches/${M}/result/dispute/bob`]: { seq: 41, why: 'claim', at: TS },
+      [`matches/${M}/result/dispute/bob`]: { seq: 41, why: 'claim', at: TS, v: PROTOCOL_VERSION },
       [`mod/disputes/${M}_bob`]: { m: M, u: 'bob', k: 'ranked', why: 'claim', seq: 41, at: TS },
     };
     expect(sendable(rankedDisputeUpdate(second, TS))).toEqual(rows);

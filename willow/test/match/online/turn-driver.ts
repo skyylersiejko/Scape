@@ -23,24 +23,23 @@ export const T0 = 1_764_770_000_000;
 /**
  * The head rule's writer check for a move (§4.7): the previous head's toAct may
  * write any action (rule 1); concede at any time (2); claimTimeout by the
- * waiting player once turnMs has passed since the previous head, or windowMs
- * since the pending player's window started (3); claimAbandon against a player
+ * waiting player turnGraceMs after the previous head, or after the end of the
+ * pending player's game clock (3); claimAbandon against a player
  * whose match presence has been off for abandonMs (4; `away` stands for that
  * presence). The new head's toAct is only checked to be '', a or b.
  */
 export function rulesAllowMove(prev: MatchHead, by: Uid, t: string, now: number, toAct: string, away: Uid | null = null): boolean {
   if (!(toAct === '' || toAct === A || toAct === B)) return false;
+  const asked = (prev.toAct === A ? prev.ta : prev.tb) + now - prev.ws;
   return prev.toAct === by
     || t === 'concede'
     || (t === 'claimTimeout' && prev.toAct !== '' && prev.toAct !== by
-      && (now - prev.at >= LIMITS.turnMs || now - prev.ws >= LIMITS.windowMs))
+      && (now - prev.at >= LIMITS.turnGraceMs || asked >= LIMITS.gameClockMs + LIMITS.turnGraceMs))
     || (t === 'claimAbandon' && away !== null && away !== by);
 }
 
 export class Match {
   readonly s0: GameState;
-  /** S0's server time (StartState.at): the later pick, also the start marker's `at` here. */
-  readonly startAt: number;
   state: GameState;
   seq = 0;
   now: number;
@@ -53,33 +52,39 @@ export class Match {
   /** The state after each seq (states[0] = S0). */
   readonly states: GameState[] = [];
 
-  constructor(seed: string) {
+  /** `picked` is the later pick's time, and the start marker's: B wrote both in one update. */
+  constructor(seed: string, picked = T0 + 6_000) {
     const start = buildStartState({
       mid: MID,
       meta: { a: A, b: B, at: T0 },
       seed,
-      picks: { [A]: { d: 'nest_of_swarm', at: T0 + 5_000 }, [B]: { d: 'misty_isle', at: T0 + 6_000 } },
+      picks: { [A]: { d: 'nest_of_swarm', at: T0 + 5_000 }, [B]: { d: 'misty_isle', at: picked } },
     });
     if (!start.ok) throw new Error(start.reason);
     this.s0 = start.state;
-    this.startAt = start.at;
     this.state = start.state;
     this.states.push(start.state);
-    this.now = start.at;
-    this.head = { seq: 0, by: B, at: this.now, toAct: start.toAct, h: start.digest, na: 0, nb: 0, ws: this.now };
+    this.now = picked;
+    this.head = { seq: 0, by: B, at: picked, toAct: start.toAct, h: start.digest, na: 0, nb: 0, ws: picked, pw: picked, ta: 0, tb: 0 };
     this.heads.push(this.head);
+  }
+
+  /** From the previous entry until the waiting player may claim the timeout: the pending player's deadline, and the grace. */
+  untilClaim(): number {
+    return this.state.deadline!.at + LIMITS.turnGraceMs - this.now;
   }
 
   /**
    * An honest client's move (prepareMove, §6.5) `dt` ms after the previous one,
    * checked against the head rule. `toAct` overrides the head's toAct, which is
-   * what a lying client changes. Returns the refusal, or null when written.
+   * what a lying client changes, and `clock` is the time that the writer goes by
+   * when that isn't the server's. Returns the refusal, or null when written.
    */
-  tryWrite(by: Uid, action: unknown, toAct?: Uid | '', dt = 1_000): string | null {
-    const now = this.now + dt;
-    const p = prepareMove(this.state, by, action, { mid: MID, seq: this.seq + 1, now });
+  tryWrite(by: Uid, action: unknown, toAct?: Uid | '', dt = 1_000, clock = this.now + dt): string | null {
+    const at = this.now + dt;
+    const p = prepareMove(this.state, by, action, { mid: MID, seq: this.seq + 1, now: clock });
     if (!p.ok) return `reducer: ${p.reason}`;
-    return this.push(by, { a: p.write.a, at: now, h: p.write.h }, toAct ?? p.write.toAct, p.next);
+    return this.push(by, { a: p.write.a, at, h: p.write.h }, toAct ?? p.write.toAct, p.next);
   }
 
   write(by: Uid, action: unknown, toAct?: Uid | '', dt = 1_000): void {

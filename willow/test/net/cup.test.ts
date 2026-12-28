@@ -252,7 +252,7 @@ describe('handing a game in', () => {
   });
 
   it('a loss only when it was played to its end, a win however it ended', async () => {
-    for (const why of ['concede', 'afk', 'abandon', 'ruled']) {
+    for (const why of ['concede', 'time', 'afk', 'abandon', 'ruled']) {
       const lost = await page({ ...FOX, ...game(1, -1, { why }) });
       await lost.open();
       expect([why, lost.sent()]).toEqual([why, []]);

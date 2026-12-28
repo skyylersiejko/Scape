@@ -13,7 +13,7 @@
 // plays a game to its natural end. How long that takes depends on the deal (from
 // the random secrets): from under 20 moves to well over a hundred with the driver, often
 // over TEST_LIMITS.maxSeq (60), so that block reloads the same rules with maxSeq
-// and the action budget raised to the production values; every window stays TEST_LIMITS'.
+// and the action budget raised to the production values; every clock and window stays TEST_LIMITS'.
 import { createHash } from 'node:crypto';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
@@ -25,7 +25,7 @@ import { encodeAction } from '../../../src/game/actions/parse';
 import type { GameAction } from '../../../src/game/actions/types';
 import {
   DEBUG_STORAGE_PREFIX, LIMITS, PROTOCOL_VERSION, SECRET_STORAGE_PREFIX, TEST_LIMITS, actionKey, commitPath, headPath, moveUpdate, pickUpdate,
-  revealPath, startUpdate, type HeadBefore, type Limits, type MatchHead,
+  revealPath, startUpdate, type HeadBefore, type Limits, type MatchHead, type MoveWrite,
 } from '../../../src/net/contract';
 import { CATCH_UP_AFTER_MS, START_FALLBACK_MS, type OnlineMatchSession, type OnlineMatchSessionOptions } from '../../../src/match/online/session';
 import { LEAVE_WAIT_MS } from '../../../src/match/online/matchPresence';
@@ -167,6 +167,8 @@ describe.skipIf(!DB_HOST)(`OnlineMatchSession on the emulators (${PROJECT_ID})`,
   }, 60_000);
 
   afterEach(async () => {
+    // A test that failed may have left its player offline.
+    for (const { client } of [alice, bob]) client.sdk.database.goOnline(client.db);
     for (const s of open.splice(0)) await s.dispose();
   });
 
@@ -314,7 +316,7 @@ describe.skipIf(!DB_HOST)(`OnlineMatchSession on the emulators (${PROJECT_ID})`,
     const seed = await deriveSeed(m.setup!.r![m.meta.a].s, m.setup!.r![m.meta.b].s, mid);
     const s0 = buildStartState({ mid, meta: m.meta, seed, picks: m.setup!.anc!, limits });
     if (!s0.ok) throw new Error(s0.reason);
-    const r = replay(s0.state, m.actions, { startAt: s0.at, limits, head: m.head, claim: m.result!.claim });
+    const r = replay(s0.state, m.actions, { limits, head: m.head, claim: m.result!.claim });
     expect(r.finding).toBeNull();
     expect(r.seq).toBe(n + 1);
     expect(r.state).toEqual(sA.state());
@@ -449,7 +451,7 @@ describe.skipIf(!DB_HOST)(`OnlineMatchSession on the emulators (${PROJECT_ID})`,
     expect((await readMatch(mid)).result!.dispute![alice.uid]).toMatchObject({ seq: n + 2, why: 'toAct' });
   }, 120_000);
 
-  it('the same lie lets the cheater claim the away player\'s timeout at the engine deadline, before turnMs: found on return (toAct)', async () => {
+  it('the same lie, then a claim of the away player\'s timeout as soon as their clock is over, without the grace: found on return (toAct)', async () => {
     const { mid, sA, sB, n, state } = await untilBobHandsOver();
     await sA.dispose();
     await sB.dispose();
@@ -458,16 +460,16 @@ describe.skipIf(!DB_HOST)(`OnlineMatchSession on the emulators (${PROJECT_ID})`,
     const p = prepareMove(state, bob.uid, handsOver(state)!.action, { mid, seq: n + 1, now });
     if (!p.ok) throw new Error(p.reason);
     await db.update(db.ref(bob.client.db), moveUpdate({ ...p.write, toAct: bob.uid }, db.serverTimestamp(), await headNow(mid)));
-    // Wait out the engine's timer for alice's wait (turnShownMs), not the rules' turnMs.
-    const handOverAt = (await readMatch(mid)).head!.at;
-    const timer = p.next.deadline!.at - now;
-    expect(timer).toBeLessThan(limits.turnMs);
-    await until('the engine deadline passed', () => bob.now() >= handOverAt + timer + 150, Boolean, 10_000);
+    // Wait out alice's clock, which runs from the server's time of that move, and no more.
+    const due = (await readMatch(mid)).head!.at + p.next.deadline!.at - now;
+    await until('her clock is over', () => bob.now() >= due + DEADLINE_MARGIN_MS, Boolean, 10_000);
     const claim = prepareMove(p.next, bob.uid, { t: 'claimTimeout' }, { mid, seq: n + 2, now: bob.now() });
     if (!claim.ok) throw new Error(claim.reason);
-    // The rules take it under the lying head (rule 1), so turnMs is not enforced.
+    // Under the lying head the rules take it as bob's claim of his own (rule 1), so they ask for no grace.
     await db.update(db.ref(bob.client.db), moveUpdate(claim.write, db.serverTimestamp(), await headNow(mid)));
-    expect((await readMatch(mid)).actions![actionKey(n + 2)].at - handOverAt).toBeLessThan(limits.turnMs);
+    const late = (await readMatch(mid)).actions![actionKey(n + 2)].at - due;
+    expect(late).toBeGreaterThanOrEqual(0);
+    expect(late).toBeLessThan(limits.turnGraceMs);
     const again = session(alice, mid);
     await again.start();
     await until('alice disputes', () => again.outcome.kind === 'nocontest');
@@ -475,18 +477,45 @@ describe.skipIf(!DB_HOST)(`OnlineMatchSession on the emulators (${PROJECT_ID})`,
     expect(again.finding!.detail).toMatch(/claimTimeout/);
   }, 120_000);
 
+  it('a claim of the other player\'s timeout as soon as the rules take one, a grace after the last move, while their clock still runs: disputed (toAct)', async () => {
+    const { mid, sA, sB, n, state } = await untilBobHandsOver();
+    expect(await sB.submit(handsOver(state)!.action)).toMatchObject({ ok: true, seq: n + 1 });
+    await inSync(sA, sB);
+    const { deadline } = sA.state()!;
+    await sB.dispose();
+    // bob's modified client writes what the timeout will do when it is due.
+    const claim = prepareMove(sA.state()!, bob.uid, { t: 'claimTimeout' }, { mid, seq: n + 2, now: deadline!.at });
+    if (!claim.ok) throw new Error(claim.reason);
+    const { meta, head } = await headNow(mid);
+    await until('the grace after his move', () => bob.now() > sA.head()!.at + limits.turnGraceMs + DEADLINE_MARGIN_MS);
+    const db = bob.client.sdk.database;
+    await db.update(db.ref(bob.client.db), moveUpdate(claim.write, db.serverTimestamp(), { meta, head }));
+    // The rules don't know a turn clock: they took it. The log's times tell alice's client.
+    expect((await readMatch(mid)).actions![actionKey(n + 2)].at).toBeLessThan(deadline!.at);
+    await until('alice disputes', () => sA.outcome.kind === 'nocontest');
+    expect(sA.finding).toMatchObject({ seq: n + 2, why: 'toAct' });
+    expect(sA.finding!.detail).toMatch(/claimTimeout/);
+    expect(sA.seq()).toBe(n + 1);
+    expect((await readMatch(mid)).result!.dispute![alice.uid]).toMatchObject({ seq: n + 2, why: 'toAct' });
+  }, 120_000);
+
   // Protocol review P1, the other ways back: the same lie while alice's socket is
   // down (her session stays), and against a connected alice; then the start
   // marker's version of it.
 
-  /** startMatch, then honest play until bob is to act (past seq 8) with a move that hands the turn to alice. */
+  /**
+   * startMatch, then honest play until bob is to act (past seq 8) with a move that hands the turn to
+   * alice. About one deal in eighty doesn't come to that within 30 moves: then another one.
+   */
   async function untilBobHandsOver() {
-    const m = await startMatch();
-    await play(m.sA, m.sB, 30, { seed: 5, stop: (s) => toActOf(s) === bob.uid && s.seq > 8 && !!handsOver(s) });
-    const n = await inSync(m.sA, m.sB);
-    const state = m.sA.state()!;
-    expect(toActOf(state)).toBe(bob.uid);
-    return { ...m, n, state };
+    const there = (s: GameState) => toActOf(s) === bob.uid && s.seq > 8 && !!handsOver(s);
+    for (;;) {
+      const m = await startMatch();
+      await play(m.sA, m.sB, 30, { seed: 5, stop: there });
+      const n = await inSync(m.sA, m.sB);
+      const state = m.sA.state()!;
+      if (there(state)) return { ...m, n, state };
+    }
   }
 
   /**
@@ -504,7 +533,7 @@ describe.skipIf(!DB_HOST)(`OnlineMatchSession on the emulators (${PROJECT_ID})`,
     const oot = threeForOne(p.next, bob.uid)!;
     const forged = applyAction(p.next, bob.uid, oot, { now: bob.now(), online: false });
     if (!forged.ok) throw new Error(forged.reason);
-    // The lie keeps the turn, so its head keeps the stored ws and the second move can follow it unread.
+    // The lie keeps the turn, so its head keeps the stored times and the second move can follow it unread.
     const lie = moveUpdate({ ...p.write, toAct: bob.uid }, db.serverTimestamp(), { meta, head });
     const move = moveUpdate({
       mid, seq: n + 2, by: bob.uid, a: encodeAction(oot), h: stateDigest(forged.state), toAct: toActOf(forged.state),
@@ -580,6 +609,51 @@ describe.skipIf(!DB_HOST)(`OnlineMatchSession on the emulators (${PROJECT_ID})`,
     }, 120_000);
   }
 
+  // A false toAct that is taken back. The log is right in every entry, and the last head names the right player. But
+  // the rules count the time by the stored heads, so what bob took meanwhile went onto alice's game clock: with a grace
+  // in between, again and again, he would win on time. Her page has the times of the log, and compares.
+  for (const next of ['her next move is refused', 'she comes back'] as const) {
+    it(`a false toAct that is taken back a grace later: his time is on her game clock, and that is found when ${next} (toAct)`, async () => {
+      /** A move of bob's after which he is still to act, and his timeout then hands the turn to alice. */
+      const trick = (s: GameState): GameAction | null => legalActions(s, bob.uid, bob.now()).find(({ next: after }) => {
+        if (toActOf(after) !== bob.uid) return false;
+        const passed = applyAction(after, bob.uid, { t: 'claimTimeout' }, { now: bob.now(), online: true });
+        return passed.ok && toActOf(passed.state) === alice.uid;
+      })?.action ?? null;
+      const there = (s: GameState) => toActOf(s) === bob.uid && s.seq > 6 && !!trick(s);
+      let m = await startMatch();
+      for (await play(m.sA, m.sB, 30, { seed: 5, stop: there }); !there(m.sA.state()!); await play(m.sA, m.sB, 30, { seed: 5, stop: there })) m = await startMatch();
+      const { mid, sA, sB } = m;
+      const n = await inSync(sA, sB);
+      await sB.dispose();
+      const db = bob.client.sdk.database;
+      const write = async (action: GameAction, toAct?: string): Promise<void> => {
+        const p = prepareMove(sA.state()!, bob.uid, action, { mid, seq: sA.seq() + 1, now: bob.now() });
+        if (!p.ok) throw new Error(p.reason);
+        await db.update(db.ref(bob.client.db), moveUpdate({ ...p.write, ...(toAct && { toAct }) }, db.serverTimestamp(), await headNow(mid)));
+        await until('alice has it', () => sA.seq() === p.write.seq || sA.finding !== null);
+      };
+      await write(trick(sA.state()!)!, alice.uid);
+      expect(sA.head()).toMatchObject({ seq: n + 1, toAct: bob.uid });
+      await sleep(limits.turnGraceMs + 100);
+      await write({ t: 'claimTimeout' });
+      expect([sA.seq(), sA.finding]).toEqual([n + 2, null]);
+      const [own, { head }] = [sA.head()!, await readMatch(mid)];
+      expect([own.toAct, head!.toAct]).toEqual([alice.uid, alice.uid]);
+      expect(own.ws - head!.ws).toBeGreaterThan(limits.turnGraceMs); // by the stored head she has been asked for so much longer
+      let hers = sA;
+      if (next === 'she comes back') {
+        await sA.dispose();
+        hers = session(alice, mid);
+        await hers.start();
+      } else expect(await sA.submit(nextMove(sA).action)).toMatchObject({ ok: false, code: 'refused' });
+      await until('alice disputes', () => hers.outcome.kind === 'nocontest');
+      expect(hers.finding).toMatchObject({ seq: n + 2, why: 'toAct' });
+      expect(hers.finding!.detail).toContain(`ws ${head!.ws}, expected ${own.ws}`);
+      expect((await readMatch(mid)).result!.dispute![alice.uid]).toMatchObject({ seq: n + 2, why: 'toAct' });
+    }, 120_000);
+  }
+
   it('a move that ends the game, written without its claim: the stored head is read when none comes (toAct)', async () => {
     const { mid, sA, sB } = await startMatch();
     const db = bob.client.sdk.database;
@@ -592,7 +666,7 @@ describe.skipIf(!DB_HOST)(`OnlineMatchSession on the emulators (${PROJECT_ID})`,
         expect((await sB.submit(nextMove(sB, i).action)).ok).toBe(true);
         continue;
       }
-      const due = sB.head()!.at + limits.turnMs + DEADLINE_MARGIN_MS;
+      const due = state.deadline!.at + limits.turnGraceMs + DEADLINE_MARGIN_MS;
       await until('the claim is due', () => bob.now() > due, Boolean, 10_000);
       const n = sB.seq();
       const p = prepareMove(state, bob.uid, { t: 'claimTimeout' }, { mid, seq: n + 1, now: bob.now() });
@@ -615,11 +689,12 @@ describe.skipIf(!DB_HOST)(`OnlineMatchSession on the emulators (${PROJECT_ID})`,
   }, 120_000);
 
   // The start marker's version: bob picks second, writes a marker naming himself
-  // where S0 names alice, then moves out of turn at seq 1. split: pick, marker
-  // and move pipelined to a connected alice; merged: the marker rides on the
-  // pick, as an honest second picker writes it, then the move; reload: alice is
-  // away while bob writes, so she never sees head seq 0, and only move 1's own
-  // check against S0 can find it.
+  // where S0 names alice, then moves out of turn at seq 1. split: his pick, then
+  // the marker and the move pipelined to a connected alice; merged: the marker
+  // rides on the pick, as an honest second picker writes it, then the move, once
+  // he has read the time that the marker got; reload: the same while alice is
+  // away, so she never sees head seq 0, and only move 1's own check against S0
+  // can find it.
   for (const variant of ['split', 'merged', 'reload'] as const) {
     it(`a lying start marker (${variant}): the second picker names himself where S0 names the first, then moves out of turn; found, move 1 never applied`, async () => {
       const db = bob.client.sdk.database;
@@ -649,15 +724,21 @@ describe.skipIf(!DB_HOST)(`OnlineMatchSession on the emulators (${PROJECT_ID})`,
         const forged = applyAction(s0.state, bob.uid, oot, { now: bob.now(), online: false });
         if (!forged.ok) throw new Error(forged.reason);
         const pick = pickUpdate(mid, bob.uid, 'nest_of_swarm', ts());
-        const marker = startUpdate(mid, bob.uid, bob.uid, s0.digest, ts());
-        const move = moveUpdate({
-          mid, seq: 1, by: bob.uid, a: encodeAction(oot), h: stateDigest(forged.state), toAct: toActOf(forged.state),
-        }, ts(), { meta: m.meta, head: { seq: 0, toAct: bob.uid, na: 0, nb: 0, ws: 0 } }); // alice's window starts with this move
+        const outOfTurn: MoveWrite = { mid, seq: 1, by: bob.uid, a: encodeAction(oot), h: stateDigest(forged.state), toAct: toActOf(forged.state) };
+        const write = (u: Record<string, unknown>) => db.update(db.ref(bob.client.db), u);
         if (variant === 'reload') await sA.dispose();
-        const updates = variant === 'split' ? [pick, marker, move] : [{ ...pick, ...marker }, move];
-        const settled = await Promise.allSettled(updates.map((u) => db.update(db.ref(bob.client.db), u)));
-        // The rules took the lying marker: they never check it against S0.
-        expect(settled[updates.length - 2].status).toBe('fulfilled');
+        // The rules take the lying marker: they never check it against S0. The move is refused if alice disputes first.
+        if (variant === 'split') {
+          await write(pick);
+          const picked = (await readMatch(mid)).setup!.anc![bob.uid].at;
+          const marker = startUpdate(mid, bob.uid, bob.uid, s0.digest, ts(), picked);
+          const move = moveUpdate(outOfTurn, ts(), { meta: m.meta, head: marker[headPath(mid)] as MatchHead });
+          const settled = await Promise.allSettled([marker, move].map(write));
+          expect(settled[0].status).toBe('fulfilled');
+        } else {
+          await write({ ...pick, ...startUpdate(mid, bob.uid, bob.uid, s0.digest, ts()) });
+          await write(moveUpdate(outOfTurn, ts(), await headNow(mid))).catch(() => {});
+        }
         let viewer = sA;
         if (variant === 'reload') {
           expect((await readMatch(mid)).head).toMatchObject({ seq: 1, toAct: alice.uid });
@@ -752,6 +833,37 @@ describe.skipIf(!DB_HOST)(`OnlineMatchSession on the emulators (${PROJECT_ID})`,
     expect(sB.outcome).toEqual({ kind: 'nocontest', why: 'noancient' });
     expect(await sB.pick('misty_isle')).toMatchObject({ ok: false });
     expect(sB.phase).toBe('ended');
+  }, 120_000);
+
+  it('a match that began under another version: whoever comes back first ends it (version), the other one reads that, and both are free for a new one', async () => {
+    for (const stage of ['in play', 'before the picks'] as const) {
+      let mid: string;
+      if (stage === 'in play') {
+        const m = await startMatch();
+        mid = m.mid;
+        await play(m.sA, m.sB, 4, { seed: 3 });
+        await Promise.all([m.sA.dispose(), m.sB.dispose()]);
+        // Its heads had no pw, ta and tb in version 8.
+        await rest('', 'PATCH', { [`matches/${mid}/meta/v`]: 8, ...Object.fromEntries(['pw', 'ta', 'tb'].map((f) => [`matches/${mid}/head/${f}`, null])) });
+      } else {
+        mid = await pair(alice, bob);
+        await rest(`matches/${mid}/meta/v`, 'PUT', PROTOCOL_VERSION + 1);
+      }
+      for (const p of [bob, alice]) {
+        const s = session(p, mid);
+        const updates = record(s);
+        await s.start();
+        await until('no contest', () => s.outcome, (o) => o.kind === 'nocontest');
+        expect([s.outcome, s.phase, s.finding]).toEqual([{ kind: 'nocontest', why: 'version' }, 'ended', null]);
+        expect(updates).toEqual([]); // nothing of it was replayed
+      }
+      const { result, setup } = await readMatch(mid);
+      expect(result).toEqual({ void: { why: 'version', by: bob.uid, at: expect.any(Number) } });
+      if (stage === 'before the picks') expect(setup).toBeUndefined();
+      await cleanedUp(mid);
+    }
+    const next = await startMatch();
+    expect((await next.sA.concede()).ok).toBe(true);
   }, 120_000);
 
   it('a lost secret (missing or mismatched) after the commit: no reveal is possible, so the match is voided as stale, never before', async () => {
@@ -1162,7 +1274,7 @@ describe.skipIf(!DB_HOST)(`OnlineMatchSession on the emulators (${PROJECT_ID})`,
       const seed = await deriveSeed(m.setup!.r![m.meta.a].s, m.setup!.r![m.meta.b].s, mid);
       const s0 = buildStartState({ mid, meta: m.meta, seed, picks: m.setup!.anc!, limits });
       if (!s0.ok) throw new Error(s0.reason);
-      const r = replay(s0.state, m.actions, { startAt: s0.at, limits, head: m.head, claim: m.result!.claim });
+      const r = replay(s0.state, m.actions, { limits, head: m.head, claim: m.result!.claim });
       expect(r.ok).toBe(true);
       expect(r.state).toEqual(end);
       expect(r.digests[n]).toBe(m.head!.h);
@@ -1214,7 +1326,11 @@ describe.skipIf(!DB_HOST)(`OnlineMatchSession on the emulators (${PROJECT_ID})`,
       const m = await readMatch(mid);
       const [atA, atB] = [m.setup!.anc![alice.uid].at, m.setup!.anc![bob.uid].at];
       const later = atA > atB || (atA === atB && alice.uid > bob.uid) ? alice.uid : bob.uid;
-      expect(m.head).toMatchObject({ seq: 0, by: later });
+      // The first wait began with the later pick, whenever the marker was written.
+      const since = Math.max(atA, atB);
+      expect(m.head).toMatchObject({ seq: 0, by: later, ws: since, pw: since, ta: 0, tb: 0 });
+      expect(a.s.state()!.deadline!.since).toBe(since);
+      expect(a.s.state()).toEqual(b.s.state());
       expect(a.s.digestLog()).toEqual(b.s.digestLog());
     }, 60_000);
 
@@ -1233,7 +1349,11 @@ describe.skipIf(!DB_HOST)(`OnlineMatchSession on the emulators (${PROJECT_ID})`,
       await until('alice playing', () => a.s.phase === 'playing', Boolean, 15_000);
       expect(Date.now() - bobPickedAt).toBeGreaterThanOrEqual(START_FALLBACK_MS - 300);
       expect(a.refused).toEqual([]);
-      expect((await readMatch(mid)).head).toMatchObject({ seq: 0, by: alice.uid });
+      const { head, setup } = await readMatch(mid);
+      const since = setup!.anc![bob.uid].at;
+      expect(head).toMatchObject({ seq: 0, by: alice.uid, ws: since, pw: since });
+      expect(head!.at - since).toBeGreaterThanOrEqual(START_FALLBACK_MS - 300);
+      expect(a.s.state()!.deadline!.since).toBe(since);
     }, 60_000);
 
     it('a reload: whenReady waits for the opponent\'s name when it is read late, and gives up on it after nameWaitMs', async () => {
@@ -1294,14 +1414,14 @@ describe.skipIf(!DB_HOST)(`OnlineMatchSession on the emulators (${PROJECT_ID})`,
     }, 60_000);
 
     // A move counts on from the head before it, and while the turn stays it must
-    // carry that head's ws to the millisecond. What the page itself writes shows at
-    // once with the SDK's guess of the server's time.
+    // carry that head's times (ws, pw, ta, tb) to the millisecond. What the page
+    // itself writes shows at once with the SDK's guess of the server's time.
     const offline = (p: Player) => p.client.sdk.database.goOffline(p.client.db);
     const online = (p: Player) => p.client.sdk.database.goOnline(p.client.db);
     /** Long enough that the SDK's guess can't be the server's time. */
     const AWAY_MS = 400;
 
-    it('a turn won by a move sent from offline: the next move carries the stored ws, not the time the SDK guessed', async () => {
+    it('a turn won by a move sent from offline: the next move carries the stored times, not the one the SDK guessed', async () => {
       const mid = await pair(alice, bob);
       const a = watched(alice, mid);
       const b = watched(bob, mid);
@@ -1312,7 +1432,7 @@ describe.skipIf(!DB_HOST)(`OnlineMatchSession on the emulators (${PROJECT_ID})`,
       await until('both playing', () => a.s.phase === 'playing' && b.s.phase === 'playing');
       // Phase by phase to the last step of the turn: timing the pending player out there gives the turn to the other one.
       const givesTurnTo = (s: GameState, uid: string) => {
-        const r = applyAction(s, uid, { t: 'claimTimeout' }, { now: Date.now() + 10 * limits.turnMs, online: true });
+        const r = applyAction(s, uid, { t: 'claimTimeout' }, { now: s.deadline!.at, online: true });
         return r.ok && toActOf(r.state) === uid;
       };
       let [mover, w] = toActOf(a.s.state()!) === alice.uid ? [a, b] : [b, a];
@@ -1325,8 +1445,8 @@ describe.skipIf(!DB_HOST)(`OnlineMatchSession on the emulators (${PROJECT_ID})`,
       const player = w === a ? alice : bob;
 
       // The claim leaves from offline: the SDK guesses its time at once, and it is stored AWAY_MS later.
-      const turnOver = w.s.head()!.at + limits.turnMs + DEADLINE_MARGIN_MS;
-      await until('the waiting player may claim', () => player.now(), (t) => t > turnOver, 10_000);
+      const due = w.s.state()!.deadline!.at + limits.turnGraceMs + DEADLINE_MARGIN_MS;
+      await until('the waiting player may claim', () => player.now(), (t) => t > due, 10_000);
       offline(player);
       await until('offline', () => !w.s.isConnected);
       const guessed = player.now();
@@ -1341,12 +1461,16 @@ describe.skipIf(!DB_HOST)(`OnlineMatchSession on the emulators (${PROJECT_ID})`,
       expect(stored).toMatchObject({ toAct: player.uid, ws: stored.at });
       expect(stored.ws - guessed).toBeGreaterThan(AWAY_MS / 2);
       expect(w.s.head()).toEqual(stored);
-      // The turn stays: this move has to carry the stored ws.
+      // The turn stays: this move has to carry the stored times.
       const next = legalActions(w.s.state()!, player.uid, player.now()).find((l) => toActOf(l.next) === player.uid);
       if (!next) throw new Error('no move that keeps the turn');
       expect((await w.s.submit(next.action)).ok).toBe(true);
-      expect((await readMatch(mid)).head).toMatchObject({ seq: stored.seq + 1, toAct: player.uid, ws: stored.ws });
+      const { ws, pw, ta, tb } = stored;
+      expect((await readMatch(mid)).head).toMatchObject({ seq: stored.seq + 1, toAct: player.uid, ws, pw, ta, tb });
       expect([a.refused, b.refused]).toEqual([[], []]);
+      // The clocks of both go by the stored time, too.
+      await inSync(a.s, b.s);
+      expect(a.s.state()).toEqual(b.s.state());
     }, 60_000);
 
     it('a start marker sent from offline: the game goes on from the head the server stored', async () => {
@@ -1367,11 +1491,13 @@ describe.skipIf(!DB_HOST)(`OnlineMatchSession on the emulators (${PROJECT_ID})`,
       expect(await picked).toEqual({ ok: true });
       await until('both playing', () => a.s.phase === 'playing' && b.s.phase === 'playing', Boolean, 15_000);
       const stored = (await readMatch(mid)).head!;
-      expect(stored).toMatchObject({ seq: 0, by: bob.uid, na: 0, nb: 0, ws: stored.at });
+      expect(stored).toMatchObject({ seq: 0, by: bob.uid, na: 0, nb: 0, ws: stored.at, pw: stored.at, ta: 0, tb: 0 });
       expect(stored.ws - guessed).toBeGreaterThan(AWAY_MS / 2);
       expect([a.s.head(), b.s.head()]).toEqual([stored, stored]);
+      expect([a.s, b.s].map((s) => s.state()!.deadline!.since)).toEqual([stored.ws, stored.ws]);
       await play(a.s, b.s, 3, { seed: 71 });
       expect([a.refused, b.refused]).toEqual([[], []]);
+      expect(a.s.state()).toEqual(b.s.state());
     }, 60_000);
 
     it('a subscriber that answers an entry in the callback that brings it: the head is there already, nothing refused', async () => {

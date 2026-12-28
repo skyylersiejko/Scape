@@ -25,8 +25,8 @@
 // one sequence of moves.
 //
 // Deterministic for a given start state and options: no clock (move n is simulated at
-// the start time plus n * MOVE_MS, which moves only the deadlines, and the digests are
-// timeless), and the only randomness is seededRandom(seed), one seed per walk.
+// the start time plus n * MOVE_MS, which moves only the players' clocks, and the digests
+// are timeless), and the only randomness is seededRandom(seed), one seed per walk.
 import type { GameState } from '../../../src/types';
 import type { GameAction, Uid } from '../../../src/game/actions/types';
 import { answerFinalBlow, chooseFinalBlow } from '../../../src/game/ai';
@@ -43,8 +43,6 @@ import { candidateActions, seededRandom } from './driver';
 export interface Step {
   readonly by: Uid;
   readonly action: GameAction;
-  /** Milliseconds since the move before it, in the simulation (default MOVE_MS): a timeout claim waits out the deadline. */
-  readonly after?: number;
 }
 
 /** A simulated run of moves from a start state. */
@@ -119,7 +117,7 @@ export const PASS: GameAction = { t: 'passPriority' };
  * the game ends.
  *
  * Played with the online reducer at time 0: no decision here reads the clock (it moves
- * only the deadlines), so the moves are a function of the window's state. raceOf judges
+ * only the players' clocks), so the moves are a function of the window's state. raceOf judges
  * these moves, and the test simulates and sends these moves. Throws when the striker has
  * no plan, the reducer refuses a move, or the game has not ended within 20 turns of
  * priority.
@@ -171,7 +169,7 @@ export function raceOf(window: GameState): RaceEnd {
 
 /**
  * Plays `steps` from `start` through prepareMove, as the writers would: move i gets log
- * seq clock.seq + i and a time MOVE_MS (or its own `after`) past the one before.
+ * seq clock.seq + i and a time MOVE_MS past the one before.
  * Throws on the first move prepareMove refuses, or one sent by a player the state does
  * not name (toActOf), unless anyone may send it (concede and the claims).
  */
@@ -186,7 +184,7 @@ export function simulate(start: GameState, steps: readonly Step[], clock: SimClo
     if (step.by !== toAct && !ANY_TIME_ACTIONS.has(step.action.t)) {
       throw new Error(`seq ${seq}: ${step.by} sends ${step.action.t}, but ${toAct || 'nobody'} is to act`);
     }
-    now += step.after ?? MOVE_MS;
+    now += MOVE_MS;
     const p = prepareMove(state, step.by, step.action, { mid: clock.mid, seq, now });
     if (!p.ok) throw new Error(`seq ${seq} (${step.by} ${JSON.stringify(step.action)}): ${p.reason}`);
     writes.push(p.write);
@@ -198,10 +196,8 @@ export function simulate(start: GameState, steps: readonly Step[], clock: SimClo
 
 /** `sim` continued with more steps from its last state, the log seq and the clock running on (`clock` is sim's own). */
 export function extend(sim: Simulated, steps: readonly Step[], clock: SimClock): Simulated {
-  const elapsed = sim.steps.reduce((t, s) => t + (s.after ?? MOVE_MS), 0);
-  const more = simulate(sim.states[sim.states.length - 1], steps, {
-    mid: clock.mid, seq: clock.seq + sim.steps.length, at: clock.at + elapsed,
-  });
+  const made = sim.steps.length;
+  const more = simulate(sim.states[made], steps, { mid: clock.mid, seq: clock.seq + made, at: clock.at + made * MOVE_MS });
   return {
     steps: [...sim.steps, ...more.steps],
     states: [...sim.states, ...more.states.slice(1)],
