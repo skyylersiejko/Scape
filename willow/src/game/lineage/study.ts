@@ -81,9 +81,9 @@ function after(state: GameState, uid: Uid, moves: readonly GameAction[]): GameSt
   return at;
 }
 
-/** Both sides as Willow plays without a lineage, from `state` until TURNS turns have begun, the game ends, or MOVES moves. */
-export function playOn(state: GameState): GameState {
-  const until = state.turnNumber + TURNS;
+/** Both sides as Willow plays without a lineage, from `state` until `turns` turns have begun, the game ends, or MOVES moves. `willow`: how she plays there. */
+export function playOn(state: GameState, turns: number = TURNS, willow: typeof willowsMoves = willowsMoves): GameState {
+  const until = state.turnNumber + turns;
   let s = state;
   for (let moves = 0; moves < MOVES && !s.winner && s.turnNumber < until;) {
     const wait = getPending(s);
@@ -92,7 +92,7 @@ export function playOn(state: GameState): GameState {
     let made = 0;
     let plan: readonly GameAction[];
     try {
-      plan = willowsMoves(s, uid);
+      plan = willow(s, uid);
     } catch {
       plan = [];
     }

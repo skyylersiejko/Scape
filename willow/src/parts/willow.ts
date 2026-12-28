@@ -5,6 +5,7 @@ import { createInitialGameState } from '../game/engine';
 import type { AppScreen } from '../main';
 import { LocalController } from '../match/LocalController';
 import { willowLearning } from '../match/local/learning';
+import { readWillowLevel } from '../match/local/willowLevel';
 import { recordFeats } from '../net/achievements';
 import { beginPlacement, endPlacement, placementEndOf } from '../net/placementRecord';
 import { keptSkin } from '../net/skins';
@@ -23,7 +24,7 @@ export function createWillowScreen(onLeave: () => void): AppScreen {
   showWillowNotice();
   const uid = `guest_${Date.now()}`;
   const learning = willowLearning(uid);
-  const controller = new LocalController(createInitialGameState('local_game', uid, WILLOW_USER.uid), uid, { willow: learning?.lessons });
+  const controller = new LocalController(createInitialGameState('local_game', uid, WILLOW_USER.uid), uid, { willow: learning?.lessons, level: readWillowLevel() });
   learning?.follow(controller);
   recordFeats(controller);
   return new GameScreen((nav: string) => {
@@ -33,7 +34,7 @@ export function createWillowScreen(onLeave: () => void): AppScreen {
 
 /**
  * The placement game against Willow that the lobby has noted (N20.10, net/placementRecord.ts), once. Willow
- * plays as she does for everybody, and still goes over the game afterwards while learning is on (the owner's answer
+ * plays as she always has (never strong, N29: the first rank stays comparable), and still goes over the game afterwards while learning is on (the owner's answer
  * 2). How it ends is noted for the lobby, which counts it: a win or a loss does; a concede, or leaving before the
  * end, doesn't. Throws when no game waits (main.ts looks first).
  */

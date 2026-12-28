@@ -24,6 +24,8 @@ export interface WillowRunOptions {
   clockStart?: number;
   /** Ancient picked on the selection screen (card def). */
   ancient?: string;
+  /** How strong Willow plays, chosen on the Ancient selection as a player does. Normal: her rules alone, the same game every time; the strong one thinks in a worker, in real time. */
+  level?: 'normal' | 'strong';
   /** Virtual ms per wait step and after each action. */
   stepMs?: number;
   actionGapMs?: number;
@@ -32,6 +34,8 @@ export interface WillowRunOptions {
   /** Reuse a browser (a fresh context is still made); otherwise one is launched and closed. */
   browser?: Browser;
   headless?: boolean;
+  /** Hears of the game's page before it loads. */
+  onPage?: (page: Page) => void;
   /** Folder name under test-results/ for failure artefacts. */
   artifactsName?: string;
   /** Replay the setup of a recorded transcript (overrides the fields above). */
@@ -186,6 +190,7 @@ export async function runWillowGame(opts: WillowRunOptions): Promise<WillowRunRe
     await ctx.context.addInitScript(`window.__willowProbe = ${probePage.toString()};`);
     const opened = await ctx.newPage('player');
     page = opened.page;
+    opts.onPage?.(page);
     capture = opened.console;
     const p = page;
 
@@ -222,6 +227,7 @@ export async function runWillowGame(opts: WillowRunOptions): Promise<WillowRunRe
     flow.ancientOptions = pick.ancients!.map((a) => a.def);
     transcript.start.ancients = pick.ancients!.map((a) => a.name);
     if (!flow.ancientOptions.includes(meta.ancient)) throw new Error(`Ancient '${meta.ancient}' is not offered (${flow.ancientOptions.join(', ')})`);
+    await p.locator(`#btn-level-${opts.level ?? 'normal'}`).click({ timeout: ACTION_TIMEOUT_MS });
     // Willow picks hers on the game's clock, which stands still: she does it now, however long the screen took to come.
     await tick(meta.actionGapMs);
     await p.locator(`.ancient-select-card[data-id="${meta.ancient}"]`).click({ timeout: ACTION_TIMEOUT_MS });

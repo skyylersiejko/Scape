@@ -1,4 +1,5 @@
 import { beforeAll, describe, expect, inject, it } from 'vitest';
+import { launchChrome } from '../lib/browser.ts';
 import { formatEntry, KNOWN_PREEXISTING } from '../lib/console.ts';
 import { describeCoverage } from './willow/coverage.ts';
 import { assertReplayable, runMeta, runWillowGame, type WillowRunResult } from './willow/driver.ts';
@@ -9,7 +10,8 @@ import { compareWithGolden, describeTranscript, readGolden } from './willow/gold
  * an Ancient → a full scripted game (seeded randomness, paused fake clock) →
  * game-over screen → back to the start screen. The game is played once; the
  * tests below check different things about that one run, the last one being
- * the golden transcript (test/e2e/sp/golden/willow.json).
+ * the golden transcript (test/e2e/sp/golden/willow.json). It is played at the level "Normal", so it also says that
+ * Normal is Willow as she always was. A second game is played at "Strong", which has no golden: she thinks in real time.
  */
 const golden = readGolden();
 let replayError: string | null = null;
@@ -64,6 +66,20 @@ describe('Play vs Willow (seeded, scripted player)', () => {
   it('logs no unexpected console errors', () => {
     const unexpected = run.console.unexpected(KNOWN_PREEXISTING).map(formatEntry);
     expect(unexpected).toEqual([]);
+  });
+
+  it('the strong Willow: a full game to a natural end, thinking off the page, with no console errors', async () => {
+    const workers: string[] = [];
+    const browser = await launchChrome({ headless: true });
+    try {
+      const strong = await runWillowGame({ baseURL: inject('e2eBaseURL'), level: 'strong', browser, onPage: (page) => page.on('worker', (w) => { workers.push(w.url()); }), artifactsName: 'e2e-sp-willow-strong' });
+      console.log(`Strong Willow: ${describeTranscript(strong.transcript)} (${(strong.stats.realMs / 1000).toFixed(1)} s real)`);
+      expect([strong.flow.gameOver, strong.flow.backToStart]).toEqual([true, true]);
+      expect(workers.some((url) => url.includes('think.worker'))).toBe(true);
+      expect(strong.console.unexpected(KNOWN_PREEXISTING).map(formatEntry)).toEqual([]);
+    } finally {
+      await browser.close();
+    }
   });
 
   it('matches the golden transcript', () => {

@@ -10,6 +10,7 @@ import {
   ritualDraw, sacAncientAndLandscapes, sacrificeLandscape, study,
 } from '../../../src/game/engine';
 import { LocalController } from '../../../src/match/LocalController';
+import { readWillowLevel } from '../../../src/match/local/willowLevel';
 import { GameScreen } from '../../../src/screens/GameScreen';
 import { drag } from '../../ui/drag';
 import { seen } from '../../ui/seen';
@@ -86,6 +87,23 @@ describe('the local screen', () => {
     expect(q(el, '.center-turn-label')).not.toBeNull();
     expect(el.querySelectorAll('#hand-cards .card').length).toBeGreaterThanOrEqual(7);
     expect(q(el, '.wp-label-opp')!.textContent).toBe('Willow');
+  });
+
+  it('how strong Willow plays: chosen on the picker, kept for the next game, and not asked where there is no choice', () => {
+    const picker = (level?: 'normal' | 'strong') => {
+      const ctl = new LocalController(genesis(), HUMAN, { now: () => Date.now(), level });
+      screen?.destroy();
+      screen = new GameScreen(() => {}, { controller: ctl });
+      return { ctl, el: mount(screen.getElement()) };
+    };
+    const pressed = (el: HTMLElement) => [...el.querySelectorAll('.willow-level button')].map(b => `${b.textContent} ${b.getAttribute('aria-pressed')}`);
+    const { ctl, el } = picker('strong');
+    expect(pressed(el)).toEqual(['Normal false', 'Strong true']);
+    click(q(el, '#btn-level-normal'));
+    expect(pressed(el)).toEqual(['Normal true', 'Strong false']);
+    expect([ctl.level, readWillowLevel()]).toEqual(['normal', 'normal']);
+    // A placement game (parts/willow.ts) gives no level.
+    expect(q(picker().el, '.willow-level')).toBeNull();
   });
 
   it('a right-click on a landscape opens its box, where Sacrifice gives it up (sacrificeLandscape)', () => {

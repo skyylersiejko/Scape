@@ -11,6 +11,7 @@ import type { ActResult, MatchController, MatchUpdate } from '../match/MatchCont
 import { GameClock } from '../match/local/clock';
 import { PASS_OVERDUE_MS, goesBy, readAutoPass, writeAutoPass } from '../match/autoPassSetting';
 import { WILLOW_UID, type WillowDriver } from '../match/local/WillowDriver';
+import { writeWillowLevel, type WillowLevel } from '../match/local/willowLevel';
 import { byFinger, el } from '../ui/dom';
 import { esc } from '../ui/escape';
 import { icon, iconEl, type IconName } from '../ui/icons';
@@ -830,6 +831,22 @@ export class GameScreen {
     this.renderGame();
   }
 
+  /** How strong Willow plays, to choose until the game begins (match/local/willowLevel.ts). */
+  private levelHtml(): string {
+    const level = this.local?.level;
+    if (!level) return '';
+    const one = (is: WillowLevel, name: string): string => `<button type="button" id="btn-level-${is}" aria-pressed="${level === is}">${name}</button>`;
+    return `<div class="willow-level" role="group" aria-label="How strong Willow plays"><span aria-hidden="true">Willow</span>${one('normal', 'Normal')}${one('strong', 'Strong')}</div>`;
+  }
+
+  private chooseLevel(level: WillowLevel): void {
+    if (!this.local?.level) return;
+    this.local.level = level;
+    writeWillowLevel(level);
+    this.render();
+    this.container.querySelector<HTMLElement>(`#btn-level-${level}`)?.focus({ preventScroll: true });
+  }
+
   private renderAncientSelection(): void {
     const ancientCards = ANCIENTS.map(defId => {
       const def = CARD_DEFS[defId];
@@ -859,6 +876,7 @@ export class GameScreen {
           <p class="ancient-selection-subtitle">${this.seat.online && ps.ancient
             ? `Waiting for ${esc(this.seat.opponent)} to choose…`
             : howToUse}</p>
+          ${this.levelHtml()}
           <button type="button" id="btn-picker-back" class="ancient-selection-back">${this.seat.online ? '← Leave match' : '← Back'}</button>
         </div>
         <div class="ancient-selection-grid">
@@ -1424,6 +1442,8 @@ export class GameScreen {
     'btn-settings-volume': () => this.fxSetting(nextVolume),
     'btn-settings-motion': () => this.fxSetting(() => setMotion(!fxSettings().motion)),
     'btn-picker-back': () => this.leavePicker(),
+    'btn-level-normal': () => this.chooseLevel('normal'),
+    'btn-level-strong': () => this.chooseLevel('strong'),
 
     // Windows
     'btn-my-yard': () => {
