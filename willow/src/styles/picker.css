@@ -1,0 +1,181 @@
+/* The Ancient choice before a game (screens/GameScreen.ts, renderAncientSelection), in every size of window: a night sky
+   (ui/nightSky.ts), over it a window with the five Ancients in frames of gold, and one with the player's hand (the owner,
+   28 Dec 2026). The frames come as pictures from ui/pickerFrames.ts: --box, --box-lit, --window, --arrow.
+
+   An art pixel is --px wide: 3 px, 2 px in a small window, 4 px in a very large one. What is drawn here is made of whole ones. */
+.game-screen { --px: 3px; }
+@media (max-width: 1000px), (max-height: 700px) { .game-screen { --px: 2px; } }
+@media (min-width: 1900px) and (min-height: 1000px) { .game-screen { --px: 4px; } }
+
+.game-screen:has(> .night-sky) { position: relative; }
+.night-sky { position: absolute; top: 0; left: 0; image-rendering: pixelated; pointer-events: none; }
+
+/* Where the room for a word or a button counts, the rules ask for the width in here (@container), which a phone's notch takes from. */
+.ancient-selection-screen { container-type: inline-size; position: relative; flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; align-items: center; padding: 24px 20px; }
+
+/* ── The title, and the way back ─────────────────────────────────────────────────────────────── */
+
+.ancient-selection-header { flex: none; margin-bottom: 24px; text-align: center; }
+.ancient-selection-title { margin-bottom: 8px; font-family: 'Press Start 2P', monospace; font-size: 11px; color: var(--gold); text-shadow: var(--pixel-shadow); }
+.ancient-selection-title .ico { vertical-align: calc(.56em - 16px); } /* its middle on the middle of the letters */
+@container (min-width: 860px) { .ancient-selection-title { font-size: 16px; } }
+/* Words that stand on the sky have a black edge, so that no star touches a letter. */
+:is(.ancient-selection-subtitle, .willow-level) { font-size: 12px; color: var(--lav-l); text-shadow: 2px 0 #000, -2px 0 #000, 0 2px #000, 0 -2px #000, 2px 2px #000, -2px 2px #000, 2px -2px #000, -2px -2px #000; }
+.ancient-selection-subtitle { text-wrap: balance; }
+.ancient-selection-back { margin-top: 12px; padding: 6px 14px; font-size: 12px; }
+/* How strong Willow plays (levelHtml), beside the way back where there is room. */
+.willow-level { display: inline-flex; gap: 8px; align-items: center; margin: 12px 12px 0 0; }
+.willow-level button { padding: 6px 14px; font-size: 12px; text-shadow: none; }
+.willow-level button[aria-pressed='true'] { border-color: var(--green); color: var(--green); }
+/* The rulebook's button (rulebook.css) scrolls with all this. The game's screen keeps clear of a phone's notch already. */
+.ancient-selection-screen > #btn-rulebook { top: 12px; right: 12px; }
+
+/* ── The windows and the boxes ───────────────────────────────────────────────────────────────── */
+
+:is(.ancient-selection-grid, .ancient-selection-hand) {
+  border: calc(4 * var(--px)) solid; border-image: var(--window) 60 / calc(5 * var(--px)); image-rendering: pixelated;
+  background: repeating-conic-gradient(#1c1240 0 25%, #221749 0 50%) 0 0 / calc(2 * var(--px)) calc(2 * var(--px)) padding-box;
+}
+.ancient-selection-grid { display: flex; flex-wrap: wrap; justify-content: center; gap: calc(3 * var(--px)); max-width: 100%; padding: calc(3 * var(--px)); }
+
+/* An Ancient: under the mouse its frame lights up at once, and an arrow points at it. On a touch screen it is lit while a
+   finger is on it: a hover would stay on whatever box comes to lie where the last tap was. */
+.ancient-select-card {
+  position: relative; width: 168px; min-width: 0; padding: calc(2 * var(--px)); cursor: pointer;
+  border: calc(4 * var(--px)) solid; border-image: var(--box) 84 / calc(7 * var(--px)); background: var(--night) padding-box;
+}
+.ancient-select-card:active { border-image-source: var(--box-lit); background-color: #35205f; }
+@media (hover: hover) {
+  .ancient-select-card:hover { border-image-source: var(--box-lit); background-color: #35205f; transform: translateY(calc(-1 * var(--px))); }
+  .ancient-select-card:hover::before {
+    content: ''; position: absolute; z-index: 1; bottom: calc(100% + 2 * var(--px) + 8px); left: calc(50% - 4.5 * var(--px)); width: calc(9 * var(--px)); height: calc(6 * var(--px));
+    background: var(--arrow) 0 0 / 100% 100%; animation: ancient-arrow .8s steps(2) infinite;
+  }
+  /* The pixel that it leaves free as it rises is still its own: else it would flicker under a mouse that rests on its foot. */
+  .ancient-select-card:hover::after { content: ''; position: absolute; top: 100%; right: calc(-4 * var(--px)); left: calc(-4 * var(--px)); height: calc(5 * var(--px)); }
+}
+@keyframes ancient-arrow { to { transform: translateY(calc(2 * var(--px))); } }
+/* The card's picture, 2 px to a pixel of its own, without the margin round the card in it. */
+.ancient-select-img { display: flex; justify-content: center; height: 116px; margin-bottom: 8px; overflow: hidden; }
+.ancient-select-img > img { flex: none; width: 128px; height: 128px; margin-top: -6px; }
+/* The Ancient's sign, a medal in the middle of the frame's upper side. */
+.ancient-select-sign { position: absolute; top: calc(-2 * var(--px) - 8px); left: calc(50% - 8px); line-height: 0; }
+.ancient-select-name { margin-bottom: 6px; font: 11px/1.2 'Press Start 2P', monospace; color: var(--gold); }
+.ancient-select-desc { font-size: 11px; line-height: 1.4; color: var(--lav-l); }
+
+.ancient-selection-hand { margin-top: calc(4 * var(--px)); padding: calc(2 * var(--px)) calc(4 * var(--px)) calc(3 * var(--px)); }
+.ancient-selection-hand h2 { margin-bottom: 8px; font-size: 11px; font-weight: normal; text-align: center; color: var(--text-dim); }
+.ancient-selection-cards { display: flex; gap: 8px; justify-content: center; }
+.ancient-selection-cards .card { width: 104px; height: 147px; cursor: default; }
+
+/* ── A window with room: all in its middle, and larger with it ───────────────────────────────── */
+
+@media (min-width: 901px) and (min-height: 621px) {
+  .ancient-selection-header { margin: auto 0 calc(5 * var(--px)); }
+  .ancient-selection-title { font-size: calc(8 * var(--px)); text-shadow: var(--px) var(--px) 0 #000; }
+  .ancient-selection-grid { flex-wrap: nowrap; }
+  .ancient-select-card { width: max(168px, 60 * var(--px)); }
+  :is(.ancient-select-name, .ancient-select-desc) { font-size: max(12px, 4 * var(--px)); }
+  .ancient-selection-hand { margin-bottom: auto; }
+}
+@media (min-width: 1900px) and (min-height: 1000px) {
+  .ancient-select-img { height: 174px; }
+  .ancient-select-img > img { width: 192px; height: 192px; margin-top: -9px; }
+  .ancient-select-sign { top: calc(-2 * var(--px) - 16px); left: calc(50% - 16px); }
+  .ancient-select-sign > .ico { width: 32px; height: 32px; }
+  .ancient-select-card:hover::before { bottom: calc(100% + 2 * var(--px) + 16px); }
+}
+
+/* ── A small window: the Ancients scroll, and the hand stays in sight at its foot, all of it in one row ─────── */
+
+@media (max-width: 900px), (max-height: 620px) {
+  .ancient-selection-screen { padding: 24px 16px 0; }
+  .ancient-selection-header { margin-bottom: 8px; }
+  .ancient-selection-grid { max-width: none; margin: 0 -16px 8px; padding: 4px 2px 2px; gap: 6px 4px; }
+  .ancient-select-card { padding: 2px 4px; }
+  .ancient-selection-hand { position: sticky; z-index: 2; bottom: 0; align-self: stretch; margin: auto -16px 0; padding: 4px 8px 8px; border-width: calc(4 * var(--px)) 0 0; border-image-width: calc(5 * var(--px)) 0 0; }
+  .ancient-selection-hand h2 { margin-bottom: 6px; }
+  .ancient-selection-cards { gap: 4px; }
+  .ancient-selection-cards .card { flex: 0 1 auto; width: 72px; min-width: 0; height: auto; aspect-ratio: 112 / 158; } /* by its width, not a flex-basis: Safari would make the row wider than its cards */
+}
+@media (max-width: 599.98px) { .ancient-selection-hand { padding-bottom:22px; } } /* the version's corner */
+@media (min-width: 600px) and (max-width: 900px) {
+  .ancient-selection-grid { align-self: stretch; }
+  .ancient-select-card { flex: 1 1 0; }
+}
+/* Five in a row: in the title's letters "Imagination" is wider than such a box. */
+@media (min-width: 600px) {
+  @container (max-width: 727.98px) { .ancient-select-name { font: 14px/1.15 'Share Tech Mono', monospace; } }
+}
+/* Half of a tablet's screen: three to a row, the paintings as high as leaves both rows in view. */
+@media (max-width: 599.98px) {
+  .ancient-select-card { width: min(168px, (100% - 10px) / 3); }
+  .ancient-select-img { height: clamp(60px, 50vh - 282px, 116px); height: clamp(60px, 50dvh - 282px, 116px); }
+}
+/* A phone held upright: two to a row, so that a name has the room of its longest word. The painting without the card's foot. */
+@media (max-width: 480px) {
+  .ancient-select-card { width: calc(50% - 2px); }
+  .ancient-select-img { height: 60px; margin-bottom: 6px; }
+}
+
+/* On a phone the picker begins below the rulebook's button, and online below the match chat's, over its top left
+   (chat.css, slot `result`): both 4 px from the top. */
+@media (max-width: 720px) {
+  .ancient-selection-screen.is-online, .ancient-selection-screen:has(> #btn-rulebook) { padding-top: 56px; }
+  .ancient-selection-screen > #btn-rulebook { top: 4px; }
+}
+/* A ranked match's stakes meanwhile (ui/match/StakesLine.ts): under the chat's button, both at the top left beside the title;
+   where a board has them they would lie on the Ancients. On a phone the chip of its board, at the top beside that button. */
+@media (min-width: 720.02px) and (min-height: 500.02px) {
+  #online-match:has(.ancient-selection-screen) :is(.match-chrome-side, .matchchat-place.is-result) { top: calc(12px + env(safe-area-inset-top)) !important; }
+  #online-match:has(.ancient-selection-screen) .match-chrome-side { gap: 0 !important; } /* the chat has no place of its own in here meanwhile */
+  #online-match:has(.ancient-selection-screen) #match-stakes { max-width: 197px !important; } /* as wide as the usual words: a placement game's take two lines */
+}
+#online-match:has(.ancient-selection-screen) .match-stakes { margin-top: 48px; }
+@media (max-width: 720px), (max-height: 500px) {
+  #online-match:has(.ancient-selection-screen) .match-stakes { position: fixed !important; top: calc(4px + env(safe-area-inset-top)); left: calc(84px + env(safe-area-inset-left)); margin: 0; }
+  #online-match:has(.ancient-selection-screen) #match-stakes { top: calc(100% + 4px) !important; }
+}
+
+/* ── A phone on its side: all five Ancients in one row, each with its name and what it does, over the hand ──── */
+
+@media (max-height: 500px) {
+  .ancient-selection-hand { display: flex; align-items: center; justify-content: center; gap: 12px; }
+  /* In half of a phone's screen the heading gives way first, then the cards. */
+  .ancient-selection-hand h2 { flex-shrink: 99; margin: 0; }
+  .ancient-selection-cards { min-width: 0; }
+  .ancient-selection-cards .card { width: 48px; }
+}
+/* The way back is beside the title, between the chat and the rulebook. The window with the Ancients stands open on the
+   hand, whose edge closes it. */
+@media (min-width: 600px) and (max-height: 500px) {
+  .ancient-selection-screen, .ancient-selection-screen.is-online, .ancient-selection-screen:has(> #btn-rulebook) { padding-top: 8px; }
+  .ancient-selection-header { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 4px 16px; min-height: 44px; margin-bottom: 4px; }
+  :is(.ancient-selection-title, .ancient-selection-back, .willow-level) { margin: 0; }
+  .ancient-selection-title:has(+ .ancient-selection-subtitle) { display: none; } /* whom one waits for stands in its place */
+  .ancient-selection-grid { align-self: stretch; flex: 1 0 auto; flex-wrap: nowrap; margin-bottom: 0; border-bottom: 0; border-image-width: calc(5 * var(--px)) calc(5 * var(--px)) 0; }
+  .ancient-select-card { flex: 1 1 0; width: auto; }
+  .ancient-select-img { height: clamp(44px, 100vh - 302px, 116px); height: clamp(44px, 100dvh - 302px - env(safe-area-inset-bottom), 116px); margin-bottom: 4px; }
+  .ancient-selection-hand { margin-top: 0; }
+  .ancient-selection-screen > #btn-rulebook { top: 8px; }
+  .ancient-selection-screen > #btn-rulebook > .rulebook-word { display: none; }
+  #online-match:has(.ancient-selection-screen) .matchchat-place.is-result { top: calc(8px + env(safe-area-inset-top)); }
+  /* The stakes there: beside the rulebook. */
+  #online-match:has(.ancient-selection-screen) .match-stakes { top: calc(8px + env(safe-area-inset-top)); right: calc(64px + env(safe-area-inset-right)); left: auto; }
+  #online-match:has(.ancient-selection-screen) #match-stakes { right: 0; left: auto !important; }
+}
+/* A small one: without the title's two signs, and in the smallest a little to the left, the way back is clear of the rulebook. */
+@media (min-width: 600px) and (max-height: 500px) {
+  @container (max-width: 727.98px) {
+    .ancient-selection-title > .ico { display: none; }
+    .ancient-select-img { height: clamp(34px, 100vh - 312px, 116px); height: clamp(34px, 100dvh - 312px - env(safe-area-inset-bottom), 116px); }
+  }
+  @container (max-width: 687.98px) {
+    .ancient-selection-grid { border-inline: 0; border-image-width: calc(5 * var(--px)) 0 0; gap: 2px; }
+    .ancient-select-card { padding: 2px; }
+    #online-match:has(.match-stakes:not([hidden])) .ancient-selection-back { margin-right: 32px; }
+  }
+  @container (max-width: 627.98px) {
+    .ancient-selection-header { gap: 4px 8px; padding-right: 40px; }
+  }
+}

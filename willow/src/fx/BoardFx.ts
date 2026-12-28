@@ -9,6 +9,8 @@ import { Synth } from './synth';
 
 /** More changes than this at once are a match catching up: only the last is shown. */
 const MOST_AT_ONCE = 4;
+/** The jingle comes this long after the Ancients. They are on the screen by then: the first sound of all can hold a page up for a fifth of a second. */
+const JINGLE_AFTER_MS = 150;
 
 function safely<T>(run: () => T, otherwise: T): T {
   try {
@@ -53,6 +55,19 @@ export class BoardFx {
   /** The board has been drawn anew. */
   redrawn(): void {
     safely(() => this.motion.redrawn(), undefined);
+  }
+
+  /**
+   * The Ancient choice opens: the starting jingle. The press that led here came before this screen listened for one. On a
+   * page that was never pressed (loaded anew in the middle of the choice) it is left out: the browser would keep it back.
+   */
+  opens(): void {
+    if (navigator.userActivation?.hasBeenActive === false) return;
+    setTimeout(() => {
+      if (this.closed) return;
+      this.wake();
+      this.play('opening');
+    }, JINGLE_AFTER_MS);
   }
 
   /** The player's move was refused. */

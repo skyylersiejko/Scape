@@ -12,8 +12,6 @@
 :is(.lobby-bar-end, .friends-screen-bar, .navbar) > #btn-rulebook { position: static; flex: none; }
 @media not all and (pointer: coarse) { :is(.lobby-bar-end, .friends-screen-bar, .navbar) > #btn-rulebook { min-width: 40px; min-height: 40px; } }
 :is(.friends-screen-bar, .navbar) > #btn-rulebook { margin-left: auto; }
-/* The picker scrolls, and the button with it. */
-.ancient-selection-screen:has(> #btn-rulebook) { position: relative; }
 
 /* No room beside a page's card: the button is in the card's first row, with the way back (page.css). */
 @media (max-width: 1099.98px) {
@@ -28,11 +26,9 @@
   .signin-window > #btn-rulebook { top: 10px; right: 10px; }
   .signin-window:has(> #btn-rulebook) > h1 { padding-inline: 44px; }
 }
-/* The picker begins below the button, and a result's lines (match-status.css) end before it, as both leave an online
-   match's chat its room at the left. */
+/* A result's lines (match-status.css) end before the button, as they leave an online match's chat its room at the left. */
 @media (max-width: 720px) {
-  :is(.ancient-selection-screen, .overlay) > #btn-rulebook { top: calc(4px + env(safe-area-inset-top)); }
-  .ancient-selection-screen:has(> #btn-rulebook) { padding-top: calc(56px + env(safe-area-inset-top)); }
+  .overlay > #btn-rulebook { top: calc(4px + env(safe-area-inset-top)); }
   #online-match:has(.overlay > #btn-rulebook) > .match-chrome-result { padding-right: calc(64px + env(safe-area-inset-right)); }
 }
 

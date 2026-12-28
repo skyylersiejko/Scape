@@ -148,7 +148,7 @@ describe('mobile (E12): the screens without a server', () => {
         await page.waitForSelector('#rulebook', { state: 'detached' });
         await page.goto(`${base}#/willow`);
         await page.waitForSelector('.ancient-select-card');
-        expect(await page.textContent('.ancient-selection-subtitle')).toMatch(/^Touch and hold your Ancient/);
+        expect(await page.locator('.ancient-selection-subtitle').count(), 'words on how an Ancient is used').toBe(0);
         await look(page, 'willow-picker', device);
         expect(await rulesWays(page)).toEqual(['btn-rulebook']);
         await tap(page, '.ancient-select-card[data-id="nest_of_swarm"]');
@@ -284,6 +284,10 @@ describe('mobile (E12): the screens without a server', () => {
         await tap(page, '#btn-picker-back');
         await page.waitForSelector('#game-question');
         await look(page, 'online-picker-leave', device);
+        await harness(d, 'online-picker');
+        await tap(page, '.ancient-select-card[data-id="misty_isle"]');
+        await page.waitForSelector('.ancient-selection-subtitle');
+        await look(page, 'online-picker-waiting', device);
 
         await harness(d, 'online-board');
         await playAnyway(device, page);

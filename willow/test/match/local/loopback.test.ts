@@ -56,7 +56,7 @@ describe('two seats over one action log', () => {
     q(A, '.ancient-select-card[data-id="nest_of_swarm"]')!.click();
     await settle();
     expect(q(A, '.ancient-selection-subtitle')!.textContent).toBe('Waiting for Bob to choose…');
-    expect(q(B, '.ancient-selection-subtitle')!.textContent).not.toContain('Waiting');
+    expect(q(B, '.ancient-selection-subtitle')).toBeNull();
     q(B, '.ancient-select-card[data-id="misty_isle"]')!.click();
     await settle();
     for (const uid of [A, B]) expect(q(uid, '.ancient-selection-screen')).toBeNull();
