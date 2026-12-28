@@ -1,7 +1,7 @@
 {
   "name": "scape-willow",
   "private": true,
-  "version": "1.5.4",
+  "version": "1.5.5",
   "type": "module",
   "scripts": {
     "dev": "vite",
