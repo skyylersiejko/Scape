@@ -97,6 +97,8 @@ export class WillowDriver {
   pause(): void {
     if (this.left !== null) return;
     this.left = this.wait ? this.wait.at - this.ctl.now() : 0;
+    // A thought that is through waits with her; an unfinished one is stopped, and begins anew when the game goes on.
+    if (this.thinking && !this.thinking.thought.done) this.think(null);
     this.arm();
   }
 
@@ -107,6 +109,7 @@ export class WillowDriver {
     this.left = null;
     if (this.wait) this.wait = { ...this.wait, at };
     if (this.countdown) this.countdown = this.wait;
+    if (!this.thinking) this.think(this.wait);
     this.arm();
   }
 
@@ -175,7 +178,7 @@ export class WillowDriver {
     } finally {
       this.moving = false;
     }
-    if (this.wait) this.think(getPending(this.ctl.state));
+    this.think(this.wait);
   }
 
   private decide(): readonly GameAction[] {
@@ -206,7 +209,7 @@ export class WillowDriver {
     this.thinker?.stop();
     this.thinker = this.thinkerNow();
     const { state } = this.ctl;
-    if (!this.thinker || !pending?.actors.includes(WILLOW_UID) || pending.kind === 'pregame' || pending.kind === 'early' || nothingNew(state, WILLOW_UID)) return;
+    if (!this.thinker || this.left !== null || !pending?.actors.includes(WILLOW_UID) || pending.kind === 'pregame' || pending.kind === 'early' || nothingNew(state, WILLOW_UID)) return;
     const own = this.own();
     if (own.moves.length === 0) return;
     const thought = this.thinker.begin(state, WILLOW_UID, own.moves, () => {

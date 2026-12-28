@@ -151,15 +151,43 @@ describe("her driver, while she thinks", () => {
     expect(made[0]).toEqual({ action: OTHER[0], at: THINK_MS });
   });
 
-  it('a pause holds her back, ready or not', async () => {
+  it('a thought that is through waits with her while the game stands still', async () => {
     const { driver, made } = open();
-    driver.pause();
     last().say(OTHER, true);
+    driver.pause();
     await vi.advanceTimersByTimeAsync(5000);
     expect(made).toEqual([]);
     driver.resume();
     await vi.advanceTimersByTimeAsync(3000);
-    expect(made[0].action).toEqual(OTHER[0]);
+    expect([made[0].action, FakeWorker.all.length > 0 && FakeWorker.all[0].asked[0].own]).toEqual([OTHER[0], OWN]);
+  });
+
+  it('a pause stops an unfinished thought, and it begins anew when the game goes on, with all its time', async () => {
+    const { ctl, driver, made } = open();
+    const before = last();
+    driver.pause();
+    expect(before.ended).toBe(true);
+    // Whatever moves meanwhile (a setting), she doesn't think while the game stands still.
+    driver.next();
+    await vi.advanceTimersByTimeAsync(5000);
+    expect([made.length, FakeWorker.all.length]).toEqual([0, 1]);
+    driver.resume();
+    expect(FakeWorker.all.length).toBe(2);
+    before.say(OTHER, true); // too late: nobody asks this one any more
+    last().say(OTHER, false);
+    await vi.advanceTimersByTimeAsync(THINK_MS - 1);
+    expect(made).toEqual([]);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(made[0]).toEqual({ action: OTHER[0], at: 5000 + THINK_MS });
+    ctl.dispose();
+  });
+
+  it('a thought that the time limit cut short ends with the game, when her move ends it', async () => {
+    const { ctl } = open();
+    const asked = last();
+    asked.say([{ t: 'concede' }], false);
+    await vi.advanceTimersByTimeAsync(THINK_MS);
+    expect([ctl.state.winner, asked.ended, FakeWorker.all.length, vi.getTimerCount()]).toEqual([HUMAN, true, 1, 0]);
   });
 
   it('keeps her worker through a move of several parts, and thinks once it is made', async () => {
