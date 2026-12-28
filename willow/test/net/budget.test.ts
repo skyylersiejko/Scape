@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Route } from '../../src/main';
 import { PROTOCOL_VERSION, configPath, presencePath } from '../../src/net/contract';
 import { KEEP_KEY, USE_HERE_KEY, type TabGuard } from '../../src/net/tabLock';
+import { fakeApp } from './app-fake';
 import { FakeChannels, FakeLocks, FakeServer, LAG_MS, tabStorage, type FakeClient } from './tabLock-fakes';
 
 const ME = 'u1';
@@ -90,6 +91,7 @@ afterEach(() => {
   for (const end of cleanup.splice(0)) end();
   vi.useRealTimers();
   vi.unstubAllEnvs();
+  vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
 
@@ -465,6 +467,56 @@ describe('a page that is too old', () => {
     gone();
     await wait(1_000);
     expect(cover()).toBe('outdated');
+  });
+
+  it('the desktop app gets the new one itself: the cover says how far that is, and its button does what it says', async () => {
+    const app = fakeApp();
+    vi.stubGlobal('electronAPI', app.electronAPI);
+    const open = vi.spyOn(window, 'open').mockReturnValue(null);
+    const { shell, server, reload } = await browser();
+    await shell.open();
+    expect(app.update.look).not.toHaveBeenCalled();
+    tooOld(server);
+    expect(app.update.look).toHaveBeenCalled();
+    expect([title(), buttons()]).toEqual(['There is a new version of Scape', ['Play Willow']]);
+    expect(text()).toContain('looking for the new one');
+    await wait(0);
+
+    app.says({ state: 'failed' });
+    expect(text()).toContain('Get it from scapecg.com');
+    expect(buttons()).toEqual(['Open scapecg.com', 'Play Willow']);
+    $('#btn-online-cover')!.focus();
+    $('#btn-online-cover')!.click();
+    expect(open.mock.calls).toEqual([['https://scapecg.com']]);
+
+    app.says({ state: 'looking' }); // by itself, some minutes later
+    app.says({ state: 'loading', percent: 37 });
+    expect(text()).toContain('downloading the new one: 37%');
+    expect(buttons()).toEqual(['Play Willow']);
+    expect(document.activeElement?.id).toBe('btn-online-cover-willow'); // the button that had the focus is gone
+
+    app.says({ state: 'ready', version: '1.6.1' });
+    expect(buttons()).toEqual(['Restart to update', 'Play Willow']);
+    expect(app.update.restart).not.toHaveBeenCalled();
+    $('#btn-online-cover')!.click();
+    expect(app.update.restart).toHaveBeenCalledTimes(1);
+    expect(reload).not.toHaveBeenCalled();
+  });
+
+  it('the desktop app looks as soon as the servers say it, during a match too, and nothing is shown over the match', async () => {
+    const app = fakeApp();
+    vi.stubGlobal('electronAPI', app.electronAPI);
+    const { shell, server, budget } = await browser();
+    await shell.open();
+    const gone = budget.showingMatch(() => ({ live: true, board: true }));
+    tooOld(server);
+    expect(app.update.look).toHaveBeenCalledTimes(1);
+    app.says({ state: 'ready', version: '1.6.1' });
+    await wait(2_000);
+    expect(cover()).toBeNull();
+    gone();
+    await wait(1_000);
+    expect([cover(), buttons()]).toEqual(['outdated', ['Restart to update', 'Play Willow']]);
   });
 });
 

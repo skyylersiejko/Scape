@@ -21,7 +21,7 @@ import { configOf } from './config';
 import { isConnectionReleased, onlineHolds, retainOnline, type FirebaseClient } from './firebase';
 import { ownPresence } from './presence';
 import { createTabGuard, type TabGuard } from './tabLock';
-import { isOutdated, pageIsThere, reloadToUpdate, updateHelp } from './version';
+import { appUpdates, isOutdated, pageIsThere, takeUpdate, updateHelp } from './version';
 
 /** With nothing pressed for this long, the connection is given back. */
 export const IDLE_MS = 10 * 60_000;
@@ -131,10 +131,12 @@ export function createOnlinePage(options: OnlinePageOptions): OnlinePage {
     act: () => {
       const shown = cover.kind;
       if (shown === 'elsewhere' || shown === 'left') guard?.useHere();
-      else if (shown === 'outdated' && engine !== null) reloadToUpdate(engine, reload);
+      else if (shown === 'outdated' && engine !== null) takeUpdate(engine, reload);
       else if (shown === 'unreachable') void retry();
     },
   });
+  // The desktop app's own update: the cover says how far it is, at once, so its button always does what it says.
+  appUpdates()?.subscribe(() => { if (cover.kind === 'outdated') draw(Date.now()); });
 
   // ── The connection ──
 
@@ -234,7 +236,10 @@ export function createOnlinePage(options: OnlinePageOptions): OnlinePage {
 
   function draw(now: number): void {
     const kind = routes === 0 ? null : kindAt(now);
-    if (kind === 'outdated' && cover.kind !== kind) void session?.cancelSearch(); // it must not open a match under this
+    if (kind === 'outdated' && cover.kind !== kind) {
+      void session?.cancelSearch(); // it must not open a match under this
+      appUpdates()?.look();
+    }
     cover.show(kind, kind === null ? null : wordsOf(kind, engine, retrying));
   }
 
@@ -340,6 +345,7 @@ export function createOnlinePage(options: OnlinePageOptions): OnlinePage {
       });
       configOf(client).subscribe((config) => {
         engine = config.engine;
+        if (isOutdated(engine)) appUpdates()?.look(); // during a match too: it is fetched meanwhile
         look();
       });
       // A takeover ends the search here at once (tabLock.ts lost()), and the tab that took over
@@ -439,6 +445,7 @@ function createCover({ act, willow }: { readonly act: () => void; readonly willo
         if (title.textContent !== words.title) title.textContent = words.title;
         if (text.textContent !== words.text) text.textContent = words.text;
         button.textContent = words.button ?? '';
+        if (words.button === null && document.activeElement === button) toWillow.focus(); // or the keys would lead nowhere
         button.hidden = words.button === null;
         toWillow.hidden = !words.willow;
         button.disabled = toWillow.disabled = words.busy ?? false;

@@ -11,7 +11,7 @@ export function isOutdated(engine: number | null): boolean {
   return engine !== null && engine > PROTOCOL_VERSION;
 }
 
-/** What the player reads and can do. `button` is null where the page can't do it for them. */
+/** What the player reads and can do. `button` is null while there is nothing to press. */
 export interface UpdateHelp {
   readonly text: string;
   readonly button: string | null;
@@ -22,22 +22,41 @@ export const UPDATE_TRIED_KEY = 'scape.update-tried';
 
 /**
  * In the browser a reload brings the new version; a copy of the old one may stay in between for
- * some minutes. The desktop app has to be downloaded again, and can't open a page itself
- * (electron/preload.cjs), so that is only words.
+ * some minutes. The desktop app fetches it itself (`app`: how far that is; null in a browser).
  */
-export function updateHelp(engine: number, desktop = isDesktopApp(), store = tabStore()): UpdateHelp {
-  if (desktop) {
-    return {
-      text: "This one can't play online any more. Download the new version from where you got this one, and open that. Willow still plays here.",
-      button: null,
-    };
-  }
+export function updateHelp(engine: number, app = appUpdate(), store = tabStore()): UpdateHelp {
+  if (app) return appHelp(app);
   return {
     text: store?.getItem(UPDATE_TRIED_KEY) === String(engine)
       ? 'This is still the old one. It can take up to ten minutes until the new one reaches you. Try again then.'
       : "This page is still the old one and can't play online any more. Loading the new one takes a few seconds.",
     button: 'Reload to update',
   };
+}
+
+function appHelp(app: AppUpdate): UpdateHelp {
+  switch (app.state) {
+    case 'looking':
+      return { text: "This one can't play online any more. Scape is looking for the new one. You can play Willow meanwhile.", button: null };
+    case 'loading':
+      return { text: `This one can't play online any more. Scape is downloading the new one: ${app.percent}%. You can play Willow meanwhile.`, button: null };
+    case 'ready':
+      return { text: 'The new one is here. Scape closes, and opens again with it in a moment.', button: 'Restart to update' };
+    case 'none': // it has looked, and found none
+    case 'failed':
+      return {
+        text: "This one can't play online any more, and Scape could not download the new one itself. Get it from scapecg.com and open that. Willow still plays here.",
+        button: 'Open scapecg.com',
+      };
+  }
+}
+
+/** What the button of updateHelp() does. */
+export function takeUpdate(engine: number, reload: () => void): void {
+  const app = appUpdate();
+  if (!app) reloadToUpdate(engine, reload);
+  else if (app.state === 'ready') appUpdates()?.restart();
+  else window.open(DOWNLOAD_PAGE); // in the browser, as every link out of the app (electron/main.cjs)
 }
 
 /** Loads the page again, and remembers for which version. */
@@ -84,6 +103,81 @@ export async function pageIsThere(): Promise<boolean> {
 /** electron/preload.cjs is the only one that sets this. */
 export function isDesktopApp(page: object = globalThis): boolean {
   return 'electronAPI' in page;
+}
+
+// ── The desktop app's own update (electron/updates.cjs) ───────────────────────
+
+/** Where the installers are. */
+export const DOWNLOAD_PAGE = 'https://scapecg.com';
+
+/** How it stands. `failed` is no news for the player as long as this version still plays online. */
+export type AppUpdate =
+  | { readonly state: 'none' | 'looking' | 'failed' }
+  | { readonly state: 'loading'; readonly percent: number }
+  | { readonly state: 'ready'; readonly version: string };
+
+/** What electron/preload.cjs gives the page. An answer is null when the page isn't the app's own. */
+export interface UpdateBridge {
+  state(): Promise<AppUpdate | null>;
+  onChange(hear: (update: AppUpdate) => void): void;
+  look(): Promise<AppUpdate | null>;
+  restart(): Promise<boolean | null>;
+}
+
+export interface AppUpdates {
+  readonly now: AppUpdate;
+  subscribe(listener: () => void): () => void;
+  /** This page is too old for the servers: the app looks for a new version at once, and goes on looking. */
+  look(): void;
+  /** Closes the app and opens it again as the new version. Only for what the player has pressed. */
+  restart(): void;
+}
+
+/** One for each bridge, which means one for the page. */
+const followed = new WeakMap<UpdateBridge, AppUpdates>();
+
+/** Null in a browser. */
+export function appUpdates(page: { readonly electronAPI?: { readonly update?: UpdateBridge } } = globalThis as object): AppUpdates | null {
+  const bridge = page.electronAPI?.update;
+  if (!bridge) return null;
+  const known = followed.get(bridge) ?? follow(bridge);
+  followed.set(bridge, known);
+  return known;
+}
+
+/** Null in a browser. An app without an updater can only be downloaded again. */
+function appUpdate(): AppUpdate | null {
+  return isDesktopApp() ? appUpdates()?.now ?? { state: 'failed' } : null;
+}
+
+function follow(bridge: UpdateBridge): AppUpdates {
+  let now: AppUpdate = { state: 'none' };
+  let heard = false;
+  const listeners = new Set<() => void>();
+  const hear = (next: AppUpdate | null): void => {
+    heard = true;
+    now = next ?? { state: 'failed' };
+    for (const listener of [...listeners]) listener();
+  };
+  const fails = () => hear(null);
+  bridge.onChange(hear);
+  bridge.state().then((first) => { if (!heard) hear(first); }, fails);
+  return {
+    get now() {
+      return now;
+    },
+    subscribe(listener) {
+      listeners.add(listener);
+      return () => { listeners.delete(listener); };
+    },
+    look() {
+      if (now.state === 'none' || now.state === 'failed') hear({ state: 'looking' }); // until the app answers
+      bridge.look().then(hear, fails);
+    },
+    restart() {
+      void bridge.restart().catch(() => {});
+    },
+  };
 }
 
 function tabStore(): Pick<Storage, 'getItem' | 'setItem'> | null {
