@@ -10,8 +10,9 @@ import type { GameDeadline, GameState, PendingKind } from '../../types';
 import type { GameAction, Uid } from '../../game/actions/types';
 import { willowsChoice, willowsMoves, type WillowChoice } from '../../game/ai';
 import type { Lineage } from '../../game/lineage/store';
-import { responseReasons } from '../../game/legal';
+import { WINDOWS, stopReasons } from '../../game/legal';
 import { EARLY_AUTO_MS, getPending, timerFor, type Pending } from '../../game/pending';
+import { AUTO_PASS_DELAY_MS, QUIET_PASS_DELAY_MS, nothingNew, readAutoPass } from '../autoPassSetting';
 import type { LocalController } from '../LocalController';
 import type { GameClock } from './clock';
 
@@ -20,9 +21,12 @@ export const WILLOW_UID = 'willow_opponent';
 
 /** How long Willow takes for a move of her own turn: the player can follow each of them. */
 const MOVE_MS = 400;
-/** ... and for an answer: the player sees that she could have one. */
+/** ... for an answer to a card, her blocks and her other choices: the player sees that she could have one. */
 const ANSWER_MS = 1200;
-const ANSWERS: ReadonlySet<PendingKind> = new Set<PendingKind>(['stack', 'predamage', 'respond', 'finalBlow', 'blocks', 'recycle']);
+/** ... and for an answer with nothing on the stack, of which every turn has a few. Where there is nothing new to see she passes as fast as the player does (QUIET_PASS_DELAY_MS). */
+const STEP_MS = 600;
+const ANSWERS: ReadonlySet<PendingKind> = new Set<PendingKind>(['stack', 'finalBlow', 'blocks', 'recycle']);
+const STEPS: ReadonlySet<PendingKind> = new Set<PendingKind>(['predamage', 'respond']);
 
 /** A shorter wait isn't counted down: it is over before anybody reads a number. */
 const SHORT_MS = 1000;
@@ -34,6 +38,15 @@ export interface WillowLessons {
   readonly played?: (before: GameState, by: Uid, moves: readonly GameAction[], lesson: NonNullable<WillowChoice['lesson']>) => void;
 }
 
+export interface WillowOptions {
+  readonly lessons?: WillowLessons;
+  /**
+   * The game is about to pass for the player in a window that they saw: `pass` makes the move. Whoever has something to
+   * say first pauses the game instead, and is asked again once it goes on. Not where there was nothing new to see.
+   */
+  readonly onAutoPass?: (pass: () => void) => void;
+}
+
 export class WillowDriver {
   private timer: ReturnType<typeof setTimeout> | null = null;
   /** What the game waits for, and until when: then Willow moves, or the player's time is up. */
@@ -42,14 +55,15 @@ export class WillowDriver {
   private left: number | null = null;
   /** What the screen counts down. */
   countdown: GameDeadline | null = null;
-  /** The wait is the player's answer before Willow's attackers with nothing to play: it passes by itself. */
+  /** The wait is a window of the player's in which they have nothing to do: auto-pass passes for them. */
   private passing = false;
 
-  constructor(
-    private readonly ctl: LocalController,
-    private readonly clock: GameClock,
-    private readonly lessons?: WillowLessons,
-  ) {
+  private readonly lessons: WillowLessons | undefined;
+  private readonly onAutoPass: (pass: () => void) => void;
+
+  constructor(private readonly ctl: LocalController, private readonly clock: GameClock, options: WillowOptions = {}) {
+    this.lessons = options.lessons;
+    this.onAutoPass = options.onAutoPass ?? (pass => pass());
     this.next();
   }
 
@@ -90,19 +104,25 @@ export class WillowDriver {
 
   /** How long this wait lasts. Null: for as long as the player likes, who has their Ancient to choose. */
   private time({ actors, kind }: Pending): number | null {
-    if (actors.includes(WILLOW_UID)) return kind === 'pregame' ? 0 : ANSWERS.has(kind) ? ANSWER_MS : MOVE_MS;
-    return kind === 'pregame' ? null : kind === 'early' || this.passing ? EARLY_AUTO_MS : timerFor(this.ctl.state, kind);
+    const { state } = this.ctl;
+    if (kind === 'early') return EARLY_AUTO_MS;
+    if (actors.includes(WILLOW_UID)) {
+      if (kind === 'pregame') return 0;
+      if (nothingNew(state, WILLOW_UID)) return QUIET_PASS_DELAY_MS;
+      return ANSWERS.has(kind) ? ANSWER_MS : STEPS.has(kind) ? STEP_MS : MOVE_MS;
+    }
+    if (this.passing) {
+      // The draw step of the player's turn stays as long as replenish before it: both can be read.
+      if (state.phase === 'draw' && state.currentTurn === actors[0]) return EARLY_AUTO_MS;
+      return nothingNew(state, actors[0]) ? QUIET_PASS_DELAY_MS : AUTO_PASS_DELAY_MS;
+    }
+    return kind === 'pregame' ? null : timerFor(state, kind);
   }
 
-  /**
-   * The player may answer before Willow's attackers (actions/priority.ts). With nothing they could do there
-   * (responseReasons, as online auto-pass asks it) the window goes by after a moment, as replenish and draw
-   * do, so that it costs no click in every turn of hers. With a spell to cast it waits as every answer does.
-   */
+  /** A window that a pass answers, where the player has nothing to do (stopReasons, as online auto-pass asks it): it goes by after a moment. */
   private passesItself({ actors, kind }: Pending): boolean {
-    const { state } = this.ctl;
-    if (kind !== 'respond' || actors.includes(WILLOW_UID) || state.phase !== 'combat' || state.combatStep !== 'pre') return false;
-    return state.stack.length === 0 && responseReasons(state, actors[0], { now: this.ctl.now(), online: false }).length === 0;
+    if (!WINDOWS.has(kind) || actors.includes(WILLOW_UID) || this.ctl.state.finalBlow || !readAutoPass().on) return false;
+    return stopReasons(this.ctl.state, actors[0], { now: this.ctl.now(), online: false }).length === 0;
   }
 
   private arm(): void {
@@ -112,8 +132,11 @@ export class WillowDriver {
 
   private due(): void {
     const { actors, kind } = this.wait!;
-    if (actors.includes(WILLOW_UID)) this.move();
-    else this.ctl.actNow(kind === 'early' ? { t: 'advancePhase' } : this.passing ? { t: 'passPriority' } : { t: 'claimTimeout' });
+    if (actors.includes(WILLOW_UID)) return this.move();
+    if (!this.passing) return void this.ctl.actNow({ t: kind === 'early' ? 'advancePhase' : 'claimTimeout' });
+    const pass = (): void => void this.ctl.actNow({ t: 'passPriority' });
+    if (nothingNew(this.ctl.state, actors[0])) pass();
+    else this.onAutoPass(pass);
   }
 
   /** She makes her moves for as long as the game waits for her: the player may answer a card before she plays the next one. */

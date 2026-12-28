@@ -2,7 +2,7 @@
 // same game played twice, nothing accepted after the end, and the AFK bound of a
 // player who does nothing at all.
 import type { GameState } from '../../../src/types';
-import type { GameAction, Uid } from '../../../src/game/actions/types';
+import type { GameAction } from '../../../src/game/actions/types';
 import { applyAction } from '../../../src/game/reducer';
 import { createInitialGameState } from '../../../src/game/engine';
 import { enumerateActions } from '../../../src/game/legal';
@@ -96,24 +96,22 @@ function checkAfterEnd(g: FuzzGame): void {
 }
 
 /**
- * A player who does nothing at all, and whose client claims nothing, loses by AFK at the
- * latest when the window ends that began with the first turn of their own after they
- * stopped (CONTRACT §6.8). The opponent claims each timeout as soon as the rules allow;
- * the last claims fall due together when the window ends, so the bound allows them 50 ms.
+ * A player who does nothing at all, and whose client claims nothing, keeps the other one
+ * waiting for three timeouts and no more (CONTRACT §6.8): each comes `turnMs` after the last
+ * move, and the third ends the match. One more may take no strike: when the player had acted
+ * in the window that was running as they stopped, and that window cut the wait short. The
+ * opponent claims each timeout as soon as the rules allow, 1 ms later at most.
  */
 function checkIdleBound(g: FuzzGame): void {
   const idle = g.spec.idle;
-  if (!g.online || !idle || idle.kind !== 'silent' || g.idleWindowAt === null) return;
-  g.stats.bounds.afk += 1;
-  const bound = g.idleWindowAt + g.limits!.windowMs + 50;
+  if (!g.online || !idle || idle.kind !== 'silent' || g.idleSince === null) return;
+  const { afkLimit, turnMs } = g.limits!;
   const s = g.state;
-  const endAt = g.steps.length > 0 ? g.steps[g.steps.length - 1].at : g.lastAt;
-  const opponent: Uid = other(s, idle.who);
-  const why = s.winner ? `ended as ${s.endReason} (winner ${s.winner === opponent ? 'the opponent' : 'the silent player'})` : 'still runs';
-  const lostInTime = s.winner === opponent && s.endReason === 'afk' && endAt <= bound;
-  const endedFirst = !!s.winner && s.endReason !== 'afk' && endAt <= bound;
-  if (!lostInTime && !endedFirst && endAt > bound) {
-    g.violate('afk-bound', `${idle.who} did nothing from ${g.idleSince}; the window of its first own turn after that began at ${g.idleWindowAt}; ${endAt - g.idleWindowAt} ms later the game ${why} (bound ${g.limits!.windowMs} ms)`);
+  if (g.idleWaited >= afkLimit * turnMs || s.endReason === 'afk') g.stats.bounds.afk += 1;
+  const bound = (afkLimit + 1) * (turnMs + 1);
+  if (g.idleWaited > bound) {
+    const how = s.winner ? `ended as ${s.endReason}` : 'still runs';
+    g.violate('afk-bound', `${idle.who} did nothing from ${g.idleSince}, the game waited ${g.idleWaited} ms for it since (bound ${bound} ms), and ${how}`);
   }
 }
 

@@ -18,7 +18,7 @@ import type { CardInstance, GameState } from '../../types';
 import type { GameAction, Target, Uid } from '../actions/types';
 import { getOpponentState, getPlayerState } from '../engine';
 import { opponentOf } from '../pending';
-import { canAttack, canBlock } from '../rules';
+import { canAttack, canBlock, inPlay } from '../rules';
 import { LINEAGE_MOVE_MAX } from '../../net/contract';
 import { codeOf, codesOf } from './codes';
 import type { DecisionKind } from './situation';
@@ -141,7 +141,7 @@ export function movesOfGist(state: GameState, uid: Uid, kind: 'k' | 'b', gist: s
   if (!gist.startsWith('b:')) return null;
   if (gist === 'b:-') return [FINISH];
   const them = getOpponentState(state, uid);
-  const attackers = them.battlefield.filter(c => them.attackers.includes(c.id));
+  const attackers = inPlay(them).filter(c => them.attackers.includes(c.id));
   const free = me.battlefield.filter(canAttack);
   const blocked = new Map<CardInstance, number>();
   const moves: GameAction[] = [];

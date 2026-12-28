@@ -3,6 +3,7 @@
 // the long run (test/fuzz/*.test.ts, tools/fuzz/long.mjs) both use it.
 import { seededRandom } from '../../match/online/driver';
 import { NOTES, type GameStats, type Level } from './game';
+import { noPriorityStats } from './priority';
 import { runHostile, type HostileResult } from './hostile';
 import { measureFuzzGame, measureLegalGame, mergeTally, type AutopassTally } from './autopass';
 import { shrink, type Repro } from './shrink';
@@ -57,7 +58,7 @@ export interface RunSummary {
 
 export const emptyStats = (): GameStats => ({
   byType: {}, claims: { own: 0, waiting: 0, windowOnly: 0, struck: 0, freeByWindow: 0 }, refusedByRules: 0,
-  windowsOpened: 0, rituals: 0, illegalTried: 0, roundTrips: 0, alternatives: 0, bounds: { afk: 0, abandon: 0 },
+  windowsOpened: 0, rituals: 0, illegalTried: 0, roundTrips: 0, alternatives: 0, priority: noPriorityStats(), bounds: { afk: 0, abandon: 0 },
 });
 
 export function emptySummary(from: number, to: number, level: Level): RunSummary {
@@ -195,12 +196,14 @@ export function mergeSummaries(a: RunSummary, b: RunSummary): RunSummary {
 /** The summary in a few lines of plain words. */
 export function summaryText(s: RunSummary): string {
   const c = s.stats.claims;
+  const p = s.stats.priority;
   const ends = Object.entries(s.ends).sort((x, y) => y[1] - x[1]).map(([k, n]) => `${k} ${n}`).join(', ');
   return [
     `seeds ${s.seeds.from}-${s.seeds.to} (${s.seeds.done} done) at level ${s.level}: ${s.games.online} online and ${s.games.local} local games, ${s.steps} moves, ${(s.ms / 1000).toFixed(1)} s`,
     `ends: ${ends}`,
     `claims: ${c.own} by the player whose deadline it was, ${c.waiting} by the waiting player (${c.windowOnly} that only the turn window allowed); ${c.struck} took a strike, ${c.freeByWindow} took none because the player had acted in the window that cut the deadline`,
     `writes the head rule refused: ${s.stats.refusedByRules}; alternative claims compared: ${s.stats.alternatives}; illegal actions tried: ${s.stats.illegalTried}; round trips: ${s.stats.roundTrips}; final-blow windows: ${s.stats.windowsOpened}; rituals: ${s.stats.rituals}`,
+    `priority: ${p.resolved} cards resolved, each after both had passed (${p.withMoreBelow} with more below); ${p.stepsPassed} steps ended by both passing; stack rituals: ${p.stackRituals}, broken by a Cancel: ${p.brokenRituals}; Ignites and Spikes that did not hit their target: ${p.missed}`,
     `idle players: ${s.stats.bounds.afk} silent ones checked against the AFK bound, ${s.stats.bounds.abandon} gone ones against the abandon claim`,
     `findings: ${s.findings.length}${s.findings.length ? ` (${s.findings.map(f => `seed ${f.seed} ${f.id} at ${f.step}`).join('; ')})` : ''}`,
     `notes: ${Object.entries(s.notes).map(([id, n]) => `${id} ${n.count} (first: seed ${n.first.seed}, step ${n.first.step})`).join('; ') || 'none'}`,

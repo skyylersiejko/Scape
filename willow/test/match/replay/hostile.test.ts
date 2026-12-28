@@ -117,6 +117,7 @@ describe('the fuzz harness\'s hostile logs, stored', () => {
       const gap = hostileCases(s.g, seededRandom(Math.imul(s.g.spec.seed, 7) + 1)).find((c) => c.kind === 'gap');
       if (!gap) continue;
       const [seq, e] = (actionEntries(gap.log) as Array<[number, ActionEntry]>).pop()!;
+      if (seq === gap.expect.seq) continue; // the last move is the one missing: the log only ends sooner
       const head: MatchHead = { seq, by: s.g.spec[e.by], at: e.at, toAct: '', h: e.h, na: 0, nb: 0, ws: 0 };
       const m = await judge(s, { head, actions: gap.log });
       expect(m.verdict.kind).toBe('incomplete');

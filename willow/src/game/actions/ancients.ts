@@ -1,7 +1,7 @@
 // The Ancients: chosen before the game, chosen anew after a Grow or for a Cancel, and used.
 import type { GameState } from '../../types';
 import { exileCancel, getPlayerState, mayUseFifthImagination, recycle, selectAncient, setPlayerState, useAncient } from '../engine';
-import { NO_DAMAGE_TARGET, isDamageTarget } from './plays';
+import { NO_DAMAGE_TARGET, castError, isDamageTarget } from './plays';
 import { illegal, type ActionHandler, type HandlerTable, type Target, type Uid } from './types';
 
 /** The refusal of the fifth Field of Imagination use below 1 WP. */
@@ -31,11 +31,12 @@ function ancientTargetError(state: GameState, actor: Uid, defId: string, target:
   return isDamageTarget(state, actor, target) ? null : NO_DAMAGE_TARGET;
 }
 
-/** By whoever holds priority, in any phase and with cards on the stack too. */
+/** By whoever holds priority, wherever a card could be cast: with cards on the stack too. */
 const useAncientHandler: ActionHandler<'useAncient'> = (state, actor, { target }) => {
   const ancient = getPlayerState(state, actor).ancient;
   if (!ancient) return illegal('you have no Ancient');
-  if (state.priorityPlayer !== actor) return illegal('you do not hold priority');
+  const notNow = castError(state, actor);
+  if (notNow) return illegal(notNow);
   if (ancient.defId === 'field_of_imagination' && !mayUseFifthImagination(state, actor)) {
     return illegal(FIFTH_IMAGINATION_NEEDS_WP);
   }
@@ -52,7 +53,8 @@ const recycleHandler: ActionHandler<'recycle'> = (state, actor, { cardId }) => {
 
 /** A Cancel of the hand for a new Ancient. It costs what casting it would, and needs priority as that does. */
 const exileCancelHandler: ActionHandler<'exileCancel'> = (state, actor, { cardId }) => {
-  if (state.priorityPlayer !== actor) return illegal('you do not hold priority');
+  const notNow = castError(state, actor);
+  if (notNow) return illegal(notNow);
   const next = exileCancel(state, actor, cardId);
   return next === state ? illegal('that is no Cancel you can pay for') : next;
 };

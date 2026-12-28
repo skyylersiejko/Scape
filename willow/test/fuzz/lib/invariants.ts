@@ -50,8 +50,11 @@ const hasEveryKind = (ps: PlayerGameState): boolean =>
  *   at least 1 WP (CONTRACT §8: a player below 1 WP on an empty stack has hit zero, which
  *   opens a window or ends the game);
  * - a finished game names a winner with an end reason that has a claim; online, never
- *   aborted, and while running exactly one player is to act, never in replenish or draw,
- *   which a turn passes through within one move;
+ *   aborted, and while running exactly one player is to act, never in replenish, which a
+ *   turn passes through within one move;
+ * - the plays since the stack was last empty are there while cards lie on it, each of those
+ *   cards among them, and gone once it is empty; how the damage counts is asked before the
+ *   last answers to an attack, and kept until the damage is dealt, no longer;
  * - online: the deadline is the earlier of the step's own time and the window's shown
  *   end (CONTRACT §6.8);
  * - the game can always go on: the pending player's own timeout is accepted.
@@ -102,8 +105,10 @@ export function stateFindings(s: GameState, ctx: StateCtx): Found {
       if (wpOf(s, uid) < 1) bad('zero', `${uid} has ${wpOf(s, uid)} WP on an empty stack, the game running and no final-blow window`);
     }
   }
-  // A completed win ends the game at once (a final-blow window aside, which may have opened first).
-  if (!s.winner && !s.aborted && !s.finalBlow && completedBy(s).length > 0) {
+  // A completed win ends the game at once. Not in a final-blow window, which may have opened first, nor while both
+  // players are below 1 WP with cards left on the stack (CONTRACT §8, the check, step 2).
+  const bothBelow = players.every(uid => wpOf(s, uid) < 1);
+  if (!s.winner && !s.aborted && !s.finalBlow && !bothBelow && completedBy(s).length > 0) {
     bad('completed', `${completedBy(s).join(' and ')} completed a win and the game goes on`);
   }
 
@@ -116,7 +121,20 @@ export function stateFindings(s: GameState, ctx: StateCtx): Found {
   if (ctx.online && s.aborted) bad('end', `an online game aborted: ${show(s.aborted)}`);
   if (ctx.online && !s.winner) {
     if (!pending || pending.actors.length !== 1 || toActOf(s) === '') bad('toAct', `online, running, pending ${show(pending)}`);
-    if (s.phase === 'replenish' || s.phase === 'draw') bad('phase', `online, running, and it waits in ${s.phase}`);
+    if (s.phase === 'replenish') bad('phase', 'online, running, and it waits in replenish');
+  }
+  if (!s.winner && !s.aborted && !s.finalBlow) {
+    if (s.stack.length === 0 && (s.stackHistoryPlays.length > 0 || s.stackWarPlayer !== undefined)) {
+      bad('history', `the stack is empty, and its plays are ${show(s.stackHistoryPlays)} (Stack War: ${String(s.stackWarPlayer)})`);
+    }
+    for (const e of s.stack) {
+      const play = s.stackHistoryPlays.find(p => p.id === e.id);
+      if (!play || play.playerId !== e.playerId || play.defId !== e.cardDefId || play.takenBy !== undefined) bad('history', `stack entry ${show(e)} and its play ${show(play)}`);
+    }
+    if ((s.pendingDamageChoice || s.damageMode !== undefined) && !(s.phase === 'combat' && s.combatStep === 'pre-damage')) {
+      bad('damage', `the damage choice (open: ${String(s.pendingDamageChoice)}, made: ${String(s.damageMode)}) in ${s.phase} ${s.combatStep}`);
+    }
+    if (s.pendingDamageChoice && s.damageMode !== undefined) bad('damage', `asked again how the damage counts, after ${s.damageMode}`);
   }
 
   if (s.finalBlow) {

@@ -65,6 +65,8 @@ export type ApplyResult =
 
 export type HandlerResult = GameState | { illegal: string };
 export const illegal = (reason: string): { illegal: string } => ({ illegal: reason });
+export const isIllegal = (result: HandlerResult): result is { illegal: string } =>
+  typeof (result as { illegal?: unknown } | null | undefined)?.illegal === 'string';
 
 /** Makes another move, as its player's own: what happens for a player whose time ran out. */
 export type Dispatch = (state: GameState, actor: Uid, action: GameAction) => HandlerResult;

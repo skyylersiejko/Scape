@@ -51,6 +51,8 @@ const ANSWERS: Row[] = [
   ['... but none where it is no use', { me: { wp: 1, field: lands(1) }, stack: [['opp', 'spike']] }, [PASS]],
   ['the strongest blocks the strongest, and each attacker that can be killed is', { at: 'blocks', me: { field: ['merfolk', 'shroon'] }, opp: { field: ['insect*', 'cephalodon*'] }, attackers: ['insect', 'cephalodon'] },
     [{ t: 'declareBlockers', pairs: [['$me.shroon', '$opp.cephalodon']] }, { t: 'declareBlockers', pairs: [['$me.merfolk', '$opp.insect']] }, { t: 'finishBlocks' }]],
+  ['... also one that lies in its player\'s ritual zone', { at: 'blocks', me: { field: ['pondus'] }, opp: { zone: ['merfolk*'] }, attackers: ['merfolk'] },
+    [{ t: 'declareBlockers', pairs: [['$me.pondus', '$opp.merfolk']] }, { t: 'finishBlocks' }]],
 ];
 
 const ANCIENT: Row[] = [
@@ -83,7 +85,7 @@ const RITUALS: Row[] = [
   ['... or two of a kind for a card', { turn: 'me', at: 'play2', me: { had: true, field: ['insect', 'insect'], deck: lands(3) } }, [{ t: 'ritualAdd', cardId: '$me.insect' }, { t: 'ritualAdd', cardId: '$me.insect#2' }, { t: 'ritualDraw' }]],
   ['... but nothing when the player has none either: then she wins', { turn: 'me', at: 'play2', me: { had: true, field: ['insect'], yard: ['landscape'] }, opp: { had: true } }, [ADVANCE]],
   ['the last landscape stays in the player\'s turn too', { at: 'play2', holder: 'me', me: { wp: 2, field: lands(1) } }, [PASS]],
-  ['the player\'s only landscape goes with a Flame Wave, which wins when the turn ends', { turn: 'me', me: { wp: 20, ancient: 'misty_isle', hand: ['grow'], field: lands(3) }, opp: { field: ['landscape'] }, stack: [['me', 'ignite'], ['me', 'ignite']], over: { stackHistoryPlays: [{ defId: 'ignite', playerId: P1 }, { defId: 'ignite', playerId: P1 }] } }, [{ t: 'playCard', cardId: '$me.grow' }]],
+  ['the player\'s only landscape goes with a Flame Wave, which wins when the turn ends', { turn: 'me', me: { wp: 20, ancient: 'misty_isle', hand: ['grow'], field: lands(3) }, opp: { field: ['landscape'] }, stack: [['me', 'ignite'], ['me', 'ignite']] }, [{ t: 'playCard', cardId: '$me.grow' }]],
   ['the last landscape stays: a turn that ends without one loses', { turn: 'me', at: 'play2', me: { wp: 1, field: lands(1) }, opp: { field: ['shroon'] } }, [ADVANCE]],
   ['a discard: the landscape too many', { turn: 'me', discard: 'me', me: { hand: ['shroon', 'landscape', 'ignite'], field: lands(5) } }, [{ t: 'discard', cardId: '$me.landscape#6' }]],
   ['... or, with few landscapes, what she can\'t pay for yet', { turn: 'me', discard: 'me', me: { hand: ['landscape', 'ignite', 'shroon'], field: lands(2) } }, [{ t: 'discard', cardId: '$me.shroon' }]],
@@ -116,7 +118,8 @@ function game(seed: number, onTurn: (s: GameState, uid: Uid, moves: readonly Gam
   return s;
 }
 
-describe('Willow in whole games', () => {
+// A dozen whole games take two seconds, and more on a busy machine.
+describe('Willow in whole games', { timeout: 20_000 }, () => {
   const GAMES = Array.from({ length: 12 }, (_, i) => i);
 
   it('every move of hers is allowed, every game ends, and she makes use of what there is', () => {

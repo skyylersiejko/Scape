@@ -1,6 +1,6 @@
 // What a player gives up: a landscape for 1 WP, or their Ancient and two landscapes for cards.
 import { getPlayerState, sacAncientAndLandscapes, sacrificeLandscape } from '../engine';
-import { mainActionError } from './abilities';
+import { mainActionError } from './plays';
 import { illegal, type ActionHandler, type HandlerTable } from './types';
 
 /** At any time, without priority. */

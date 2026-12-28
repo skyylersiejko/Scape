@@ -28,6 +28,7 @@ import { seatOf } from '../../lib/log';
 import { throughJson } from '../../lib/state';
 import { deepFreeze } from '../../reducer/fixtures';
 import { stateFindings, stepFindings, type StateCtx } from './invariants';
+import { PriorityWatch, noPriorityStats, type PriorityStats } from './priority';
 import {
   COUNTS_TOWARD_AFK, NOT_AN_ACT, T0, cardsIn, other, show, timerMs, type GameSpec, type Step, type Violation,
 } from './model';
@@ -66,6 +67,7 @@ export interface GameStats {
   illegalTried: number;
   roundTrips: number;
   alternatives: number;
+  priority: PriorityStats;
   /** Games whose idle player's end was checked: the AFK bound (silent) and the abandon claim (gone). */
   bounds: { afk: number; abandon: number };
 }
@@ -88,21 +90,21 @@ export class FuzzGame {
   readonly violations: Violation[] = [];
   readonly stats: GameStats = {
     byType: {}, claims: { own: 0, waiting: 0, windowOnly: 0, struck: 0, freeByWindow: 0 }, refusedByRules: 0,
-    windowsOpened: 0, rituals: 0, illegalTried: 0, roundTrips: 0, alternatives: 0, bounds: { afk: 0, abandon: 0 },
+    windowsOpened: 0, rituals: 0, illegalTried: 0, roundTrips: 0, alternatives: 0,
+    priority: noPriorityStats(), bounds: { afk: 0, abandon: 0 },
   };
+  private readonly priority = new PriorityWatch(this.stats.priority);
   /** Server time of the last entry; the later pick before the first (the replay's turn clock). */
   lastAt: number;
   /** When the pending player's window began, as the log says (the engine's windowAt). */
   windowAt: number;
   /** Whether the pending player has acted in that window, as the log says. */
   acted = false;
-  /** Whether that window began with the pending player's own turn (at S0, or when the turn changed hands). */
-  ownTurnWindow = true;
   /** Whether toAct has changed hands since the start (before, the head's ws is the start marker's at). */
   private handedOver = false;
-  /** The idle scenario: from when the idle player did nothing, and when its first own-turn window began. */
+  /** The idle scenario: from when the idle player did nothing, and for how long the game has waited for it since. */
   idleSince: number | null = null;
-  idleWindowAt: number | null = null;
+  idleWaited = 0;
   readonly probe?: (prev: GameState, step: Step, next: GameState) => string | null;
   /** The last state read back from its JSON, until the next step is played on from it too (checkRoundTrip). */
   private readBack: GameState | null = null;
@@ -152,15 +154,9 @@ export class FuzzGame {
     return toActOf(this.state);
   }
 
-  /**
-   * The idle scenario begins: from `at` on, its player does nothing. The bound counts from
-   * the window of that player's own turn that is running now, if they have not acted in it,
-   * or else from the next one.
-   */
+  /** The idle scenario begins: from `at` on, its player does nothing. */
   beginIdle(at: number): void {
     this.idleSince = at;
-    const who = this.spec.idle?.who;
-    if (this.online && who && this.toAct === who && this.ownTurnWindow && !this.acted) this.idleWindowAt = this.windowAt;
   }
 
   violate(id: string, detail: string, step = this.steps.length, refused?: Step): void {
@@ -220,6 +216,7 @@ export class FuzzGame {
 
     // What the engine promises about any step, then the state it leads to.
     for (const [id, detail] of stepFindings(prev, step.by, step.action, next, r.events, this.ctx)) this.violate(id, detail, n);
+    for (const [id, detail] of this.priority.step(prev, step.by, step.action, next)) this.violate(id, detail, n);
     this.checkState(next, n);
     this.checkRoundTrip(step, next, n);
 
@@ -229,6 +226,7 @@ export class FuzzGame {
       const h = stateDigest(signed);
       if (h !== stateDigest(next)) this.violate('clocks', `the writer signed ${h} at ${step.signedAt}, the server time ${step.at} gives ${stateDigest(next)}`, n);
       if (toActOf(signed) !== toActOf(next)) this.violate('clocks', `toAct ${toActOf(signed)} signed, ${toActOf(next)} replayed`, n);
+      if (this.idleSince !== null && toActOf(prev) === this.spec.idle?.who) this.idleWaited += step.at - this.lastAt;
       this.checkWindow(prev, step, next, n);
       this.record(step, signed, h, n);
     } else {
@@ -285,8 +283,8 @@ export class FuzzGame {
 
   /**
    * The turn window (CONTRACT §6.8), from what the log alone says:
-   * - a new window starts exactly when the turn changes hands, at that entry's time, and
-   *   goes on while the same player is to act; the head's ws says the same;
+   * - a new window starts exactly when the wait passes to the other player, at that entry's
+   *   time, and goes on while the same player is to act; the head's ws says the same;
    * - `acted` is true exactly when the player has made a move in the window that is not a claim;
    * - a claimed timeout takes a strike when its kind counts, unless only the window ended
    *   the step and the player has acted in it; three strikes end the match, unless the
@@ -326,18 +324,9 @@ export class FuzzGame {
       if (d.windowAt !== this.windowAt) this.violate('window', `${P} is still to act, but the window moved from ${this.windowAt} to ${d.windowAt} on ${t}`, n);
       this.acted = actedNow;
     } else {
-      // A window that began with its player's own turn, in which that player made no
-      // move at all, ends only with the game: three steps that take a strike come
-      // before the turn can change hands.
-      if (this.ownTurnWindow && !actedNow) {
-        this.violate('afk-window', `${P} made no move in the window of its own turn (from ${this.windowAt}), which ended at ${step.at} with ${next.timeouts?.[P] ?? 0} strike(s), and the game goes on`, n);
-      }
       if (d.windowAt !== step.at) this.violate('window', `the turn went to ${Q} at ${step.at}, but its window starts at ${d.windowAt}`, n);
       this.windowAt = step.at;
       this.acted = false;
-      this.ownTurnWindow = next.currentTurn === Q && prev.currentTurn !== Q;
-      if (this.ownTurnWindow && this.idleSince !== null && this.idleWindowAt === null && this.spec.idle?.who === Q
-        && step.at >= this.idleSince) this.idleWindowAt = step.at;
     }
     if ((d.acted === true) !== this.acted) this.violate('acted', `deadline.acted ${String(d.acted)}, the log says ${this.acted} (${t} by ${step.by})`, n);
     if (d.since !== step.at) this.violate('window', `deadline since ${d.since}, the entry's time ${step.at}`, n);

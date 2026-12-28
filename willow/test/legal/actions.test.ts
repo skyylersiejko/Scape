@@ -59,15 +59,17 @@ const EXAMPLES: Record<ActionType, Spec> = {
 
 /**
  * Real states from the mid-game on, at most `n` for every kind of wait; those inside a
- * final-blow window count as kinds of their own. From each game the middle state of a kind
+ * final-blow window, or with a ritual or two of a name ready in the ritual zone, count as kinds of their own. From each game the middle state of a kind
  * and the last one, then `n` of them all, evenly spread over the games. Forty games of each
- * style, or as many as it takes to see the rare ones: both waits of a final blow, and the card
- * that is owed after an Ancient and two landscapes were given up.
+ * style, or as many as it takes to see the rare ones: both waits of a final blow, a ritual that is
+ * ready, and the card that is owed after an Ancient and two landscapes were given up.
  */
 function realStates(n: number): Map<string, GameState[]> {
-  const kindOf = (s: GameState) => `${getPending(s)!.kind}${s.finalBlow ? ' in a final blow' : ''}`;
+  const ready = (s: GameState, uid = getPending(s)!.actors[0]) =>
+    getPlayerState(s, uid).ritualZone.length > 0 && (canDo(s, uid, 'ritualForm', NOW) || canDo(s, uid, 'ritualDraw', NOW));
+  const kindOf = (s: GameState) => `${getPending(s)!.kind}${s.finalBlow ? ' in a final blow' : ''}${ready(s) ? ' with a ritual ready' : ''}`;
   const found = new Map<string, GameState[]>();
-  const rare = ['finalBlow in a final blow', 'stack in a final blow', 'discard'];
+  const rare = ['finalBlow in a final blow', 'stack in a final blow', 'discard', ...['main', 'respond', 'stack', 'blocks', 'predamage'].map(wait => `${wait} with a ritual ready`)];
   for (let seed = 1; seed <= 40 || (seed <= 400 && !rare.every(kind => found.has(kind))); seed++) {
     for (const style of ['natural', 'wild'] as const) {
       const states = playGame(seed, style).filter(s => s.turnNumber >= 8 && !s.winner);
@@ -165,9 +167,10 @@ describe('in real games', () => {
   const toAct = (s: GameState): Uid => getPending(s)!.actors[0];
 
   it('the sample has every wait of a running game, and nearly every move', () => {
-    // 'respond': the other player may answer before the attackers (protocol 6).
     expect([...sample.keys()].sort()).toEqual([
-      'blocks', 'damageChoice', 'discard', 'finalBlow in a final blow', 'main', 'predamage', 'recycle', 'respond', 'stack', 'stack in a final blow',
+      'blocks', 'blocks with a ritual ready', 'damageChoice', 'discard', 'finalBlow in a final blow', 'main', 'main with a ritual ready',
+      'predamage', 'predamage with a ritual ready', 'recycle', 'respond', 'respond with a ritual ready',
+      'stack', 'stack in a final blow', 'stack with a ritual ready',
     ]);
     const moves = new Set(states.flatMap(s => legal(s, toAct(s), NOW).map(a => a.t)));
     // The Ancient pick comes before a game, and no game here forms a ritual that asks for a target: those are in EXAMPLES.

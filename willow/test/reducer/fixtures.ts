@@ -7,6 +7,7 @@ import type { Reducer } from '../../src/game/reducer';
 import { WILLOW_TIMERS } from '../../src/game/pending';
 import { getPlayerState } from '../../src/game/engine';
 import { seedFrom128 } from '../../src/game/rng';
+import { playsOf } from '../lib/stack';
 
 export const P1 = 'p1';
 export const P2 = 'p2';
@@ -126,10 +127,10 @@ export function turnState(turn: string, holder: string = turn, over: Partial<Gam
   return baseState({ currentTurn: turn, priorityPlayer: holder, ...over });
 }
 
-/** Combat at `step`; the turn player's merfolk attacks from the blocks step on. */
+/** Combat at `step`; the turn player's merfolk attacks from its declaration until the damage. */
 export function combatState(turn: string, step: GameState['combatStep'], holder: string = turn): GameState {
   const s = turnState(turn, holder, { phase: 'combat', combatStep: step });
-  if (step === 'blocks' || step === 'pre-damage') return patchPlayer(s, turn, { attackers: [cid(turn, 'mer')] });
+  if (step === 'attacked' || step === 'blocks' || step === 'pre-damage') return patchPlayer(s, turn, { attackers: [cid(turn, 'mer')] });
   return s;
 }
 
@@ -148,9 +149,8 @@ export function withStack(state: GameState, caster: string, holder: string): Gam
   return {
     ...s,
     stack: [...s.stack, entry],
-    stackHistoryPlays: [...s.stackHistoryPlays, { defId: 'ignite', playerId: caster }],
+    stackHistoryPlays: [...s.stackHistoryPlays, ...playsOf([entry])],
     priorityPlayer: holder,
-    stackPassPriority: { stackOrder: { [STACK_ENTRY_ID]: s.stack.length + 1 }, passOrder: {} },
   };
 }
 

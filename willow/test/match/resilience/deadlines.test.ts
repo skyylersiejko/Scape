@@ -20,21 +20,23 @@ import {
 } from './fixtures';
 
 const { s0, first, second } = startState(T0);
-/** Three moves of the first player's that keep the turn: cards of the hand for a new one, then play2, then the end step. */
-const MOVES: readonly GameAction[] = [{ t: 'discardThree', cardIds: threeOf(s0) }, { t: 'advancePhase' }, { t: 'advancePhase' }];
+/** Three moves of the first player's after which it is still they who act: three cards of the hand for a new one, twice, then the Ancient. */
+const MOVES: readonly GameAction[] = [{ t: 'discardThree', cardIds: threeOf(s0, 0) }, { t: 'discardThree', cardIds: threeOf(s0, 3) }, { t: 'useAncient' }];
 /** The state after the first `n` of them, the last one made at `at`. */
 const after = (n: number, at = T0): GameState => MOVES.slice(0, n).reduce((s, move) => play(s, first, move, at), s0);
 const s2 = after(2);
+/** The first player's own claimed timeout, one strike, and the other player's pass after it. */
+const strike = (s: GameState): GameState => play(play(s, first, { t: 'claimTimeout' }, T0), second, { t: 'passPriority' }, T0);
 /**
- * The first player's own claimed timeouts from S0, in play1 and play2: one strike each.
- * At t2 (the end step) the next own claim is the third strike, which ends the match by AFK.
+ * Two of them from S0, in play1 and play2: the states at seq 2 and 4. At t2 (the end step) the first player's
+ * next own claim is the third strike, which ends the match by AFK.
  */
-const t1 = play(s0, first, { t: 'claimTimeout' }, T0);
-const t2 = play(t1, first, { t: 'claimTimeout' }, T0);
+const t1 = strike(s0);
+const t2 = strike(t1);
 
-/** The first three cards of the first player's hand. */
-function threeOf(s: GameState): [string, string, string] {
-  const [x, y, z] = getPlayerState(s, first).hand;
+/** Three cards of the first player's hand, from its `from`th on. */
+function threeOf(s: GameState, from: number): [string, string, string] {
+  const [x, y, z] = getPlayerState(s, first).hand.slice(from);
   return [x.id, y.id, z.id];
 }
 
@@ -99,20 +101,20 @@ describe('planTurnDeadline (pure)', () => {
     const plan = (viewer: string, state: typeof s0, seq: number, abandonPending?: boolean) =>
       planTurnDeadline({ ...base, viewer, state, head: headOf(state, seq, T0), abandonPending })!;
     expect(t2.timeouts?.[first]).toBe(L.afkLimit - 1);
-    const held = plan(first, t2, 2, true);
+    const held = plan(first, t2, 4, true);
     expect(held).toEqual({
-      seq: 2, pending: first, kind: 'main', mine: true, byWindow: false, shownAt: T0 + L.turnShownMs, claimAt: T0 + L.turnMs,
+      seq: 4, pending: first, kind: 'respond', mine: true, byWindow: false, shownAt: T0 + L.turnShownMs, claimAt: T0 + L.turnMs,
       autoClaimAt: null, autoClaim: null, afkHeld: true, key: expect.any(String),
     });
     // The same head's decision: once the hold ends, this claim goes out on this head, from head.at.
-    const free = plan(first, t2, 2, false);
+    const free = plan(first, t2, 4, false);
     expect(free).toMatchObject({ afkHeld: false, autoClaim: 'own', autoClaimAt: T0 + L.turnShownMs });
     expect(held.key).toBe(free.key);
-    expect(plan(first, t2, 2).afkHeld).toBe(false);
+    expect(plan(first, t2, 4).afkHeld).toBe(false);
     // Not held: a strike that leaves the viewer short of afkLimit, and the waiting player's
     // claim (the absent player's strike).
-    expect(plan(first, t1, 1, true)).toMatchObject({ afkHeld: false, autoClaim: 'own' });
-    expect(plan(second, t2, 2, true)).toMatchObject({ mine: false, afkHeld: false, autoClaim: 'waiting' });
+    expect(plan(first, t1, 2, true)).toMatchObject({ mine: true, afkHeld: false, autoClaim: 'own' });
+    expect(plan(second, t2, 4, true)).toMatchObject({ mine: false, afkHeld: false, autoClaim: 'waiting' });
   });
 });
 
@@ -184,7 +186,7 @@ describe('watchTurnDeadlines', () => {
     expect(session.calls).toHaveLength(1);
     expect(session.calls[0].opts).toEqual({ ifSeq: 2 });
     // The claim queued behind the viewer's own move, which landed first as seq 3
-    // with the same player still pending (play2 -> the end step) ...
+    // with the same player still pending ...
     const landed = T0 + L.turnShownMs;
     tipAt(session, 3, landed);
     // ... so the session's guard refuses the claim without writing.
@@ -363,7 +365,7 @@ describe('watchTurnDeadlines', () => {
 
   it('the AFK-ending claim waits while the opponent is away, and goes out at once on the same head when they are back', async () => {
     const session = new FakeSession(first);
-    session.tip(t2, 2, headOf(t2, 2, T0));
+    session.tip(t2, 4, headOf(t2, 4, T0));
     // The opponent leaves late enough that the abandon claim isn't due before they are back.
     const off = T0 + 3 * L.turnShownMs - L.abandonMs;
     session.setPresence({ on: false, at: off });
@@ -378,17 +380,17 @@ describe('watchTurnDeadlines', () => {
     expect(session.calls).toEqual([]);
     // Back: the AFK clock as normal, no fresh window; the claim was due long ago.
     session.setPresence({ on: true, at: Date.now() });
-    expect(session.calls.map((c) => [c.action.t, c.opts?.ifSeq])).toEqual([['claimTimeout', 2]]);
+    expect(session.calls.map((c) => [c.action.t, c.opts?.ifSeq])).toEqual([['claimTimeout', 4]]);
     both.dispose();
   });
 
   it('holds nothing for an opponent without a presence row', async () => {
     const session = new FakeSession(first);
-    session.tip(t2, 2, headOf(t2, 2, T0));
+    session.tip(t2, 4, headOf(t2, 4, T0));
     session.setPresence(null);
     const both = watchBoth(session);
     await vi.advanceTimersByTimeAsync(L.turnShownMs);
-    expect(session.calls.map((c) => [c.action.t, c.opts?.ifSeq])).toEqual([['claimTimeout', 2]]);
+    expect(session.calls.map((c) => [c.action.t, c.opts?.ifSeq])).toEqual([['claimTimeout', 4]]);
     both.dispose();
   });
 });

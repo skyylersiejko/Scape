@@ -50,7 +50,7 @@ export interface GameSpec {
   readonly policy: Readonly<Record<Uid, PolicyName>>;
   /** How far each client's clock is off the server's, in ms (online). */
   readonly skew: Readonly<Record<Uid, number>>;
-  /** A player who thinks until just before every deadline: the turn window's case. */
+  /** A player who thinks until just before every deadline, and does all else there is to do before passing: the turn window's case. */
   readonly staller: Uid | null;
   /**
    * A player who keeps its Ignites and Spikes for a final blow: it casts them only while

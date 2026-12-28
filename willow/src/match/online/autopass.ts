@@ -1,5 +1,5 @@
 // Auto-pass, in online matches only: when the game waits on the viewer in a window
-// that a pass answers, and passing gives nothing up (responseReasons() in game/legal.ts is
+// that a pass answers, and passing gives nothing up (stopReasons() in game/legal.ts is
 // the whole test), this client passes for them, a moment after the window came on screen.
 //
 // What it sends is the player's own passPriority through session.submit(), the same move as
@@ -13,20 +13,15 @@
 // passing for an absent player would set it back, and the opponent would wait longer for the
 // end. So it stops at the first missed deadline, until the player acts by hand. The switch
 // says so meanwhile (onHold).
-import type { GameState, PendingKind } from '../../types';
+import type { GameState } from '../../types';
 import type { GameAction, Uid } from '../../game/actions/types';
-import { responseReasons, type ResponseReason } from '../../game/legal';
+import { WINDOWS, stopReasons, type ResponseReason } from '../../game/legal';
 import { getPending } from '../../game/pending';
 import type { Limits, MatchResult } from '../../net/contract';
+import { AUTO_PASS_DELAY_MS, QUIET_PASS_DELAY_MS, missedDeadline, nothingNew } from '../autoPassSetting';
 import { serial } from './resilience/watch';
 import { hasResult } from './result';
 import type { SessionPhase, SubmitOptions, SubmitResult } from './types';
-
-/** From the moment this client shows a window until it passes: time to see what the opponent did. */
-export const AUTO_PASS_DELAY_MS = 800;
-
-/** The waits a pass answers. Every other wait wants a decision, or ends by itself. */
-const WINDOWS: ReadonlySet<PendingKind> = new Set<PendingKind>(['stack', 'predamage', 'respond', 'blocks']);
 
 // ── The plan ──────────────────────────────────────────────────────────────────
 
@@ -64,21 +59,13 @@ export type AutoPassHold =
   | 'tried';
 
 export type AutoPassPlan =
-  /** Pass at `at` (this client's clock), as a move decided on `seq`. */
-  | { readonly kind: 'pass'; readonly at: number; readonly seq: number }
+  /** Pass at `at` (this client's clock), as a move decided on `seq`. `quiet`: there is nothing new to see (nothingNew). */
+  | { readonly kind: 'pass'; readonly at: number; readonly seq: number; readonly quiet: boolean }
   | { readonly kind: 'none'; readonly why: AutoPassHold }
   /** The viewer can do something here, or passing could cost them something. */
   | { readonly kind: 'none'; readonly why: 'response'; readonly reasons: readonly ResponseReason[] };
 
 const none = (why: AutoPassHold): AutoPassPlan => ({ kind: 'none', why });
-
-/**
- * The viewer has missed a deadline and has not acted since (state.timeouts): auto-pass passes
- * none of their windows ('away') until they act by hand.
- */
-export function missedDeadline(state: GameState | null, viewer: Uid): boolean {
-  return (state?.timeouts?.[viewer] ?? 0) !== 0;
-}
 
 /** Whether this client should pass for the viewer, and when. Pure. */
 export function planAutoPass(input: AutoPassInput): AutoPassPlan {
@@ -95,9 +82,10 @@ export function planAutoPass(input: AutoPassInput): AutoPassPlan {
   if (missedDeadline(state, viewer)) return none('away');
   if (input.triedSeq === seq) return none('tried');
 
-  const reasons = responseReasons(state, viewer, { now: input.now, online: true });
+  const reasons = stopReasons(state, viewer, { now: input.now, online: true });
   if (reasons.length > 0) return { kind: 'none', why: 'response', reasons };
-  return { kind: 'pass', at: input.seenAt + AUTO_PASS_DELAY_MS, seq };
+  const quiet = nothingNew(state, viewer);
+  return { kind: 'pass', at: input.seenAt + (quiet ? QUIET_PASS_DELAY_MS : AUTO_PASS_DELAY_MS), seq, quiet };
 }
 
 // ── The watcher ───────────────────────────────────────────────────────────────
@@ -119,10 +107,10 @@ export interface AutoPassSession {
 export interface AutoPassOptions {
   /** The player's setting, read whenever it plans. */
   readonly enabled: () => boolean;
-  /** A pass goes out now, decided on `seq`. */
-  readonly onSend?: (seq: number) => void;
+  /** A pass goes out now, decided on `seq`. `quiet`: as in the plan. */
+  readonly onSend?: (seq: number, quiet: boolean) => void;
   /** What became of it, after every onSend: `ok` once it was applied, `stale` when the match had moved on by itself. */
-  readonly onResult?: (seq: number, result: SubmitResult) => void;
+  readonly onResult?: (seq: number, result: SubmitResult, quiet: boolean) => void;
   /**
    * Auto-pass is held, or no longer is: the setting is on and the match is being played, but the
    * viewer has missed a deadline and not acted since, so every window of theirs gets 'away' until
@@ -142,8 +130,8 @@ export interface AutoPass {
 /**
  * Passes for the viewer whenever planAutoPass() says so. Attach at any point of the
  * session's life: it acts only while the match is being played. Each state gets its full
- * AUTO_PASS_DELAY_MS on screen, counted from when this client showed it as the latest one,
- * so again after a break in the connection.
+ * time on screen (AUTO_PASS_DELAY_MS, or QUIET_PASS_DELAY_MS), counted from when this client
+ * showed it as the latest one, so again after a break in the connection.
  */
 export function attachAutoPass(session: AutoPassSession, options: AutoPassOptions): AutoPass {
   const log = options.logger ?? console;
@@ -182,12 +170,12 @@ export function attachAutoPass(session: AutoPassSession, options: AutoPassOption
     if (plan.kind === 'none') return;
     const wait = plan.at - Date.now();
     if (wait > 0) timer = setTimeout(look, wait);
-    else send(plan.seq);
+    else send(plan.seq, plan.quiet);
   }, log);
 
-  const send = (seq: number): void => {
+  const send = (seq: number, quiet: boolean): void => {
     triedSeq = seq;
-    options.onSend?.(seq);
+    options.onSend?.(seq, quiet);
     session.submit({ t: 'passPriority' }, { ifSeq: seq })
       .catch((error: unknown): SubmitResult => {
         const reason = error instanceof Error ? error.message : String(error);
@@ -195,7 +183,7 @@ export function attachAutoPass(session: AutoPassSession, options: AutoPassOption
         return { ok: false, code: 'error', reason };
       })
       .then((result) => {
-        if (!disposed) options.onResult?.(seq, result);
+        if (!disposed) options.onResult?.(seq, result, quiet);
       });
   };
 

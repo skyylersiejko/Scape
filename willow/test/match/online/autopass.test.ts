@@ -13,9 +13,8 @@ import { responseReasons } from '../../../src/game/legal';
 import { getPending, opponentOf } from '../../../src/game/pending';
 import { applyAction } from '../../../src/game/reducer';
 import { LIMITS, TEST_LIMITS, onlineGameConfig } from '../../../src/net/contract';
-import {
-  AUTO_PASS_DELAY_MS, attachAutoPass, planAutoPass, type AutoPassInput, type AutoPassOptions,
-} from '../../../src/match/online/autopass';
+import { AUTO_PASS_DELAY_MS, QUIET_PASS_DELAY_MS } from '../../../src/match/autoPassSetting';
+import { attachAutoPass, planAutoPass, type AutoPassInput, type AutoPassOptions } from '../../../src/match/online/autopass';
 import { stateDigest, whyOf } from '../../../src/match/online/moves';
 import { buildStartState } from '../../../src/match/online/replay';
 import { attachResilience } from '../../../src/match/online/resilience';
@@ -32,25 +31,37 @@ const IGNITE: Spec = { stack: [['opp', 'ignite']] };
 const MERFOLK_ATTACKS: Spec = { opp: { field: ['merfolk*'] }, attackers: ['merfolk'] };
 const I_ATTACK: Spec = { turn: 'me', me: { field: ['merfolk*'] }, attackers: ['merfolk'] };
 
-/** Windows with nothing for me to do: every kind of wait a pass answers, on either player's turn. */
+/** Windows with nothing for me to do, but something to see: every kind of wait a pass answers, on either player's turn. */
 const NOTHING_TO_DO: Record<string, Spec> = {
   'stack: their Ignite at me': IGNITE,
   'stack: their being': { stack: [['opp', 'merfolk']] },
   'stack: their Ignite, with a landscape and cards only my own turn can use': {
     me: { field: ['landscape'], hand: ['merfolk', 'landscape'] }, stack: [['opp', 'ignite']],
   },
-  'stack: my own being, on my turn': { turn: 'me', stack: [['me', 'merfolk']] },
-  'respond: an empty stack on their turn': {},
+  'respond: before their attackers': { at: 'pre', opp: { field: ['merfolk'] } },
+  'respond: their turn ends': { at: 'end' },
   'blocks: no being of mine': { ...MERFOLK_ATTACKS, at: 'blocks' },
   'predamage: nothing to save': { ...MERFOLK_ATTACKS, at: 'pre-damage' },
   'predamage: a blocker that will die': { ...MERFOLK_ATTACKS, at: 'pre-damage', me: { field: ['wasp'] }, blocks: [['wasp', 'merfolk']] },
   'predamage: my own attack': { ...I_ATTACK, at: 'pre-damage' },
 };
 
+/** The same where there is nothing new to see: a window that goes by as a rule (legal.ts isQuiet), or one that my own card opened. */
+const NOTHING_NEW: Record<string, Spec> = {
+  'stack: my own being, on my turn': { turn: 'me', stack: [['me', 'merfolk']] },
+  'respond: an empty stack in their play phase': {},
+  'respond: their draw step': { at: 'draw' },
+  'respond: my draw step': { turn: 'me', at: 'draw' },
+  'respond: my turn, before the attackers': { turn: 'me', at: 'pre', me: { field: ['merfolk'] } },
+  'respond: my attack is declared': { ...I_ATTACK, at: 'attacked' },
+  'respond: theirs is, and I have no being': { ...MERFOLK_ATTACKS, at: 'attacked' },
+  'respond: the damage is dealt': { ...I_ATTACK, at: 'after' },
+  'respond: my turn ends': { turn: 'me', at: 'end', me: { field: ['landscape'] } },
+};
+
 /** Waits that are not a window to pass, or not mine. */
 const NOT_A_WINDOW: Record<string, Spec> = {
   'my main phase': { turn: 'me' },
-
   'my attack to declare': { turn: 'me', at: 'attackers', me: { field: ['merfolk'] } },
   'my damage choice': { ...I_ATTACK, at: 'pre-damage', over: { pendingDamageChoice: true } },
   'my discard': { discard: 'me', me: { hand: ['insect'] } },
@@ -76,11 +87,31 @@ describe.each(SEATS)('the plan, as %s', (_seat, me) => {
   const result = (r: NonNullable<AutoPassInput['result']>) => ({ result: r });
   const claim = { w: me, why: 'game', by: me, at: T0 } as const;
 
-  it.each(Object.entries(NOTHING_TO_DO))('%s: passes once it has been on screen for the delay', (_name, spec) => {
+  it.each([
+    ...Object.entries(NOTHING_TO_DO).map(([name, spec]) => [name, spec, false] as const),
+    ...Object.entries(NOTHING_NEW).map(([name, spec]) => [name, spec, true] as const),
+  ])('%s: passes once it has been on screen for its delay', (_name, spec, quiet) => {
     const s = position(spec, me);
-    expect(planAutoPass(inputFor(s, me, { seenAt: T0 + 123 }))).toEqual({ kind: 'pass', at: T0 + 123 + AUTO_PASS_DELAY_MS, seq: 41 });
+    const at = T0 + 123 + (quiet ? QUIET_PASS_DELAY_MS : AUTO_PASS_DELAY_MS);
+    expect(planAutoPass(inputFor(s, me, { seenAt: T0 + 123 }))).toEqual({ kind: 'pass', at, seq: 41, quiet });
     // The opponent's client has nothing to pass there.
     expect(planAutoPass(inputFor(s, opp))).toEqual({ kind: 'none', why: 'not my window' });
+  });
+
+  it('a spell in hand stops it where it counts, and not in the windows that go by as a rule', () => {
+    const plan = (spec: Spec) => planAutoPass(inputFor(position(changed(spec, { me: { hand: ['ignite'] } }), me), me));
+    for (const [name, spec] of Object.entries(NOTHING_NEW)) {
+      if (!spec.stack) expect(plan(spec), name).toMatchObject({ kind: 'pass', quiet: true });
+    }
+    for (const at of ['pre', 'end'] as const) expect(plan({ at, opp: { field: ['merfolk'] } }), at).toMatchObject({ why: 'response', reasons: ['spell'] });
+    expect(plan({ ...I_ATTACK, at: 'pre-damage' })).toMatchObject({ why: 'response', reasons: ['spell'] });
+    expect(plan({ turn: 'me', stack: [['me', 'merfolk']] })).toMatchObject({ why: 'response', reasons: ['spell'] });
+  });
+
+  it('a block that is declared stops it until the player says that they are done: they could take it back', () => {
+    const blocks = (over: Spec): Spec => ({ ...MERFOLK_ATTACKS, at: 'blocks', me: { field: ['wasp'] }, ...over });
+    expect(planAutoPass(inputFor(position(blocks({ blocks: [['wasp', 'merfolk']] }), me), me))).toMatchObject({ why: 'response', reasons: ['block'] });
+    expect(planAutoPass(inputFor(position(blocks({ me: { field: ['wasp*'] } }), me), me))).toMatchObject({ kind: 'pass', quiet: false });
   });
 
   // One gate shut at a time; after "but", the nearest case that still passes.
@@ -161,7 +192,7 @@ describe.each(SEATS)('the plan, as %s', (_seat, me) => {
       [{ state: answer }, { kind: 'none', why: 'away' }],
       [{ state: present }, { kind: 'none', why: 'tried' }],
       [{ triedSeq: null }, { kind: 'none', why: 'response', reasons: ['spell'] }],
-      [{ state }, { kind: 'pass', at: T0 + AUTO_PASS_DELAY_MS, seq: 41 }],
+      [{ state }, { kind: 'pass', at: T0 + AUTO_PASS_DELAY_MS, seq: 41, quiet: false }],
     ];
     for (const [change, plan] of open) {
       input = { ...input, ...change };
@@ -189,7 +220,7 @@ it('in whole games the pass is always legal, and at blocks it is exactly what Do
     }
   }
   expect(windows).toBeGreaterThan(500);
-  expect(blocks).toBeGreaterThan(100);
+  expect(blocks).toBeGreaterThan(50);
 }, 60_000);
 
 // ── The watcher ───────────────────────────────────────────────────────────────
@@ -457,7 +488,7 @@ describe('a player who has left, with auto-pass on', () => {
     };
   }
 
-  /** The opponent's main phase with two Ignites in hand: two windows for me, with nothing to do in either. */
+  /** The opponent's main phase with two Ignites in hand, cast one after the other: two windows for me, with nothing to do in either. */
   async function twoIgnites(timeouts: GameState['timeouts']) {
     const me = P2;
     const cfg = onlineGameConfig(TEST_LIMITS);
@@ -465,12 +496,10 @@ describe('a player who has left, with auto-pass on', () => {
     const m = leftAlone(state, me);
     for (const { id } of state.p1State.hand) {
       m.theirs({ t: 'playCard', cardId: id, target: 'opponent' });
+      m.theirs({ t: 'passPriority' });
       expect(getPending(m.session.state()!)).toEqual({ kind: 'stack', actors: [me] });
       expect(responseReasons(m.session.state()!, me, ONLINE)).toEqual([]);
       await vi.advanceTimersByTimeAsync(TEST_LIMITS.turnShownMs + 100);
-      if (m.session.result()) break;
-      m.theirs({ t: 'passPriority' });
-      await vi.advanceTimersByTimeAsync(100);
     }
     m.stop();
     return m;

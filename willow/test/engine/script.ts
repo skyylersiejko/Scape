@@ -11,7 +11,7 @@
 import type { CardInstance, GameState, PlayerGameState } from '../../src/types';
 import {
   advancePhase, chooseCombatDamageMode, declareAttacker, evolve, getPlayerState, playCard,
-  recordPriorityPass, recycle, resolveEntireStack, selectAncient, useAncient,
+  recordPriorityPass, recycle, resolveStack, selectAncient, useAncient,
 } from '../../src/game/engine';
 
 export interface ScriptStep {
@@ -52,12 +52,16 @@ function arrange(s: GameState, uid: string, to: 'hand' | 'battlefield', defId: s
     : { ...ps, deck, battlefield: [...ps.battlefield, card] });
 }
 
-/** Both players pass, starting with the priority holder, then the stack resolves. */
-function passBothAndResolve(s: GameState): GameState {
-  const first = recordPriorityPass(s, s.priorityPlayer);
-  const second = recordPriorityPass(first.state, first.state.priorityPlayer);
-  if (!second.bothPassed) throw new Error('script: expected both players to have passed');
-  return resolveEntireStack(second.state);
+/** Both players pass, starting with the priority holder, and the top card resolves: again and again, until the stack is empty. */
+function passUntilEmpty(s: GameState): GameState {
+  let next = s;
+  while (next.stack.length > 0) {
+    const first = recordPriorityPass(next, next.priorityPlayer);
+    const second = recordPriorityPass(first.state, first.state.priorityPlayer);
+    if (!second.bothPassed) throw new Error('script: expected both players to have passed');
+    next = resolveStack(second.state);
+  }
+  return next;
 }
 
 /**
@@ -106,7 +110,7 @@ export function runScript(
   play('a plays Shroon', x => playCard(x, a, idOf(x, a, 'hand', 'shroon')));
   play('b casts Spike at a', x => playCard(x, b, idOf(x, b, 'hand', 'spike'), 'opponent'));
   play('a casts Grow', x => playCard(x, a, idOf(x, a, 'hand', 'grow')));
-  play('both pass; stack resolves (Power Summon)', passBothAndResolve);
+  play('both pass until the stack is empty (Power Summon)', passUntilEmpty);
 
   play('a uses Nest of Swarm', x => useAncient(x, a));
   play('b uses Field of Imagination', x => useAncient(x, b));
@@ -117,25 +121,26 @@ export function runScript(
   play('a plays Wasp', x => playCard(x, a, idOf(x, a, 'hand', 'wasp')));
   play('b casts Cancel', x => playCard(x, b, idOf(x, b, 'hand', 'cancel'), x.stack[x.stack.length - 1].id));
   play('a casts Ignite at b', x => playCard(x, a, idOf(x, a, 'hand', 'ignite'), 'opponent'));
-  play('both pass; stack resolves (Storm Flyer)', passBothAndResolve);
+  play('both pass until the stack is empty (Storm Flyer)', passUntilEmpty);
 
   play('a evolves a landscape for 2 WP', x => evolve(x, a, 2, idOf(x, a, 'battlefield', 'landscape')));
   play('a selects Cavern of the See', x => selectAncient(x, a, 'cavern_of_the_see'));
   play('a uses Cavern of the See', x => useAncient(x, a));
   play('a chooses a card of b\'s hand', x => recycle(x, a, getPlayerState(x, b).hand[0].id));
 
-  play('a: play1 to combat', x => advancePhase(x, a));
-  play('a: combat none to pre', x => advancePhase(x, a));
-  play('a: pre to attackers', x => advancePhase(x, a));
+  play('a: play1 to combat', x => advancePhase(x));
+  play('a: pre to attackers', x => advancePhase(x));
   play('a attacks with the Storm Flyer token', x => declareAttacker(x, a, idOf(x, a, 'battlefield', 'flyer_token')));
-  play('a: attackers to pre-damage', x => advancePhase(x, a));
-  play('a: damage choice pending', x => advancePhase(x, a));
+  play('a: the attack is declared', x => advancePhase(x));
+  play('a: the last step before the damage', x => advancePhase(x));
   play('a chooses additive damage', x => chooseCombatDamageMode(x, a, 'additive'));
-  play('a: play2 to end', x => advancePhase(x, a));
-  play('a ends the turn', x => advancePhase(x, a));
+  play('a: the damage is dealt', x => advancePhase(x));
+  play('a: combat to play2', x => advancePhase(x));
+  play('a: play2 to end', x => advancePhase(x));
+  play('a ends the turn', x => advancePhase(x));
 
-  play('b: replenish to draw', x => advancePhase(x, b));
-  play('b: draw to play1', x => advancePhase(x, b));
+  play('b: replenish to draw', x => advancePhase(x));
+  play('b: draw to play1', x => advancePhase(x));
   play('arrange a landscape for b', x => arrange(x, b, 'hand', 'landscape'), true);
   play('b plays a landscape', x => playCard(x, b, idOf(x, b, 'hand', 'landscape')));
   return steps;

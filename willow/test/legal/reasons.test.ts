@@ -41,24 +41,9 @@ const ROWS: Record<ResponseReason, Row[]> = {
       but: [
         ['2 WP', { me: { wp: 2 } }, []],
         ['nothing is on the stack: it has no card to take', { turn: 'opp', at: 'pre-damage', stack: [] }, []],
-      ],
-    },
-    {
-      when: 'the tenth landscape, which wins at once',
-      spec: { ...MY_TURN, me: { field: times(9, 'landscape'), hand: ['landscape'] } },
-      stop: ['spell'],
-      but: [
-        ['it would be the ninth', { me: { field: times(8, 'landscape') } }, []],
-        ["this turn's landscapes are played", { over: { p1LandscapesThisTurn: 3, p2LandscapesThisTurn: 3 } }, []],
-      ],
-    },
-    {
-      when: 'a being that would be the fifth card on the stack (STACK WAR: draw a card)',
-      spec: { turn: 'me', stack: times(4, 'insect').map(x => ['me', x] as const), me: { field: ['landscape'], hand: ['insect'] } },
-      stop: ['spell'],
-      but: [
-        ['it would be the fourth', { stack: times(3, 'insect').map(x => ['me', x] as const) }, []],
-        ['I cannot pay for it', { me: { field: ['landscape*'] } }, []],
+        // A pass brings the empty stack that these need.
+        ['a being, also as the fifth card', { stack: times(4, 'pondus').map(x => ['me', x] as const), me: { hand: ['insect'], field: ['landscape'] } }, []],
+        ['a landscape, also the tenth', { me: { hand: ['landscape'], field: times(9, 'landscape') } }, []],
       ],
     },
   ],
@@ -118,11 +103,13 @@ const ROWS: Record<ResponseReason, Row[]> = {
       ],
     },
     {
-      when: 'a Nest of Swarm whose Insects could block',
-      spec: { ...ATTACKED, at: 'blocks', me: { ancient: 'nest_of_swarm' } },
+      when: 'an attack is declared, and the Insects of my Nest of Swarm could block it: they have to come before the blocks',
+      spec: { ...ATTACKED, at: 'attacked', me: { ancient: 'nest_of_swarm' } },
       stop: ['ability'],
       but: [
         ['the attacker flies', { opp: { field: ['wasp'] }, attackers: ['wasp'] }, []],
+        ['nobody attacks yet', { at: 'pre', attackers: [] }, []],
+        ['the attack is mine', { turn: 'me', me: { ancient: 'nest_of_swarm', field: ['pondus'] }, opp: { field: ['merfolk'] } }, []],
         ['the blocks are over', { at: 'pre-damage' }, []],
         ['no Nest, but a Spike in the yard at the attacker: it does as much in the window before the damage', { me: { ancient: undefined, yard: ['spike'], field: times(3, 'landscape') } }, []],
       ],
@@ -170,6 +157,9 @@ const ROWS: Record<ResponseReason, Row[]> = {
       stop: ['ability'],
       but: [
         ['nothing in play is worth its 3', { me: { field: ['merfolk'] } }, []],
+        ["it saves my Pondus from the opponent's Cancel, for three landscapes and not for a Pondus like it", { me: { field: ['pondus', ...times(3, 'landscape')] }, stack: [['me', 'pondus'], ['opp', 'cancel']] }, ['ability']],
+        ['... also from the lower of two', { me: { field: ['pondus', ...times(3, 'landscape')] }, stack: [['me', 'pondus'], ['opp', 'cancel'], ['opp', 'ignite']] }, ['ability']],
+        ['... with a Pondus alone it would only take one for the other', { stack: [['me', 'pondus'], ['opp', 'cancel']] }, []],
         ['its damage would finish me', { me: { wp: 6 } }, []],
         ['with a landscape to give up first I live', { me: { wp: 6, field: ['pondus', 'landscape'] } }, ['ability']],
         ['a Spike does the same later', { me: { yard: ['spike'] } }, []],
@@ -250,7 +240,7 @@ const ROWS: Record<ResponseReason, Row[]> = {
       but: [
         ['it is tapped', { me: { field: ['merfolk*'] } }, []],
         ['the attacker flies', { opp: { field: ['wasp'] }, attackers: ['wasp'] }, []],
-        ['it blocks that attacker already', { blocks: [['merfolk', 'pondus']] }, []],
+        ['it blocks that attacker already: until I say Done Blocking I can take it back', { blocks: [['merfolk', 'pondus']] }, ['block']],
         ['the blocks are over', { at: 'pre-damage' }, []],
       ],
     },
@@ -258,7 +248,10 @@ const ROWS: Record<ResponseReason, Row[]> = {
       when: 'a being that blocks one attacker and could block another',
       spec: { at: 'blocks', me: { field: ['merfolk'] }, opp: { field: ['pondus', 'insect'] }, attackers: ['pondus', 'insect'], blocks: [['merfolk', 'pondus']] },
       stop: ['block'],
-      but: [['the other does not attack', { attackers: ['pondus'] }, []]],
+      but: [
+        ['the other does not attack, but the block can be taken back', { attackers: ['pondus'] }, ['block']],
+        ['the same, and nothing is blocked by a being that is tapped', { me: { field: ['merfolk*'] }, blocks: [] }, []],
+      ],
     },
     {
       when: 'a Wasp that can come back from the ritual zone',
@@ -297,10 +290,16 @@ const ROWS: Record<ResponseReason, Row[]> = {
       but: [['1 WP', { me: { wp: 1 } }, []]],
     },
     {
-      when: 'combat damage that is lethal only when it is multiplied',
-      spec: { at: 'pre-damage', me: { wp: 12, field: ['landscape'] }, opp: { field: ['pondus', 'cephalodon'] }, attackers: ['pondus', 'cephalodon'] },
+      when: 'combat damage that is lethal because the attacker multiplies it',
+      spec: {
+        at: 'pre-damage', me: { wp: 12, field: ['landscape'] }, opp: { field: ['pondus', 'cephalodon'] }, attackers: ['pondus', 'cephalodon'],
+        over: { damageMode: 'multiplicative' },
+      },
       stop: ['danger'],
-      but: [['one WP more', { me: { wp: 13 } }, []]],
+      but: [
+        ['one WP more', { me: { wp: 13 } }, []],
+        ['it is added up', { over: { damageMode: 'additive' } }, []],
+      ],
     },
     {
       when: 'a Spike at one of my two Merfolk, which I could give up for a card together',
@@ -370,6 +369,10 @@ const ROWS: Record<ResponseReason, Row[]> = {
         ['... nine are too few', { me: { field: [], yard: times(9, 'insect') } }, []],
         ['on my own turn, with my card on the stack', MY_TURN, ['danger']],
         ['in the end step too: it needs only priority', { at: 'end' }, ['danger']],
+        ['as the turn ends, with two landscapes', { at: 'end', stack: [], me: { field: times(2, 'landscape') } }, ['danger']],
+        ['... with one: without it I lose there', { at: 'end', stack: [] }, []],
+        ['... with one that would be the tenth card in the yard, for Last Breath', { at: 'end', stack: [], me: { yard: times(9, 'insect') } }, []],
+        ['... with one, and ten cards there', { at: 'end', stack: [], me: { yard: times(10, 'insect') } }, ['danger']],
       ],
     },
     {
@@ -382,6 +385,16 @@ const ROWS: Record<ResponseReason, Row[]> = {
         ['nothing to give up', { me: { field: [] } }, []],
         ['... but ten cards in the yard: Last Breath would save me', { me: { field: [], yard: times(10, 'insect') } }, ['danger']],
         ['on my own turn', MY_TURN, []],
+      ],
+    },
+    {
+      when: "any card of the opponent's hand could be the Ignite that a ritual in their zone still wants",
+      spec: { ...QUIET, me: { wp: 3, field: ['landscape'] }, opp: { zone: ['landscape', 'landscape', 'insect'], hand: ['grow'] } },
+      stop: ['danger'],
+      but: [
+        ['it is one: the same to me', { opp: { hand: ['ignite'] } }, ['danger']],
+        ['their hand is empty', { opp: { hand: [] } }, []],
+        ['one WP more', { me: { wp: 4 } }, []],
       ],
     },
     {
@@ -449,7 +462,7 @@ describe.each(SEATS)('responseReasons for %s', (_, me) => {
   it.each<[string, Spec]>([
     ['main', { turn: 'me' }],
     ['main', { turn: 'me', at: 'attackers', me: { field: ['merfolk'] } }],
-    ['early', { turn: 'me', at: 'draw' }],
+    ['early', { turn: 'me', at: 'replenish' }],
     ['damageChoice', { turn: 'me', at: 'pre-damage', me: { field: ['pondus'] }, attackers: ['pondus'], over: { pendingDamageChoice: true } }],
     ['discard', { ...QUIET, discard: 'me', me: { hand: ['insect'] } }],
     ['recycle', { ...QUIET, recycle: 'me', opp: { hand: ['insect'] } }],

@@ -11,7 +11,7 @@ import type { GameAction, Uid } from '../game/actions/types';
 import { applyAction } from '../game/reducer';
 import type { ActResult, MatchController, MatchListener, MatchUpdate } from './MatchController';
 import type { GameClock } from './local/clock';
-import { WillowDriver, type WillowLessons } from './local/WillowDriver';
+import { WillowDriver, type WillowLessons, type WillowOptions } from './local/WillowDriver';
 
 export interface LocalControllerOptions {
   /** Clock for `ApplyCtx.now` and `now()`. Default: Date.now. */
@@ -74,9 +74,9 @@ export class LocalController implements MatchController {
   }
 
   /** Willow takes the other seat, on the clock of the screen that shows the game. A game has one driver: the one before leaves. */
-  startWillow(clock: GameClock): WillowDriver {
+  startWillow(clock: GameClock, onAutoPass?: WillowOptions['onAutoPass']): WillowDriver {
     this.driver?.dispose();
-    this.driver = new WillowDriver(this, clock, this.lessons);
+    this.driver = new WillowDriver(this, clock, { lessons: this.lessons, onAutoPass });
     return this.driver;
   }
 

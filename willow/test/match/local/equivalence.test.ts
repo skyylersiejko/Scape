@@ -4,14 +4,13 @@
 // must agree too: a move the engine refused (returned its input) is refused by the
 // controller and changes nothing.
 import { describe, expect, it } from 'vitest';
-import type { GameState } from '../../../src/types';
+import type { CardInstance, GameState } from '../../../src/types';
 import type { GameAction } from '../../../src/game/actions/types';
 import { CARD_DEFS } from '../../../src/game/constants';
-import { finishBlocksOp } from '../../../src/game/actions/combat';
 import { isStarted } from '../../../src/game/pending';
 import {
-  advancePhase, beginPriorityWindow, chooseCombatDamageMode, decideFinalBlow, declareAttacker, declareBlocker,
-  getPlayerState, playCard, recordPriorityPass, resetPriority, resolveEntireStack, selectAncient, useAncient,
+  advancePhase, chooseCombatDamageMode, decideFinalBlow, declareAttacker, declareBlocker,
+  getPlayerState, playCard, recordPriorityPass, resolveStack, selectAncient, useAncient,
 } from '../../../src/game/engine';
 import { LocalController } from '../../../src/match/LocalController';
 import type { MatchUpdate } from '../../../src/match/MatchController';
@@ -20,21 +19,14 @@ import { WILLOW, HUMAN, T, genesis, stripBookkeeping } from './fakes';
 const inStep = (s: GameState, step: GameState['combatStep']) => s.phase === 'combat' && s.combatStep === step;
 const other = (s: GameState, uid: string) => (s.player1 === uid ? s.player2 : s.player1);
 
-/** A priority pass in engine calls. (Nothing in the script casts during the blocks step.) */
+/** A pass in engine calls. The turn player's step on is one too (actions/turn.ts). */
 function pass(s: GameState, by: string): GameState {
-  if (s.stack.length > 0) {
-    const r = recordPriorityPass(s, by);
-    if (!r.bothPassed) return r.state;
-    const resolved = resolveEntireStack(r.state);
-    return inStep(resolved, 'pre-damage') || inStep(resolved, 'pre') ? beginPriorityWindow(resolved, resolved.currentTurn) : resolved;
-  }
-  // Before the damage and before the attackers both pass in turn.
-  if (inStep(s, 'pre-damage') || inStep(s, 'pre')) {
-    const r = recordPriorityPass(s, by);
-    return r.bothPassed ? advancePhase(r.state, r.state.currentTurn) : r.state;
-  }
-  if (s.currentTurn === by) return advancePhase(s, by);
-  return resetPriority(s, s.currentTurn);
+  // Nobody else acts while the turn player's cards stand up, or while they pick the attackers.
+  if (s.phase === 'replenish' || inStep(s, 'attackers')) return advancePhase(s);
+  const r = recordPriorityPass(s, by);
+  if (!r.bothPassed) return r.state;
+  // Both have passed: the top card resolves, and on an empty stack the next step begins.
+  return r.state.stack.length > 0 ? resolveStack(r.state) : advancePhase(r.state);
 }
 
 interface Candidate {
@@ -63,7 +55,20 @@ function candidates(s: GameState, tried: Set<string>): Candidate[] {
   }
   const turn = s.currentTurn;
   const holder = s.priorityPlayer;
+  /** The holder plays a card of their hand. A refused play is a candidate too: the engine and the controller must agree. */
+  const play = (c: CardInstance): void => {
+    const target = c.defId === 'ignite' ? 'opponent' : undefined;
+    const wasp = c.defId === 'wasp'; // paid with a third landscape
+    add({
+      label: `${holder} plays ${c.id}`, by: holder,
+      action: { t: 'playCard', cardId: c.id, ...(target ? { target } : {}), ...(wasp ? { pay: { k: 'extraLandscape' } } : {}) },
+      engine: x => playCard(x, holder, c.id, target, wasp ? 1 : 0),
+    });
+  };
+  const { hand } = getPlayerState(s, holder);
   if (s.stack.length > 0) {
+    // On the first card goes an Ignite, if the holder has one: then two cards resolve, one after the other.
+    if (s.stack.length === 1) hand.filter(c => c.defId === 'ignite').forEach(play);
     add({ label: `${holder} passes on the stack`, by: holder, action: { t: 'passPriority' }, engine: x => pass(x, holder) });
     return out;
   }
@@ -76,19 +81,8 @@ function candidates(s: GameState, tried: Set<string>): Candidate[] {
     return out;
   }
   const ps = getPlayerState(s, turn);
-  if (s.phase === 'play1' || s.phase === 'play2') {
-    // A refused play is a candidate too: the engine and the controller must agree.
-    for (const c of ps.hand) {
-      const def = CARD_DEFS[c.defId];
-      if (!def || def.type === 'spell' && def.spellType !== 'ignite') continue;
-      const target = def.spellType === 'ignite' ? 'opponent' : undefined;
-      const wasp = c.defId === 'wasp'; // paid with a third landscape
-      add({
-        label: `${turn} plays ${c.id}`, by: turn,
-        action: { t: 'playCard', cardId: c.id, ...(target ? { target } : {}), ...(wasp ? { pay: { k: 'extraLandscape' } } : {}) },
-        engine: x => playCard(x, turn, c.id, target, wasp ? 1 : 0),
-      });
-    }
+  if ((s.phase === 'play1' || s.phase === 'play2') && holder === turn) {
+    hand.filter(c => CARD_DEFS[c.defId].type !== 'spell' || c.defId === 'ignite').forEach(play);
     if (turn === HUMAN && ps.ancient && s.phase === 'play1') {
       add({ label: 'human uses Nest of Swarm', by: HUMAN, action: { t: 'useAncient' }, engine: x => useAncient(x, HUMAN) });
     }
@@ -110,25 +104,14 @@ function candidates(s: GameState, tried: Set<string>): Candidate[] {
         add({ label: `${defender} blocks ${a} with ${b.id}`, by: defender, action: { t: 'declareBlockers', pairs: [[b.id, a]] }, engine: x => declareBlocker(x, defender, b.id, a) });
       }
     }
-    add({ label: `${defender} finishes blocks`, by: defender, action: { t: 'finishBlocks' }, engine: finishBlocksOp });
+    add({ label: `${defender} finishes blocks`, by: defender, action: { t: 'finishBlocks' }, engine: advancePhase });
     return out;
   }
-  if (inStep(s, 'pre-damage')) {
-    add({ label: `${holder} passes before damage`, by: holder, action: { t: 'passPriority' }, engine: x => pass(x, holder) });
-    return out;
-  }
-  // Before the attackers the turn player's step on is its pass (actions/turn.ts), and then the other player passes.
-  if (inStep(s, 'pre')) {
-    add(holder === turn
-      ? { label: `${turn} advances`, by: turn, action: { t: 'advancePhase' }, engine: x => pass(x, turn) }
-      : { label: `${holder} passes before the attackers`, by: holder, action: { t: 'passPriority' }, engine: x => pass(x, holder) });
-    return out;
-  }
-  if (holder !== turn) {
-    add({ label: `${holder} hands priority back`, by: holder, action: { t: 'passPriority' }, engine: x => pass(x, holder) });
-    return out;
-  }
-  add({ label: `${turn} advances`, by: turn, action: { t: 'advancePhase' }, engine: x => advancePhase(x, turn) });
+  // The turn player steps on, and then the other player passes. In these steps the turn player too only answers, or passes.
+  const answers = s.phase === 'draw' || inStep(s, 'attacked') || inStep(s, 'pre-damage') || inStep(s, 'after');
+  add(holder === turn && !answers
+    ? { label: `${turn} advances`, by: turn, action: { t: 'advancePhase' }, engine: x => pass(x, turn) }
+    : { label: `${holder} passes`, by: holder, action: { t: 'passPriority' }, engine: x => pass(x, holder) });
   return out;
 }
 
@@ -176,10 +159,11 @@ describe('a scripted local game: controller moves equal engine calls', () => {
         if (!moved) break;
       }
 
-      // The script reached the moves the screen sends most.
-      for (const t of ['selectAncient', 'advancePhase', 'playCard', 'passPriority', 'declareAttackers']) {
+      // The script reached the moves the screen sends most, and an answer to a card on the stack.
+      for (const t of ['selectAncient', 'advancePhase', 'playCard', 'passPriority', 'declareAttackers', 'finishBlocks', 'chooseDamageMode']) {
         expect(kinds.has(t), `the script never made a ${t}`).toBe(true);
       }
+      expect(Math.max(...updates.map(u => u.state.stack.length))).toBe(2);
       expect(played).toBeGreaterThan(60);
       // Every accepted move was notified once, in order.
       expect(updates.map(u => u.state.seq)).toEqual(updates.map((_, i) => i + 1));

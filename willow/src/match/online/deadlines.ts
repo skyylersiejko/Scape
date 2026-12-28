@@ -15,10 +15,10 @@
 //
 // Both end earlier when the pending player's turn window does (§6.8): the rules
 // count windowMs from head.ws, and the state's deadline has its shorter time in
-// it already. From then on every further step is overdue at once,
-// so a player who kept the turn that long loses the rest of it, step by step. Such
-// a timeout leaves the AFK count of a player who has acted in that window alone; one
-// who has done nothing in it takes the strike (game/pending.ts, timeoutCountsTowardAfk).
+// it already. From then on each further wait on that player is overdue at once,
+// until the game asks the other one: then a new window starts. Such a timeout
+// leaves the AFK count of a player who has acted in that window alone; one who
+// has done nothing in it takes the strike (game/pending.ts, timeoutCountsTowardAfk).
 //
 // Both players stay on that AFK clock at all times, with one exception: while
 // this client's abandon claim is pending (the opponent's match presence is off
@@ -201,13 +201,13 @@ export function planTurnDeadline(input: TurnDeadlineInput): TurnDeadlinePlan | n
 /**
  * Why the viewer's countdown is short, for the screen to show beside it, or null.
  * Not null from the moment a step gets less than its whole turn time because the
- * viewer has kept the turn for almost windowMs: the last turnShownMs of the window.
+ * game has waited for the viewer alone for almost windowMs: the last turnShownMs of the window.
  */
 export function turnWindowNotice(view: TurnDeadlineView, limits: Pick<Limits, 'windowMs'>): string | null {
   if (!view.mine || !view.byWindow) return null;
   const seconds = Math.round(limits.windowMs / 1000);
   const length = seconds % 60 === 0 ? `${seconds / 60} minute${seconds === 60 ? '' : 's'}` : `${seconds} seconds`;
-  return `You've had the turn for almost ${length}.`;
+  return `The game has waited for you for almost ${length}.`;
 }
 
 export type TurnDeadlines = Watcher<TurnDeadlineView>;

@@ -8,7 +8,7 @@ import { FAIL, FakeSession, FakeVisibility, OK, T0, headOf, play, quietLog, star
 
 const { s0, first, second } = startState();
 const s1 = play(s0, first, { t: 'advancePhase' }, T0);
-const s2 = play(s1, first, { t: 'advancePhase' }, T0);
+const s2 = play(s1, second, { t: 'passPriority' }, T0);
 
 const RETRY = DEADLINE_RETRY_MS + DEADLINE_MARGIN_MS;
 const flush = () => vi.advanceTimersByTimeAsync(0);
@@ -18,7 +18,7 @@ function watch(session: FakeSession, extra: WatchOptions = {}) {
   return { w: watchAbandon(session, { visibility: null, clockChanges: null, logger: log, ...extra }), log };
 }
 
-/** A session in play at seq 2 (the first player's main step), the opponent present. */
+/** A session in play at seq 2 (the first player's play 2), the opponent present. */
 function inPlay(viewer = second): FakeSession {
   const session = new FakeSession(viewer);
   session.tip(s2, 2, headOf(s2, 2, T0 - 5_000));

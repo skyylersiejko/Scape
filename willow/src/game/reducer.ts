@@ -3,7 +3,7 @@
 // throws, never mutates its inputs, and reads nothing but its arguments.
 import type { GameState } from '../types';
 import type { GameEvent } from './events';
-import { ritualMessages } from './engine';
+import { freshRound, ritualMessages } from './engine';
 import { finalBlowRefusal } from './finalBlow';
 import {
   computeDeadline, deadlineMatches, finalBlowStriker, gameConfig, getPending, isStarted, opponentOf, owedChoice,
@@ -12,7 +12,7 @@ import {
 import { HANDLERS } from './actions/registry';
 import { parseAction } from './actions/parse';
 import {
-  illegal, type ActionHandler, type ActionType, type ApplyCtx, type ApplyResult, type Dispatch, type HandlerTable, type Uid,
+  illegal, isIllegal, type ActionHandler, type ActionType, type ApplyCtx, type ApplyResult, type Dispatch, type HandlerTable, type Uid,
 } from './actions/types';
 
 export type Reducer = (state: GameState, actor: Uid, raw: unknown, ctx: ApplyCtx) => ApplyResult;
@@ -28,15 +28,16 @@ const BEFORE_START: ReadonlySet<ActionType> = new Set<ActionType>(['selectAncien
 const ANY_TIME: ReadonlySet<ActionType> = new Set<ActionType>(['concede', 'claimTimeout', 'claimAbandon']);
 /** The refusal of anything else, while a choice is owed. */
 const OWED_FIRST = { discard: 'discard a card first', recycle: 'choose a card of the opponent\'s hand first' } as const;
+/** And of anything by the player whose hand that is: it stays as it is until the card is chosen. */
+const HAND_SHOWN = 'the other player chooses a card of your hand first';
 /** Every other action is voluntary and resets the actor's consecutive-timeout count. */
 const NOT_VOLUNTARY: ReadonlySet<ActionType> = new Set<ActionType>(['claimTimeout', 'claimAbandon']);
+/** The moves that pass priority or are over with a step (actions/priority.ts), and the timeout that does it for a player. */
+const PASSES: ReadonlySet<ActionType> = new Set<ActionType>(['passPriority', 'advancePhase', 'endTurn', 'finishBlocks', 'claimTimeout']);
 
 const fail = (reason: string): ApplyResult => ({ ok: false, reason });
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null;
-
-const isIllegal = (r: unknown): r is { illegal: string } =>
-  isObject(r) && typeof r.illegal === 'string';
 
 /** Makes moves with the handlers of `table`. */
 function dispatchOver(table: HandlerTable, ctx: ApplyCtx): Dispatch {
@@ -83,7 +84,10 @@ function reduce(table: HandlerTable, state: GameState, actor: Uid, raw: unknown,
   if (state.aborted) return fail('the game was aborted');
   if (!isStarted(state) && !BEFORE_START.has(action.t)) return fail('both Ancients must be chosen first');
   const owed = owedChoice(state);
-  if (owed?.uid === actor && action.t !== owed.kind && !ANY_TIME.has(action.t)) return fail(OWED_FIRST[owed.kind]);
+  if (owed && !ANY_TIME.has(action.t)) {
+    if (owed.uid === actor && action.t !== owed.kind) return fail(OWED_FIRST[owed.kind]);
+    if (owed.uid !== actor && owed.kind === 'recycle') return fail(HAND_SHOWN);
+  }
   // A final-blow window: the striker may only strike or pass, and the opponent only
   // race once the striker has passed it priority.
   const windowRefusal = finalBlowRefusal(state, actor, action);
@@ -114,6 +118,8 @@ function reduce(table: HandlerTable, state: GameState, actor: Uid, raw: unknown,
     next = { ...next, timeouts: { ...next.timeouts, [actor]: 0 } };
   }
   if (action.t === 'claimTimeout') next = afkForfeit(next, pendingBefore, ctx);
+  // Whoever does anything but pass begins a new round of passes. Priority stays where the move left it.
+  if (!PASSES.has(action.t)) next = freshRound(next, next.priorityPlayer);
 
   const ended = (!!next.winner && !state.winner) || (!!next.aborted && !state.aborted);
   // An ended game has no open final-blow window (a concede or an abandon claim in one).

@@ -3,11 +3,11 @@ import type { GameState } from '../../src/types';
 import type { ApplyCtx, GameAction } from '../../src/game/actions/types';
 import {
   MODES, P1, P2,
-  act, card, expectIllegal, game, ids, lands, ok, player,
+  act, card, expectIllegal, game, ids, lands, ok, player, viaReducer,
   type Setup, type Side,
 } from './fixtures';
 
-const yardOf = (n: number) => Array.from({ length: n }, (_, i) => card(`p1-y-${i}`, 'insect'));
+const yardOf = (n: number, owner = P1) => Array.from({ length: n }, (_, i) => card(`${owner}-y-${i}`, 'insect'));
 
 // One legal setup per ability: P1's own turn, play1, P1 holds priority, empty stack.
 const LEGAL: Record<string, { p1: Side; action: GameAction }> = {
@@ -67,14 +67,27 @@ describe('abilities: when they can be used', () => {
     expectIllegal(act(scenario(name, STACKED), P1, LEGAL[name].action, ctx), /stack/);
   });
 
-  it.each(WITH_PRIORITY)("%s: %s is legal whenever you hold priority: on the opponent's turn, in combat, over cards on the stack", (_m, name, ctx) => {
-    const moments: Setup[] = [
-      { turn: P2, priority: P1 },
-      { phase: 'combat', combatStep: 'pre-damage' },
-      { phase: 'end' },
+  it.each(WITH_PRIORITY)('%s: %s is legal with priority wherever both players may act, in either turn, and over cards on the stack', (_m, name, ctx) => {
+    const steps: Setup[] = [
+      { phase: 'draw' }, { phase: 'play1' },
+      { phase: 'combat', combatStep: 'pre' }, { phase: 'combat', combatStep: 'attacked' },
+      { phase: 'combat', combatStep: 'pre-damage' }, { phase: 'combat', combatStep: 'after' },
+      { phase: 'play2' }, { phase: 'end' },
       STACKED,
     ];
-    for (const moment of moments) ok(act(scenario(name, moment), P1, LEGAL[name].action, ctx));
+    for (const step of steps) {
+      for (const turn of [P1, P2]) ok(act(scenario(name, { ...step, turn, priority: P1 }), P1, LEGAL[name].action, ctx));
+    }
+  });
+
+  it.each(WITH_PRIORITY)('%s: %s is rejected, even with priority, where nobody casts: replenish, attackers, blockers, the damage choice', (_m, name, ctx) => {
+    const moments: ReadonlyArray<readonly [Setup, RegExp]> = [
+      [{ phase: 'replenish' }, /^not in the replenish phase$/],
+      [{ phase: 'combat', combatStep: 'attackers' }, /^not while the attackers are chosen$/],
+      [{ phase: 'combat', combatStep: 'blocks', turn: P2, priority: P1 }, /^not while the blockers are chosen$/],
+      [{ phase: 'combat', combatStep: 'pre-damage', patch: { pendingDamageChoice: true } }, /^choose the combat damage mode first$/],
+    ];
+    for (const [moment, reason] of moments) expectIllegal(act(scenario(name, moment), P1, LEGAL[name].action, ctx), reason);
   });
 });
 
@@ -113,18 +126,18 @@ describe('study', () => {
     expect(cast.stack).toMatchObject([{ cardInstanceId: 'p1-y-ignite', cardDefId: 'ignite', playerId: P1, target: 'opponent', studied: true }]);
     expect([player(cast, P1).willPower, player(cast, P2).willPower]).toEqual([23, 25]);
     expect([ids(player(cast, P1).limbo), ids(player(cast, P1).yard)]).toEqual([['p1-y-ignite'], ['p1-land-1']]);
-    expect(cast.stackHistoryPlays).toEqual([{ defId: 'ignite', playerId: P1 }]);
-    expect(cast.priorityPlayer).toBe(P2); // who may answer it
+    expect(cast.stackHistoryPlays).toEqual([{ id: cast.stack[0].id, defId: 'ignite', playerId: P1, paid: 2, target: 'opponent' }]);
+    expect(cast.priorityPlayer).toBe(P1); // whoever cast it keeps priority; the opponent may answer after their pass
 
-    const done = passes(cast, [P2, P1], ctx);
+    const done = passes(cast, [P1, P2], ctx);
     expect([player(done, P1).willPower, player(done, P2).willPower]).toEqual([23, 23]);
     expect([ids(player(done, P1).exile), ids(player(done, P1).yard)]).toEqual([['p1-y-ignite'], ['p1-land-1']]);
   });
 
   it.each(MODES)('%s: a studied spell that a Cancel takes leaves the game too', (_m, ctx) => {
     const cast = ok(act(scenario('study', { p2: { hand: [card('p2-cancel', 'cancel')] } }), P1, LEGAL.study.action, ctx));
-    const answered = ok(act(cast, P2, { t: 'playCard', cardId: 'p2-cancel', target: cast.stack[0].id }, ctx));
-    const done = passes(answered, [P1, P2], ctx);
+    const answered = ok(act(passes(cast, [P1], ctx), P2, { t: 'playCard', cardId: 'p2-cancel', target: cast.stack[0].id }, ctx));
+    const done = passes(answered, [P2, P1], ctx);
     expect(player(done, P2).willPower).toBe(22); // the Cancel's price, and no Ignite
     expect([ids(player(done, P1).exile), ids(player(done, P1).yard)]).toEqual([['p1-y-ignite'], ['p1-land-1']]);
   });
@@ -215,17 +228,29 @@ describe('lastBreath', () => {
     expect(player(next, P1).willPower).toBe(1);
   });
 
-  it.each(MODES)('%s: over the stack it helps whoever has paid their last WP, and a pass from before it no longer counts', (_m, ctx) => {
+  const ignite: GameAction = { t: 'playCard', cardId: 'p1-h-ignite', target: 'opponent' };
+
+  it.each(MODES)('%s: over the stack it helps whoever has paid their last WP', (_m, ctx) => {
     const s = game({ p1: { hand: [card('p1-h-ignite', 'ignite')], yard: yardOf(10), willPower: 1 } });
-    const cast = ok(act(s, P1, { t: 'playCard', cardId: 'p1-h-ignite', target: 'opponent' }, ctx));
+    const cast = ok(act(s, P1, ignite, ctx));
     expect(player(cast, P1).willPower).toBe(0);
-    const saved = ok(act(passes(cast, [P2], ctx), P1, { t: 'lastBreath' }, ctx));
+    const saved = ok(act(cast, P1, { t: 'lastBreath' }, ctx));
     expect([player(saved, P1).willPower, saved.priorityPlayer, saved.stack.length]).toEqual([1, P1, 1]);
-    // My pass goes to the opponent again, and theirs resolves the Ignite: nobody is at 0 WP then.
-    const mine = passes(saved, [P1], ctx);
-    expect([mine.priorityPlayer, mine.stack.length]).toEqual([P2, 1]);
-    const done = passes(mine, [P2], ctx);
+    // Both pass, and the Ignite resolves: nobody is at 0 WP then.
+    const done = passes(saved, [P1, P2], ctx);
     expect([done.winner, player(done, P1).willPower, player(done, P2).willPower]).toEqual([undefined, 1, 25]); // and nothing deals damage any more
+  });
+
+  it.each(MODES)('%s: a pass from before it no longer counts: whoever used it passes first, then the other player again', (_m, ctx) => {
+    const s = game({ p1: { hand: [card('c1', 'ignite')] }, p2: { yard: yardOf(10, P2), willPower: 2 } });
+    const asked = passes(ok(viaReducer(s, P1, { ...ignite, cardId: 'c1' }, ctx)), [P1], ctx);
+    const saved = ok(viaReducer(asked, P2, { t: 'lastBreath' }, ctx));
+    expect([player(saved, P2).willPower, saved.priorityPlayer, saved.stack.length]).toEqual([1, P2, 1]);
+    // Their pass goes back to the caster, whose own second pass resolves the Ignite.
+    const theirs = passes(saved, [P2], ctx);
+    expect([theirs.priorityPlayer, theirs.stack.length]).toEqual([P1, 1]);
+    const done = passes(theirs, [P1], ctx);
+    expect([done.winner, done.stack.length, player(done, P1).willPower, player(done, P2).willPower]).toEqual([undefined, 0, 24, 1]);
   });
 
   // P2's turn: a Spike of theirs at P1, who has 3 WP, waits for P1's answer.
@@ -241,23 +266,37 @@ describe('lastBreath', () => {
     expect([done.winner, done.stack.length, player(done, P1).willPower]).toEqual([undefined, 0, 1]);
   });
 
-  // P2 attacks with a Shroon and a Pondus; P1's Merfolk blocks the Pondus.
-  const attacked = (patch: Partial<GameState> = {}): GameState => game({
-    turn: P2, priority: P1, phase: 'combat', combatStep: 'pre-damage',
-    p1: { willPower: 3, yard: yardOf(10), battlefield: [card('p1-m', 'merfolk')], blockers: { 'p1-m': 'p2-p' } } as Side,
-    p2: { battlefield: [card('p2-s', 'shroon'), card('p2-p', 'pondus')], attackers: ['p2-s', 'p2-p'] }, patch,
+  // P2 attacks with a Shroon and a Pondus, and has passed: P1, whose Merfolk will block the Pondus, may act.
+  const attacked = game({
+    turn: P2, priority: P1, phase: 'combat', combatStep: 'attacked',
+    p1: { willPower: 3, yard: yardOf(10), battlefield: [card('p1-m', 'merfolk')] },
+    p2: { battlefield: [card('p2-s', 'shroon'), card('p2-p', 'pondus')], attackers: ['p2-s', 'p2-p'] },
   });
+  /** Both pass, P1 blocks the Pondus and is done. */
+  const blocked = (s: GameState, ctx: ApplyCtx): GameState => {
+    const blocks = ok(act(passes(s, [P1, P2], ctx), P1, { t: 'declareBlockers', pairs: [['p1-m', 'p2-p']] }, ctx));
+    return ok(act(blocks, P1, { t: 'finishBlocks' }, ctx));
+  };
+  const choose: GameAction = { t: 'chooseDamageMode', mode: 'multiplicative' };
 
   it.each(MODES)('%s: a deadly attack deals nothing, to nobody, and nobody is asked how it counts', (_m, ctx) => {
-    const done = passes(ok(act(attacked(), P1, { t: 'lastBreath' }, ctx)), [P1, P2], ctx);
-    expect([done.winner, done.pendingDamageChoice, done.phase, player(done, P1).willPower]).toEqual([undefined, undefined, 'play2', 1]);
+    const s = blocked(ok(act(attacked, P1, { t: 'lastBreath' }, ctx)), ctx);
+    expect([s.combatStep, s.pendingDamageChoice, s.priorityPlayer]).toEqual(['pre-damage', undefined, P2]);
+    const done = passes(s, [P2, P1], ctx);
+    expect([done.winner, done.phase, done.combatStep, player(done, P1).willPower]).toEqual([undefined, 'combat', 'after', 1]);
     expect([ids(player(done, P1).battlefield), player(done, P2).battlefield.map(x => x.counters)]).toEqual([['p1-m'], [0, 0]]);
+    expect(passes(done, [P2, P1], ctx).phase).toBe('play2');
   });
 
-  it.each(MODES)('%s: ... also when the damage choice is open already', (_m, ctx) => {
-    const s = attacked({ pendingDamageChoice: true });
-    const done = ok(act(ok(act(s, P1, { t: 'lastBreath' }, ctx)), P2, { t: 'chooseDamageMode', mode: 'multiplicative' }, ctx));
-    expect([done.winner, player(done, P1).willPower]).toEqual([undefined, 1]);
+  it.each(MODES)('%s: ... also when it is chosen already how the damage counts; without it that attack kills', (_m, ctx) => {
+    const open = blocked(attacked, ctx);
+    expect([open.pendingDamageChoice, open.priorityPlayer]).toEqual([true, P2]);
+    expectIllegal(act(open, P1, { t: 'lastBreath' }, ctx), /^you do not hold priority$/);
+    const asked = passes(ok(act(open, P2, choose, ctx)), [P2], ctx);
+    expect(passes(asked, [P1], ctx).winner).toBe(P2);
+    const done = passes(ok(act(asked, P1, { t: 'lastBreath' }, ctx)), [P1, P2], ctx);
+    expect([done.winner, done.combatStep, player(done, P1).willPower]).toEqual([undefined, 'after', 1]);
+    expect([ids(player(done, P1).battlefield), player(done, P2).battlefield.map(x => x.counters)]).toEqual([['p1-m'], [0, 0]]);
   });
 
   it.each(MODES)('%s: a Volcano and a study after it deal nothing; in the next turn damage counts again', (_m, ctx) => {
@@ -271,14 +310,19 @@ describe('lastBreath', () => {
     expect([hit.winner, player(hit, P1).willPower]).toEqual([undefined, 1]);
     const studied = ok(act(breath, P2, { t: 'study', yardSpellId: 'p2-ignite', sacrificeIds: ['p2-land-1'], target: 'opponent' }, ctx));
     expect(player(studied, P2).willPower).toBe(25);
-    const next = ok(act({ ...breath, priorityPlayer: P1 }, P1, { t: 'endTurn' }, ctx));
+    // The end step is still this turn's.
+    const end = ok(act({ ...breath, priorityPlayer: P1 }, P1, { t: 'endTurn' }, ctx));
+    expect(player(ok(act(end, P2, { t: 'useAncient', target: 'opponent' }, ctx)), P1).willPower).toBe(1);
+    let next = passes(end, [P2], ctx);
+    if (!ctx.online) next = ok(act(next, P2, { t: 'advancePhase' }, ctx)); // replenish, which goes by itself online
+    expect([next.currentTurn, next.phase]).toEqual([P2, 'draw']);
     expect(ok(act(next, P2, { t: 'useAncient', target: 'opponent' }, ctx)).winner).toBe(P2);
   });
 
   it.each(MODES)('%s: what is paid is no damage: the last WP spent after it still loses', (_m, ctx) => {
     const s = ok(act(game({ p1: { hand: [card('p1-h', 'ignite')], yard: yardOf(10) } }), P1, { t: 'lastBreath' }, ctx));
     const cast = ok(act(s, P1, { t: 'playCard', cardId: 'p1-h', target: 'opponent' }, ctx));
-    expect(passes(cast, [P2, P1], ctx)).toMatchObject({ winner: P2, endReason: 'life' });
+    expect(passes(cast, [P1, P2], ctx)).toMatchObject({ winner: P2, endReason: 'life' });
   });
 
   it.each(MODES)('%s: rejects a yard of nine', (_m, ctx) => {

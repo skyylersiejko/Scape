@@ -13,6 +13,10 @@
 //
 // The rules: tests 1-10 and 12-19 of the plan, in both seats, locally and online
 // wherever both apply (from "The rules" on).
+//
+// Since 27 Dec 2026 the cards of the stack resolve one at a time, each once both players have
+// passed. So a player can hit zero with cards left on the stack, and both may act between two
+// cards. In an open window two passes still resolve the whole stack.
 import { describe, expect, it } from 'vitest';
 import type { GameState, StackEntry } from '../../src/types';
 import type { ApplyCtx, GameAction } from '../../src/game/actions/types';
@@ -30,8 +34,9 @@ import { prepareMove, stateDigest, toActOf } from '../../src/match/online/moves'
 import { replay } from '../../src/match/online/replay';
 import type { MatchHead, MoveWrite, ResultClaim } from '../../src/net/contract';
 import { seatOf } from '../lib/log';
+import { playsOf, resolveAll, resolveTop } from '../lib/stack';
 import {
-  P1, P2, STRANGER, T0, accepted, card, cid, combatState, deepFreeze, local, online, other, patchPlayer, rejected, run,
+  ONLINE_CFG, P1, P2, STRANGER, T0, accepted, card, cid, combatState, deepFreeze, local, online, other, patchPlayer, rejected, run,
   turnState, withStack,
 } from './fixtures';
 
@@ -81,10 +86,7 @@ function position(spec: Spec, me: string, turn: string = me): GameState {
   return deepFreeze({
     ...s,
     stack,
-    stackHistoryPlays: stack.map(e => ({ defId: e.cardDefId, playerId: e.playerId })),
-    ...(stack.length > 0
-      ? { stackPassPriority: { stackOrder: Object.fromEntries(stack.map((e, i) => [e.id, i + 1])), passOrder: {} } }
-      : {}),
+    stackHistoryPlays: playsOf(stack),
     finalBlow: { uid: striker, both: spec.both ?? strikersOpponentWp < 1 },
   });
 }
@@ -220,8 +222,9 @@ describe.each([P1, P2])('test 11: canFinalBlow and finalBlowPlan, striker %s', (
 
 /**
  * Dispatches the plan's actions as its striker, then has whoever holds priority pass
- * until the stack has resolved. The window keeps priority with the striker after every
- * cast (zero-WP plan E6), so the pass-back before a cast is only a safeguard.
+ * until the stack has resolved: twice, for the stack of a window resolves in full. The
+ * window keeps priority with the striker after every cast (zero-WP plan E6), so the
+ * pass-back before a cast is only a safeguard.
  */
 function playOut(start: GameState, plan: FinalBlowPlan, ctx: ApplyCtx): GameState {
   let s = start;
@@ -231,7 +234,7 @@ function playOut(start: GameState, plan: FinalBlowPlan, ctx: ApplyCtx): GameStat
     act(plan.uid, action);
   }
   for (let passes = 0; s.stack.length > 0; passes++) {
-    if (passes >= 8) throw new Error('the stack did not resolve');
+    if (passes >= 2) throw new Error('the stack did not resolve');
     act(s.priorityPlayer, { t: 'passPriority' });
   }
   return s;
@@ -382,16 +385,16 @@ function expectWindow(s: GameState, striker: string, both: boolean): void {
 }
 
 /**
- * On `turn`'s turn the opponent, at 3 WP, Ignites `striker` (at 2 WP) and both pass:
- * `striker` hits zero. It can strike: three untapped landscapes and two Ignites left in
- * its hand (ign2, ign3), against the caster's 2 WP.
+ * On `turn`'s turn the opponent, at `casterWp` WP, Ignites `striker` (at 2 WP) and both
+ * pass: `striker` hits zero. It can strike: three untapped landscapes and three Ignites in
+ * its hand, against the caster's 2 WP.
  */
-function struck(striker: string, turn: string, ctx: ApplyCtx): GameState {
+function struck(striker: string, turn: string, ctx: ApplyCtx, casterWp = 3): GameState {
   const caster = other(striker);
-  let s = patchPlayer(patchPlayer(turnState(turn, caster), striker, { willPower: 2 }), caster, { willPower: 3 });
+  let s = patchPlayer(patchPlayer(turnState(turn, caster), striker, { willPower: 2 }), caster, { willPower: casterWp });
   s = step(s, caster, cast(cid(caster, 'ign1'), 'opponent'), ctx);
-  s = step(s, striker, PASS, ctx);
-  return step(s, caster, PASS, ctx);
+  s = step(s, caster, PASS, ctx);
+  return step(s, striker, PASS, ctx);
 }
 
 /** In its window, `striker` harvests `land` (l1), Ignites the opponent with `ignite` (ign2) and passes: the opponent holds priority. */
@@ -401,6 +404,38 @@ function strikeAndPass(
   let s = step(start, striker, harvest(land), ctx);
   s = step(s, striker, cast(ignite, 'opponent'), ctx);
   return step(s, striker, PASS, ctx);
+}
+
+/** `attacker`'s Merfolk attacks, and the defender blocks nothing: the attacker owes the damage choice. */
+function unblocked(attacker: string, attackerWp: number, defenderWp: number, ctx: ApplyCtx): GameState {
+  const defender = other(attacker);
+  let s = combatState(attacker, 'blocks', defender);
+  s = patchPlayer(patchPlayer(s, attacker, { willPower: attackerWp }), defender, { willPower: defenderWp });
+  s = step(s, defender, { t: 'finishBlocks' }, ctx);
+  expect([s.pendingDamageChoice, getPending(s)]).toEqual([true, { kind: 'damageChoice', actors: [attacker] }]);
+  return s;
+}
+
+/** Then the attacker has chosen. That deals nothing yet: both may act before the damage, the attacker first. */
+function beforeDamage(attacker: string, attackerWp: number, defenderWp: number, ctx: ApplyCtx): GameState {
+  const s = step(unblocked(attacker, attackerWp, defenderWp, ctx), attacker, { t: 'chooseDamageMode', mode: 'additive' }, ctx);
+  expect([wp(s, other(attacker)), s.combatStep, getPending(s)])
+    .toEqual([defenderWp, 'pre-damage', { kind: 'predamage', actors: [attacker] }]);
+  return s;
+}
+
+/**
+ * `uid`, whose turn it is, forms an Ignite Surge with a second Merfolk and aims it: 3 damage for 1 WP. The
+ * ritual zone needs no priority, so this hits also where nobody can cast a card.
+ */
+function ritualIgnite(start: GameState, uid: string, target: string, ctx: ApplyCtx): GameState {
+  const merfolk = card(id(uid, 52), 'merfolk');
+  const moves: GameAction[] = [
+    ...[cid(uid, 'l1'), cid(uid, 'l2'), cid(uid, 'ign1'), merfolk.id].map((cardId): GameAction => ({ t: 'ritualAdd', cardId })),
+    { t: 'ritualForm' }, { t: 'resolveRitualTarget', target },
+  ];
+  const s = patchPlayer(start, uid, { battlefield: [...getPlayerState(start, uid).battlefield, merfolk] });
+  return moves.reduce((at, action) => step(at, uid, action, ctx), s);
 }
 
 describe("a window's refusals", () => {
@@ -413,8 +448,8 @@ describe("a window's refusals", () => {
 describe.each(MODES)('the zero rule and FINAL BLOW (%s)', (_mode, mk) => {
   it.each(SEATS)('test 1, %s: a zero mid-stack empties the rest into the yards, with no stack ritual and no STACK WAR', (me) => {
     const opp = other(me);
-    // Grow then Cancel make Knowledge Draw and five cards a STACK WAR, once the stack has
-    // resolved. The opponent's Spike on top brings `me` to 0 first.
+    // Grow then Cancel make Knowledge Draw and five cards a STACK WAR, once the stack is
+    // empty. The opponent's Spike on top brings `me` to 0 first.
     const spec: Spec = {
       wp: 1, lands: 'uuu', hand: ['ignite', 'ignite', 'ignite'], oppWp: 6,
       stack: [['me', 'grow'], ['opp', 'cancel'], ['me', 'insect'], ['opp', 'merfolk'], ['opp', 'spike']],
@@ -439,12 +474,40 @@ describe.each(MODES)('the zero rule and FINAL BLOW (%s)', (_mode, mk) => {
     expectWindow(s, me, false);
   });
 
+  it.each(CASES)("test 1: the first of two Ignites leaves %s at 3 WP on %s's turn, and both may act before the second: it brings the zero, or a landscape harvested in between keeps it off", (me, turn) => {
+    const opp = other(me);
+    const spec: Spec = {
+      wp: 6, lands: 'uuu', hand: ['ignite', 'ignite', 'ignite'], oppWp: 6,
+      stack: [['me', 'grow'], ['opp', 'spike'], ['opp', 'ignite'], ['opp', 'ignite']],
+    };
+    const start = deepFreeze({ ...position(spec, me, turn), priorityPlayer: turn, finalBlow: undefined });
+    const between = resolveTop(start, mk()).state;
+    expect([wp(between, me), between.stack.length, between.winner, between.finalBlow]).toEqual([3, 3, undefined, undefined]);
+    expect(getPending(between)).toEqual({ kind: 'stack', actors: [turn] });
+    const passedOnce = step(between, turn, PASS, mk());
+    expect(getPending(passedOnce)).toEqual({ kind: 'stack', actors: [other(turn)] });
+
+    // The Ignite that has resolved still counts for the second one: 3 damage again.
+    const s = step(passedOnce, other(turn), PASS, mk());
+    expect([wp(s, me), wp(s, opp)]).toEqual([0, 6]);
+    expectWindow(s, me, false);
+    expect([getPlayerState(s, me).yard.map(c => c.defId), getPlayerState(s, opp).yard.map(c => c.defId)])
+      .toEqual([['grow'], ['ignite', 'ignite', 'spike']]);
+    expect(s.log.slice(-3)).toEqual([
+      'Ignite resolved.', `⚡ ${me} hit 0 WP: the stack is emptied (2 cards to the yard).`, windowLine(me),
+    ]);
+
+    const saved = resolveTop(step(turn === me ? between : passedOnce, me, harvest(landId(me, 0)), mk()), mk()).state;
+    expect([wp(saved, me), saved.stack.length, saved.winner, saved.finalBlow]).toEqual([1, 2, undefined, undefined]);
+    expect(getPending(saved)).toEqual({ kind: 'stack', actors: [turn] });
+  });
+
   it.each(CASES)("test 2, guard: %s, hit to 0 on %s's turn with no blow to strike, loses at once: life, no window", (striker, turn) => {
     const caster = other(striker);
     let s = patchPlayer(patchPlayer(turnState(turn, caster), striker, { willPower: 2, hand: [] }), caster, { willPower: 3 });
     s = step(s, caster, cast(cid(caster, 'ign1'), 'opponent'), mk());
-    s = step(s, striker, PASS, mk());
-    const { state, events } = stepWith(s, caster, PASS, mk());
+    s = step(s, caster, PASS, mk());
+    const { state, events } = stepWith(s, striker, PASS, mk());
     expect([wp(state, striker), state.winner, state.endReason, state.finalBlow]).toEqual([0, caster, 'life', undefined]);
     expect(lastLog(state)).toBe(`${caster} WINS!`);
     expect(gameOvers(events)).toEqual([{ k: 'gameOver', winner: caster, why: 'life' }]);
@@ -524,7 +587,7 @@ describe.each(MODES)('the zero rule and FINAL BLOW (%s)', (_mode, mk) => {
     const target = other(caster);
     let s = patchPlayer(patchPlayer(turnState(turn, caster), caster, { willPower: 1 }), target, { willPower: 2 });
     s = step(s, caster, cast(cid(caster, 'ign1'), 'opponent'), mk());
-    s = step(step(s, target, PASS, mk()), caster, PASS, mk());
+    s = step(step(s, caster, PASS, mk()), target, PASS, mk());
     expect([wp(s, caster), wp(s, target)]).toEqual([0, 0]);
     expectWindow(s, target, true);
     const end = step(s, target, PASS, mk());
@@ -535,36 +598,55 @@ describe.each(MODES)('the zero rule and FINAL BLOW (%s)', (_mode, mk) => {
     const opp = other(payer);
     let s = patchPlayer(turnState(turn, payer), payer, { willPower: 1 });
     s = step(s, payer, cast(cid(payer, 'ign1'), 'opponent'), mk());
-    expect([wp(s, payer), s.priorityPlayer]).toEqual([0, opp]);
+    expect([wp(s, payer), s.priorityPlayer]).toEqual([0, payer]);
+    s = step(s, payer, PASS, mk());
+    expect(s.priorityPlayer).toBe(opp);
     s = step(s, opp, { t: 'ritualAdd', cardId: cid(opp, 'l1') }, mk());
     s = step(s, opp, { t: 'ritualRemove', cardId: cid(opp, 'l1') }, mk());
     s = step(s, opp, { t: 'useAncient' }, mk());
     expect([s.winner, s.finalBlow, s.stack.length, wp(s, payer)]).toEqual([undefined, undefined, 1, 0]);
-    // Once the stack has resolved (Misty Isle keeps its Ignite from hitting), the payer is
-    // below 1 on an empty stack: it hits zero, with no lethal blow.
+    // Misty Isle began a new round of passes, and keeps the Ignite from hitting. Once the stack has
+    // resolved, the payer is below 1 on an empty stack: it hits zero, with no lethal blow.
     s = step(step(s, opp, PASS, mk()), payer, PASS, mk());
     expect([wp(s, opp), s.winner, s.endReason, lastLog(s)]).toEqual([25, opp, 'life', `${opp} WINS!`]);
   });
 
   it.each(CASES)("test 8 (Q1, E9): %s parks a landscape, pays its last WP on %s's turn and takes the landscape back: nothing is decided", (payer, turn) => {
-    const opp = other(payer);
     let s = patchPlayer(turnState(turn, payer), payer, { willPower: 1 });
     s = step(s, payer, { t: 'ritualAdd', cardId: cid(payer, 'l1') }, mk());
     s = step(s, payer, cast(cid(payer, 'ign1'), 'opponent'), mk());
-    s = step(s, opp, PASS, mk());
     s = step(s, payer, { t: 'ritualRemove', cardId: cid(payer, 'l1') }, mk());
     expect([s.winner, s.finalBlow, s.stack.length, wp(s, payer), s.priorityPlayer]).toEqual([undefined, undefined, 1, 0, payer]);
   });
 
-  it.each(SEATS)("test 9: %s's Merfolk brings the defender to zero: its window survives the end of combat", (attacker) => {
+  it.each(CASES)("test 8 (Q1): %s pays its last WP for the second of two Ignites on %s's turn: with one of them left nothing is decided, and it hits zero when the stack is empty, unless it has harvested in between", (payer, turn) => {
+    const opp = other(payer);
+    let s = patchPlayer(turnState(turn, payer), payer, { willPower: 2 });
+    s = step(s, payer, cast(cid(payer, 'ign1'), 'opponent'), mk());
+    s = step(s, payer, cast(cid(payer, 'ign2'), 'opponent'), mk());
+    expect([wp(s, payer), s.stack.length, s.priorityPlayer]).toEqual([0, 2, payer]);
+    s = resolveTop(s, mk()).state;
+    expect([wp(s, payer), wp(s, opp), s.stack.length, s.winner, s.finalBlow, s.priorityPlayer])
+      .toEqual([0, 25 - 3, 1, undefined, undefined, turn]);
+
+    const lost = resolveTop(s, mk()).state;
+    expect([wp(lost, payer), wp(lost, opp), lost.winner, lost.endReason]).toEqual([0, 25 - 3 - 3, opp, 'life']);
+
+    if (turn === opp) s = step(s, opp, PASS, mk());
+    const saved = resolveTop(step(s, payer, harvest(cid(payer, 'l1')), mk()), mk()).state;
+    expect([wp(saved, payer), wp(saved, opp), saved.stack.length, saved.winner, saved.finalBlow, saved.priorityPlayer])
+      .toEqual([1, 25 - 3 - 3, 0, undefined, undefined, turn]);
+  });
+
+  it.each(SEATS)("test 9: %s's Merfolk brings the defender to zero once both have passed: its window keeps priority in the step after the damage", (attacker) => {
     const defender = other(attacker);
-    let s = patchPlayer(patchPlayer(combatState(attacker, 'pre-damage'), attacker, { willPower: 1 }), defender, { willPower: 2 });
-    s = step(step(s, attacker, PASS, mk()), defender, PASS, mk());
-    expect(getPending(s)).toEqual({ kind: 'damageChoice', actors: [attacker] });
-    s = step(s, attacker, { t: 'chooseDamageMode', mode: 'additive' }, mk());
+    let s = step(beforeDamage(attacker, 1, 2, mk()), attacker, PASS, mk());
+    expect([wp(s, defender), getPending(s)]).toEqual([2, { kind: 'predamage', actors: [defender] }]);
+    s = step(s, defender, PASS, mk());
     expect(wp(s, defender)).toBe(0);
     expectWindow(s, defender, false);
-    expect([s.phase, s.combatStep, s.pendingDamageChoice, lastLog(s)]).toEqual(['play2', 'none', undefined, windowLine(defender)]);
+    expect([s.phase, s.combatStep, s.pendingDamageChoice, s.damageMode]).toEqual(['combat', 'after', undefined, undefined]);
+    expect(s.log.slice(-2)).toEqual(['Combat resolved.', windowLine(defender)]);
     s = strikeAndPass(s, defender, mk());
     const end = step(s, attacker, PASS, mk());
     expect([wp(end, attacker), end.winner, end.endReason]).toEqual([0, defender, 'finalBlow']);
@@ -574,6 +656,7 @@ describe.each(MODES)('the zero rule and FINAL BLOW (%s)', (_mode, mk) => {
     const opp = other(caster);
     let s = patchPlayer(turnState(opp), caster, { willPower: 2, yard: [card(id(caster, 70), 'ignite')] });
     s = step(patchPlayer(s, opp, { willPower: 1 }), opp, cast(cid(opp, 'ign1'), 'opponent'), mk());
+    s = step(s, opp, PASS, mk());
     s = step(s, caster, { t: 'study', yardSpellId: id(caster, 70), sacrificeIds: [cid(caster, 'l1')], target: 'opponent' }, mk());
     expect([wp(s, caster), wp(s, opp)]).toEqual([0, 0]);
     expectWindow(s, opp, true);
@@ -581,13 +664,10 @@ describe.each(MODES)('the zero rule and FINAL BLOW (%s)', (_mode, mk) => {
     expect([end.winner, end.endReason, lastLog(end)]).toEqual([caster, 'finalBlow', lastCardLine(caster)]);
   });
 
-  it.each(SEATS)('test 15: a window opened while %s, attacking, owes the damage choice: the decline and its timeout default are accepted', (attacker) => {
+  it.each(SEATS)('test 15: a window opened by a ritual Ignite while %s, attacking, owes the damage choice: the decline and its timeout default are accepted', (attacker) => {
     const defender = other(attacker);
-    let s = patchPlayer(patchPlayer(combatState(attacker, 'pre-damage'), attacker, { willPower: 2 }), defender, { willPower: 2 });
-    s = step(step(s, attacker, PASS, mk()), defender, PASS, mk());
-    expect([s.pendingDamageChoice, getPending(s)]).toEqual([true, { kind: 'damageChoice', actors: [attacker] }]);
-    s = step(s, attacker, cast(cid(attacker, 'ign1'), 'opponent'), mk());
-    s = step(step(s, defender, PASS, mk()), attacker, PASS, mk());
+    const s = ritualIgnite(unblocked(attacker, 2, 2, mk()), attacker, 'opponent', mk());
+    expect([wp(s, attacker), wp(s, defender)]).toEqual([1, 0]);
     expectWindow(s, defender, false);
     expect(s.pendingDamageChoice).toBeUndefined();
     const declined = step(s, defender, PASS, mk());
@@ -599,27 +679,14 @@ describe.each(MODES)('the zero rule and FINAL BLOW (%s)', (_mode, mk) => {
 
   it.each(SEATS)("test 16: a window opened at pre-damage (%s attacking): the striker's pass on the empty stack declines; no combat damage", (attacker) => {
     const defender = other(attacker);
-    let s = patchPlayer(patchPlayer(combatState(attacker, 'pre-damage'), attacker, { willPower: 2 }), defender, { willPower: 2 });
-    s = step(s, attacker, cast(cid(attacker, 'ign1'), 'opponent'), mk());
-    s = step(step(s, defender, PASS, mk()), attacker, PASS, mk());
+    let s = step(beforeDamage(attacker, 2, 2, mk()), attacker, cast(cid(attacker, 'ign1'), 'opponent'), mk());
+    s = step(step(s, attacker, PASS, mk()), defender, PASS, mk());
     expectWindow(s, defender, false);
     expect([s.phase, s.combatStep]).toEqual(['combat', 'pre-damage']);
     const end = step(s, defender, PASS, mk());
     expect([end.winner, end.endReason, end.phase, end.combatStep, lastLog(end)])
       .toEqual([attacker, 'life', 'combat', 'pre-damage', `${attacker} WINS!`]);
     expect(end.log).not.toContain('Combat resolved.');
-  });
-
-  it.each(SEATS)("test 16: a window opened at blocks (%s attacking, and striking): its pass declines; it does not end the blocks step", (attacker) => {
-    const defender = other(attacker);
-    let s = patchPlayer(patchPlayer(combatState(attacker, 'blocks', defender), attacker, { willPower: 2 }), defender, { willPower: 2 });
-    s = step(s, defender, cast(cid(defender, 'ign1'), 'opponent'), mk());
-    s = step(step(s, attacker, PASS, mk()), defender, PASS, mk());
-    expectWindow(s, attacker, false);
-    expect([s.phase, s.combatStep]).toEqual(['combat', 'blocks']);
-    const end = step(s, attacker, PASS, mk());
-    expect([end.winner, end.endReason, end.phase, end.combatStep, lastLog(end)])
-      .toEqual([defender, 'life', 'combat', 'blocks', `${defender} WINS!`]);
   });
 
   it.each(SEATS)("test 17: %s's Spike, then the Double Cancel Spike's 2 more after the stack, bring the opponent to zero: no STACK WAR draw, the striker holds priority, the history stays", (me) => {
@@ -631,11 +698,13 @@ describe.each(MODES)('the zero rule and FINAL BLOW (%s)', (_mode, mk) => {
       stack: [['me', 'insect'], ['opp', 'merfolk'], ['opp', 'cancel'], ['me', 'cancel'], ['me', 'spike']],
     };
     const start = deepFreeze({ ...position(spec, me, opp), finalBlow: undefined, stackWarPlayer: me });
-    const s = step(step(start, me, PASS, mk()), opp, PASS, mk());
+    const spiked = step(step(start, me, PASS, mk()), opp, PASS, mk());
+    expect([wp(spiked, opp), spiked.stack.length, spiked.winner, spiked.finalBlow]).toEqual([2, 4, undefined, undefined]);
+    const s = resolveAll(spiked, mk()).state;
     expect([wp(s, me), wp(s, opp)]).toEqual([1, 0]);
     expect(s.log.slice(-7)).toEqual([
       'Spike resolved.', 'Cancel countered Cancel.', 'Cancel resolved.', 'Merfolk entered the battlefield.', 'Insect entered the battlefield.',
-      '⚡ DOUBLE CANCEL SPIKE: both Cancels are free, and the Spike deals 2 more!', windowLine(opp),
+      '⚡ DOUBLE CANCEL SPIKE: both Cancels are free, and the Spike deals 2 more.', windowLine(opp),
     ]);
     expect(s.stack).toEqual([]);
     expectWindow(s, opp, false);
@@ -644,7 +713,8 @@ describe.each(MODES)('the zero rule and FINAL BLOW (%s)', (_mode, mk) => {
       const [before, after] = [getPlayerState(start, uid), getPlayerState(s, uid)];
       expect([after.hand, after.deck], uid).toEqual([before.hand, before.deck]);
     }
-    expect(s.stackHistoryPlays).toEqual(start.stackHistoryPlays);
+    // The opponent's Cancel, the third play, was taken by the Cancel above it.
+    expect(s.stackHistoryPlays).toEqual(start.stackHistoryPlays.map((play, i) => (i === 2 ? { ...play, takenBy: start.stack[3].id } : play)));
     // A decline: `me`, at 1 WP, wins by life.
     const declined = step(s, opp, PASS, mk());
     expect([declined.winner, declined.endReason, lastLog(declined)]).toEqual([me, 'life', `${me} WINS!`]);
@@ -666,14 +736,18 @@ describe.each(MODES)('the zero rule and FINAL BLOW (%s)', (_mode, mk) => {
     s = patchPlayer(s, opp, { willPower: 13, battlefield: [], hand: [card(id(opp, 50), 'cancel'), card(id(opp, 51), 'cancel')] });
     s = step(s, payer, cast(id(payer, 49), 'opponent'), mk());
     const ignited = top(s);
-    s = step(s, opp, cast(id(opp, 50), ignited), mk());
     s = step(s, payer, PASS, mk());
+    s = step(s, opp, cast(id(opp, 50), ignited), mk());
     s = step(s, opp, cast(id(opp, 51), ignited), mk());
     expect(wp(s, opp)).toBe(13 - 3 - 3);
+    s = step(s, opp, PASS, mk());
     s = step(s, payer, cast(id(payer, 51), 'opponent'), mk());
     // Nothing comes back while the stack is built: the ritual waits for the stack.
     expect([wp(s, payer), wp(s, opp), s.stack.length]).toEqual([0, 13 - 3 - 3, 4]);
-    const { state, events } = stepWith(step(s, opp, PASS, mk()), payer, PASS, mk());
+    // The Spike hits, and with the Cancels still to come the payer is not judged yet.
+    s = resolveTop(s, mk()).state;
+    expect([wp(s, payer), wp(s, opp), s.stack.length, s.winner, s.finalBlow]).toEqual([0, 13 - 3 - 3 - 4, 3, undefined, undefined]);
+    const { state, events } = resolveAll(s, mk());
     expect([state.winner, state.endReason, state.finalBlow, wp(state, opp)]).toEqual([opp, 'life', undefined, 13 - 3 - 3 - 4]);
     expect(state.log.slice(-5)).toEqual([
       'Spike resolved.', 'Cancel countered Ignite.', 'Cancel resolved.', 'Cancel resolved.', `${opp} WINS!`,
@@ -693,6 +767,7 @@ describe.each(MODES)('the zero rule and FINAL BLOW (%s)', (_mode, mk) => {
     });
     s = patchPlayer(s, opp, { willPower: 5, battlefield: [], hand: [card(id(opp, 50), 'cancel')] });
     s = step(s, payer, cast(id(payer, 50)), mk());
+    s = step(s, payer, PASS, mk());
     s = step(s, opp, cast(id(opp, 50), top(s)), mk());
     expect([wp(s, payer), wp(s, opp), s.stack.length]).toEqual([0, 2, 2]);
     return s;
@@ -701,7 +776,7 @@ describe.each(MODES)('the zero rule and FINAL BLOW (%s)', (_mode, mk) => {
   it.each(CASES)("test 17: %s pays its last 3 WP for a Grow the opponent Cancels on %s's turn: it hits zero before Knowledge Draw would draw it an Ignite; with no blow the opponent wins by life", (payer, turn) => {
     const opp = other(payer);
     const s = growPaidThenCancelled(payer, turn, []);
-    const { state, events } = stepWith(step(s, payer, PASS, mk()), opp, PASS, mk());
+    const { state, events } = stepWith(step(s, opp, PASS, mk()), payer, PASS, mk());
     expect([state.winner, state.endReason, state.finalBlow]).toEqual([opp, 'life', undefined]);
     expect(state.log.slice(-3)).toEqual(['Cancel countered Grow.', 'Cancel resolved.', `${opp} WINS!`]);
     for (const uid of [payer, opp]) {
@@ -713,7 +788,7 @@ describe.each(MODES)('the zero rule and FINAL BLOW (%s)', (_mode, mk) => {
 
   it.each(CASES)("test 17: %s pays its last 3 WP for a Grow the opponent Cancels on %s's turn, holding an Ignite: its window opens on the emptied stack, and Knowledge Draw never fires", (payer, turn) => {
     const opp = other(payer);
-    const s = step(step(growPaidThenCancelled(payer, turn, ['ignite']), payer, PASS, mk()), opp, PASS, mk());
+    const s = step(step(growPaidThenCancelled(payer, turn, ['ignite']), opp, PASS, mk()), payer, PASS, mk());
     expectWindow(s, payer, false);
     expect(s.log.slice(-3)).toEqual(['Cancel countered Grow.', 'Cancel resolved.', windowLine(payer)]);
     expect([getPlayerState(s, payer).hand.map(c => c.defId), getPlayerState(s, payer).deck.length]).toEqual([['ignite'], 2]);
@@ -732,6 +807,14 @@ describe.each(MODES)('the zero rule and FINAL BLOW (%s)', (_mode, mk) => {
       expect([end.winner, end.endReason, lastLog(end)], `both ${both}`)
         .toEqual(both ? [me, 'finalBlow', lastCardLine(me)] : [opp, 'life', `${opp} WINS!`]);
     }
+  });
+
+  it.each(CASES)("test 18: %s, hit to zero on %s's turn, strikes with one Ignite of the two it takes: it deals 2, for the Ignite that opened the window is off the stack, and the opponent wins by life", (striker, turn) => {
+    const caster = other(striker);
+    // Two of them deal 3 each, enough for the caster's 4 WP.
+    const s = strikeAndPass(struck(striker, turn, mk(), 5), striker, mk());
+    const end = step(s, caster, PASS, mk());
+    expect([wp(end, caster), end.winner, end.endReason, lastLog(end)]).toEqual([2, caster, 'life', `${caster} WINS!`]);
   });
 
   it.each(CASES)("test 19 (Q2 = B): holding priority in %s's window on %s's turn, the opponent may only race", (striker, turn) => {
@@ -757,7 +840,7 @@ describe.each(MODES)('the zero rule and FINAL BLOW (%s)', (_mode, mk) => {
     const caster = other(striker);
     let s = patchPlayer(patchPlayer(turnState(turn, caster), caster, { willPower: 1 }), striker, { willPower: 2 });
     s = step(s, caster, cast(cid(caster, 'ign1'), 'opponent'), mk());
-    s = step(step(s, striker, PASS, mk()), caster, PASS, mk());
+    s = step(step(s, caster, PASS, mk()), striker, PASS, mk());
     expectWindow(s, striker, true);
     s = strikeAndPass(s, striker, mk());
     s = step(s, caster, harvest(cid(caster, 'l1')), mk());
@@ -770,14 +853,55 @@ describe.each(MODES)('the zero rule and FINAL BLOW (%s)', (_mode, mk) => {
   });
 });
 
+// Nobody casts while the cards stand up or the attackers or blockers are chosen, and one pass ends
+// such a step. A ritual Ignite can open a window there all the same. Online that is in the attackers
+// step only: a turn doesn't stop in replenish, and during the blocks the game waits for the defender.
+const ONE_PLAYERS = [
+  ['local', 'replenish', local], ['local', 'attackers', local], ['local', 'blocks', local], ['online', 'attackers', online],
+] as const;
+
+describe.each(ONE_PLAYERS)("test 16 (%s): a window opened in the %s step, which is one player's", (_mode, at, mk) => {
+  const start = (turn: string, turnWp: number, otherWp: number): GameState => {
+    const s = at === 'replenish' ? turnState(turn, turn, { phase: at }) : combatState(turn, at, at === 'blocks' ? other(turn) : turn);
+    return patchPlayer(patchPlayer(s, turn, { willPower: turnWp }), other(turn), { willPower: otherWp });
+  };
+  const where = (s: GameState) => [s.phase, s.combatStep];
+
+  it.each(SEATS)("%s, whose turn it is, pays its last WP for a ritual Ignite at a being: in its window its pass declines and does not end the step, and its strike wins", (turn) => {
+    const opp = other(turn);
+    const before = start(turn, 1, 2);
+    const s = ritualIgnite(before, turn, cid(opp, 'mer'), mk());
+    expect([wp(s, turn), wp(s, opp)]).toEqual([0, 2]);
+    expectWindow(s, turn, false);
+    const declined = step(s, turn, PASS, mk());
+    expect([declined.winner, declined.endReason, lastLog(declined)]).toEqual([opp, 'life', `${opp} WINS!`]);
+    const won = step(strikeAndPass(s, turn, mk(), cid(turn, 'l3')), opp, PASS, mk());
+    expect([wp(won, opp), won.winner, won.endReason, lastLog(won)]).toEqual([0, turn, 'finalBlow', lastCardLine(turn)]);
+    for (const state of [s, declined, won]) expect(where(state)).toEqual(where(before));
+  });
+
+  it.each(SEATS)("%s, whose turn it is, hits the opponent to zero with a ritual Ignite: in the opponent's window its pass declines and does not end the step, and its strike wins", (turn) => {
+    const opp = other(turn);
+    const before = start(turn, 2, 3);
+    const s = ritualIgnite(before, turn, 'opponent', mk());
+    expect([wp(s, turn), wp(s, opp)]).toEqual([1, 0]);
+    expectWindow(s, opp, false);
+    const declined = step(s, opp, PASS, mk());
+    expect([declined.winner, declined.endReason, lastLog(declined)]).toEqual([turn, 'life', `${turn} WINS!`]);
+    const won = step(strikeAndPass(s, opp, mk()), turn, PASS, mk());
+    expect([wp(won, turn), won.winner, won.endReason, lastLog(won)]).toEqual([0, opp, 'finalBlow', lastCardLine(opp)]);
+    for (const state of [s, declined, won]) expect(where(state)).toEqual(where(before));
+  });
+});
+
 describe('test 13 (online): a match log through a window', () => {
   it.each(CASES)("%s's window on %s's turn: a replay gives every digest, toAct follows the window, only the deciding move claims", (striker, turn) => {
     const caster = other(striker);
     const start = deepFreeze(patchPlayer(patchPlayer(turnState(turn, caster), striker, { willPower: 2 }), caster, { willPower: 3 }));
     const moves: Array<[string, GameAction]> = [
       [caster, cast(cid(caster, 'ign1'), 'opponent')],
-      [striker, PASS],
       [caster, PASS],
+      [striker, PASS],
       [striker, harvest(cid(striker, 'l1'))],
       [striker, cast(cid(striker, 'ign2'), 'opponent')],
       [striker, PASS],
@@ -791,7 +915,7 @@ describe('test 13 (online): a match log through a window', () => {
       writes.push(r.write);
       s = r.next;
     });
-    expect(writes.map(w => w.toAct)).toEqual([striker, caster, striker, striker, striker, caster, '']);
+    expect(writes.map(w => w.toAct)).toEqual([caster, striker, striker, striker, striker, caster, '']);
     expect(writes.map(w => w.claim)).toEqual([...Array(6).fill(undefined), { w: striker, why: 'game' }]);
 
     const log = writes.map((w, i): [number, unknown] => [w.seq, { by: seatOf(P1, w.by), a: w.a, at: T0 + i + 1, h: w.h }]);
@@ -814,7 +938,7 @@ describe('R4 (online): the AFK forfeit leaves a window to decide the game', () =
     // The caster's Ignite is on the stack and the caster has passed; the striker holds priority and idles.
     let s = patchPlayer(patchPlayer(turnState(turn, caster), striker, { willPower: 2 }), caster, { willPower: 3 });
     s = withStack(s, caster, striker);
-    s = { ...s, timeouts: { [striker]: 2 }, stackPassPriority: { ...s.stackPassPriority!, passOrder: { [caster]: 1 } } };
+    s = { ...s, cfg: ONLINE_CFG, timeouts: { [striker]: 2 }, passedBy: caster };
     s = deepFreeze({ ...s, deadline: computeDeadline(s, { now: T0, online: true }) });
     const opened = stepWith(s, caster, { t: 'claimTimeout' }, online(T0 + 30_000));
     expect(opened.state.timeouts?.[striker]).toBe(3);
@@ -828,8 +952,9 @@ describe('R4 (online): the AFK forfeit leaves a window to decide the game', () =
 
 // Timeouts inside a window, and a timeout default that opens one (review of 584d49ab).
 // Inside a window the stack waits are ordinary 'stack' waits: the waiting player's claim
-// passes for the idle one, and the pass that resolves the window's stack decides it. A
-// damage choice's default can open a window, which the AFK forfeit leaves alone (R4).
+// passes for the idle one, and the pass that resolves the window's stack decides it. The
+// last pass before the combat damage deals it, also as a default, and can open a window,
+// which the AFK forfeit leaves alone (R4).
 describe('timeouts in and into a window (online)', () => {
   it.each(CASES)("%s's window on %s's turn: the striker idles over its blow, then the opponent over the striker's pass; each claim passes for the idle player, and the last one decides the window", (striker, turn) => {
     const caster = other(striker);
@@ -848,19 +973,33 @@ describe('timeouts in and into a window (online)', () => {
     expect([r.write.toAct, r.write.claim]).toEqual(['', { w: striker, why: 'game' }]);
   });
 
-  it.each(SEATS)("%s, attacking with two timeouts, idles at the damage choice: the defender's claim deals the damage, which opens the defender's window and forfeits nothing; the defender's own claim declines", (attacker) => {
+  it.each(SEATS)("%s, attacking with two timeouts, idles at the damage choice: the defender's claim chooses and deals nothing, so no window opens and the third timeout forfeits the game", (attacker) => {
     const defender = other(attacker);
-    let s = patchPlayer(patchPlayer(combatState(attacker, 'pre-damage'), attacker, { willPower: 3 }), defender, { willPower: 2 });
-    s = step(step(s, attacker, PASS, online()), defender, PASS, online());
-    expect(getPending(s)).toEqual({ kind: 'damageChoice', actors: [attacker] });
-    s = deepFreeze({ ...s, timeouts: { [attacker]: 2 } });
+    const s = deepFreeze({ ...unblocked(attacker, 3, 2, online()), cfg: ONLINE_CFG, timeouts: { [attacker]: 2 } });
+    const { state, events } = stepWith(s, defender, { t: 'claimTimeout' }, online(s.deadline!.at));
+    expect([wp(state, defender), state.damageMode, state.pendingDamageChoice, state.finalBlow]).toEqual([2, 'additive', undefined, undefined]);
+    expect([state.timeouts?.[attacker], state.winner, state.endReason]).toEqual([3, defender, 'afk']);
+    expect(events.filter(e => e.k !== 'log'))
+      .toEqual([{ k: 'timeout', uid: attacker, kind: 'damageChoice' }, { k: 'gameOver', winner: defender, why: 'afk' }]);
+  });
+
+  it.each(SEATS)("%s, attacking, idles at the damage choice, then twice before the damage, for the defender's Ancient begins a new round of passes: the third claim deals the damage, which opens the defender's window and forfeits nothing; the defender's own claim declines", (attacker) => {
+    const defender = other(attacker);
+    let s = patchPlayer(unblocked(attacker, 3, 2, online()), defender, { ancient: card(cid(defender, 'anc'), 'nest_of_swarm') });
+    s = deepFreeze({ ...s, cfg: ONLINE_CFG });
+    for (const count of [1, 2]) {
+      s = step(s, defender, { t: 'claimTimeout' }, online(s.deadline!.at));
+      expect([s.timeouts?.[attacker], wp(s, defender), s.winner]).toEqual([count, 2, undefined]);
+    }
+    s = step(step(s, defender, { t: 'useAncient' }, online()), defender, PASS, online());
+    expect(getPending(s)).toEqual({ kind: 'predamage', actors: [attacker] });
     const opened = stepWith(s, defender, { t: 'claimTimeout' }, online(s.deadline!.at));
     expect(opened.state.timeouts?.[attacker]).toBe(3);
     expectWindow(opened.state, defender, false);
-    expect([wp(opened.state, defender), opened.state.phase, opened.state.combatStep, opened.state.pendingDamageChoice])
-      .toEqual([0, 'play2', 'none', undefined]);
+    expect([wp(opened.state, defender), opened.state.phase, opened.state.combatStep, opened.state.damageMode])
+      .toEqual([0, 'combat', 'after', undefined]);
     expect(opened.events.filter(e => e.k === 'timeout' || e.k === 'gameOver'))
-      .toEqual([{ k: 'timeout', uid: attacker, kind: 'damageChoice' }]);
+      .toEqual([{ k: 'timeout', uid: attacker, kind: 'predamage' }]);
     const end = stepWith(opened.state, defender, { t: 'claimTimeout' }, online(T0));
     expect([end.state.winner, end.state.endReason]).toEqual([attacker, 'life']);
     expect(gameOvers(end.events)).toEqual([{ k: 'gameOver', winner: attacker, why: 'life' }]);
@@ -891,9 +1030,9 @@ describe('test 14 (online): a window ends with either player\'s abandon claim or
 
 // ─── Zeros the tests above did not reach (review of 9edd67d5) ───────────────
 //
-// Damage dealt off the stack while cards are still on it: Smoldering Volcano, and local
-// combat damage over a live stack. There only the step's report of whom it hit (E1) makes
-// the zero count at once (Q1 = A), so the stack is emptied before anything on it resolves.
+// Damage dealt off the stack while cards are still on it: Smoldering Volcano. There only the
+// step's report of whom it hit (E1) makes the zero count at once (Q1 = A), so the stack is
+// emptied before anything on it resolves. Combat damage waits for an empty stack.
 // Then Evolve, judged at once (Settled 1); a Study that drops only one player; Settled 7,
 // a last-WP Ignite under the opponent's last-WP Grow; and E2's dropping of a held ritual
 // target.
@@ -914,7 +1053,8 @@ describe.each(MODES)('E1: a zero dealt off the stack while cards are on it (%s)'
     let s = patchPlayer(turnState(me), me, { willPower: 3, battlefield: nineLandscapes(me), hand: [card(grow, 'grow')] });
     s = patchPlayer(s, opp, { ancient: volcano(opp) });
     s = step(s, me, cast(grow), mk());
-    expect([wp(s, me), s.priorityPlayer, s.stack.length]).toEqual([0, opp, 1]);
+    expect([wp(s, me), s.priorityPlayer, s.stack.length]).toEqual([0, me, 1]);
+    s = step(s, me, PASS, mk());
     const { state, events } = stepWith(s, opp, { t: 'useAncient', target: AT_OPPONENT }, mk());
     expect([state.winner, state.endReason, state.finalBlow, state.stack]).toEqual([opp, 'life', undefined, []]);
     expect([landsOf(state, me), getPlayerState(state, me).limbo, yardOf(state, me)]).toEqual([9, [], [grow]]);
@@ -927,7 +1067,8 @@ describe.each(MODES)('E1: a zero dealt off the stack while cards are on it (%s)'
     let s = patchPlayer(turnState(opp), me, { willPower: 4, ancient: volcano(me) });
     s = patchPlayer(s, opp, { willPower: 4 });
     s = step(s, opp, cast(cid(opp, 'ign1'), AT_OPPONENT), mk());
-    expect([wp(s, opp), s.priorityPlayer, s.stack.length]).toEqual([3, me, 1]);
+    expect([wp(s, opp), s.priorityPlayer, s.stack.length]).toEqual([3, opp, 1]);
+    s = step(s, opp, PASS, mk());
     s = step(s, me, { t: 'useAncient', target: AT_OPPONENT }, mk());
     expect([wp(s, me), wp(s, opp)]).toEqual([4, 0]);
     expectWindow(s, opp, false);
@@ -936,29 +1077,48 @@ describe.each(MODES)('E1: a zero dealt off the stack while cards are on it (%s)'
     const end = step(s, opp, PASS, mk());
     expect([end.winner, end.endReason, lastLog(end)]).toEqual([me, 'life', `${me} WINS!`]);
   });
+
+  it.each(SEATS)("%s pays its last WP for an Ignite at the opponent and hits it with Smoldering Volcano before the Ignite resolves: both are below 1; the opponent's window opens with both, and its decline gives the game to the last card", (me) => {
+    const opp = other(me);
+    let s = patchPlayer(turnState(me), me, { willPower: 1, ancient: volcano(me) });
+    s = patchPlayer(s, opp, { willPower: 3 });
+    s = step(s, me, cast(cid(me, 'ign1'), AT_OPPONENT), mk());
+    expect([wp(s, me), wp(s, opp), s.priorityPlayer, s.stack.length]).toEqual([0, 3, me, 1]);
+    s = step(s, me, { t: 'useAncient', target: AT_OPPONENT }, mk());
+    // Both below 1, the opponent hit: FINAL BLOW. `me` put the last card on the stack, so the
+    // window is the opponent's, with both.
+    expect([wp(s, me), wp(s, opp)]).toEqual([0, 0]);
+    expectWindow(s, opp, true);
+    expect([getPlayerState(s, me).limbo, yardOf(s, me)]).toEqual([[], [cid(me, 'ign1')]]);
+    expect(s.log.slice(-2)).toEqual([emptiedLine('Both players', 1), windowLine(opp)]);
+    const { state, events } = stepWith(s, opp, PASS, mk());
+    expect([state.winner, state.endReason, state.finalBlow, lastLog(state)])
+      .toEqual([me, 'finalBlow', undefined, lastCardLine(me)]);
+    expect(gameOvers(events)).toEqual([{ k: 'gameOver', winner: me, why: 'finalBlow' }]);
+  });
 });
 
-// The one way to combat damage over a live stack: the attacker holds priority during its
-// own damage choice, may cast, and once the defender has passed may choose the damage with
-// its card still on the stack.
-describe.each(MODES)('E1 (%s): combat damage over a live stack, reached through the damage choice', (_mode, mk) => {
-  it.each(SEATS)("%s attacks at 1 WP, pays its last WP for an Ignite at the defender during the damage choice, then deals the damage: both are below 1; the defender's window opens with both, and its decline gives the attacker the game by the last card", (attacker) => {
+// While the damage choice is owed nobody casts or passes, and the damage is dealt only once both have
+// passed on an empty stack. So a card cast before it resolves first, and whoever it brings to zero is
+// judged then.
+describe.each(MODES)('E1 (%s): the combat damage waits for an empty stack', (_mode, mk) => {
+  it.each(SEATS)("%s attacks at 1 WP and pays its last WP for an Ignite at the defender, after the damage choice and not before it: the Ignite brings both below 1 before the damage; the defender's window opens with both, and its decline gives the attacker the game by the last card", (attacker) => {
     const defender = other(attacker);
-    let s = patchPlayer(patchPlayer(combatState(attacker, 'pre-damage'), attacker, { willPower: 1 }), defender, { willPower: 2 });
-    s = step(step(s, attacker, PASS, mk()), defender, PASS, mk());
-    expect(getPending(s)).toEqual({ kind: 'damageChoice', actors: [attacker] });
-    s = step(s, attacker, cast(cid(attacker, 'ign1'), AT_OPPONENT), mk());
-    s = step(s, defender, PASS, mk());
-    expect([wp(s, attacker), wp(s, defender), s.priorityPlayer, s.stack.length, s.pendingDamageChoice])
-      .toEqual([0, 2, attacker, 1, true]);
+    let s = unblocked(attacker, 1, 2, mk());
+    const ignite = cast(cid(attacker, 'ign1'), AT_OPPONENT);
+    for (const action of [ignite, PASS]) expect(refusal(s, attacker, action, mk()), action.t).toBe('choose the combat damage mode first');
     s = step(s, attacker, { t: 'chooseDamageMode', mode: 'additive' }, mk());
+    s = step(step(s, attacker, ignite, mk()), attacker, PASS, mk());
+    expect([wp(s, attacker), wp(s, defender), s.priorityPlayer, s.stack.length]).toEqual([0, 2, defender, 1]);
+    s = step(s, defender, PASS, mk());
     // Both below 1, the defender hit: FINAL BLOW. The attacker put the last card on the
     // stack, so the window is the defender's, with both.
     expect([wp(s, attacker), wp(s, defender)]).toEqual([0, 0]);
     expectWindow(s, defender, true);
-    expect([s.phase, s.combatStep, s.pendingDamageChoice]).toEqual(['play2', 'none', undefined]);
+    expect([s.phase, s.combatStep, s.pendingDamageChoice]).toEqual(['combat', 'pre-damage', undefined]);
     expect([getPlayerState(s, attacker).limbo, yardOf(s, attacker)]).toEqual([[], [cid(attacker, 'ign1')]]);
-    expect(s.log.slice(-2)).toEqual([emptiedLine('Both players', 1), windowLine(defender)]);
+    expect(s.log.slice(-2)).toEqual(['Ignite resolved.', windowLine(defender)]);
+    expect(s.log).not.toContain('Combat resolved.');
     const { state, events } = stepWith(s, defender, PASS, mk());
     expect([state.winner, state.endReason, state.finalBlow, lastLog(state)])
       .toEqual([attacker, 'finalBlow', undefined, lastCardLine(attacker)]);
@@ -1008,7 +1168,7 @@ describe.each(MODES)('a Study that drops only one player below 1 (%s)', (_mode, 
 
   it.each(SEATS)("%s studies an Ignite that hits the opponent to zero and keeps 4 WP: the opponent's window", (me) => {
     const opp = other(me);
-    const s = step(step(step(studying(me, 6, 2), me, studyIgnite(me), mk()), opp, PASS, mk()), me, PASS, mk());
+    const s = step(step(step(studying(me, 6, 2), me, studyIgnite(me), mk()), me, PASS, mk()), opp, PASS, mk());
     expect([wp(s, me), wp(s, opp)]).toEqual([4, 0]);
     expectWindow(s, opp, false);
     const end = step(s, opp, PASS, mk());
@@ -1023,9 +1183,13 @@ describe.each(MODES)('Settled 7 (%s): both below 1, the window goes to the playe
     let s = patchPlayer(turnState(turn, me), me, { willPower: 1 });
     s = patchPlayer(s, opp, { willPower: 3, hand: [card(grow, 'grow'), ...getPlayerState(s, opp).hand] });
     s = step(s, me, cast(cid(me, 'ign1'), AT_OPPONENT), mk());
+    s = step(s, me, PASS, mk());
     s = step(s, opp, cast(grow), mk());
     expect([wp(s, me), wp(s, opp), s.stack.length]).toEqual([0, 0, 2]);
-    s = step(step(s, me, PASS, mk()), opp, PASS, mk());
+    s = step(step(s, opp, PASS, mk()), me, PASS, mk());
+    // Both are below 1 with the Ignite still to come, and nobody was hit: nothing is decided yet.
+    expect([lastLog(s), wp(s, me), wp(s, opp), s.stack.length, s.winner, s.finalBlow]).toEqual(['Grow resolved.', 0, 0, 1, undefined, undefined]);
+    s = step(step(s, turn, PASS, mk()), other(turn), PASS, mk());
     expect(s.log.slice(-3)).toEqual(['Grow resolved.', 'Ignite resolved.', windowLine(me)]);
     expectWindow(s, me, true);
     const end = step(s, me, PASS, mk());
@@ -1049,9 +1213,9 @@ describe.each(MODES)('E2 (%s): a zero drops a held ritual target', (_mode, mk) =
     s = patchPlayer(s, caster, { willPower: 3 });
     s = patchPlayer(s, turn, { battlefield: [...getPlayerState(s, turn).battlefield, ...wasps(turn)] });
     if (turn === caster) s = flockControl(s, caster);
-    s = step(s, caster, cast(cid(caster, 'ign1'), AT_OPPONENT), mk());
+    s = step(step(s, caster, cast(cid(caster, 'ign1'), AT_OPPONENT), mk()), caster, PASS, mk());
     if (turn === striker) s = flockControl(s, striker);
-    s = step(step(s, striker, PASS, mk()), caster, PASS, mk());
+    s = resolveTop(s, mk()).state;
     expectWindow(s, striker, false);
     expect(s.pendingRitualTarget).toBeUndefined();
   });

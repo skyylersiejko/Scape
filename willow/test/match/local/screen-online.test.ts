@@ -5,13 +5,15 @@
 // controller's side; refusals are a toast; the opponent's name is always text.
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import type { GameState } from '../../../src/types';
+import type { GameAction } from '../../../src/game/actions/types';
 import { createInitialGameState, getPlayerState } from '../../../src/game/engine';
 import { applyAction } from '../../../src/game/reducer';
 import { LocalController } from '../../../src/match/LocalController';
+import { writeAutoPass } from '../../../src/match/autoPassSetting';
 import { GameScreen } from '../../../src/screens/GameScreen';
 import { seen } from '../../ui/seen';
 import { skinUrl } from '../../../src/ui/skin';
-import { DESKTOP, FakeOnlineController, HOSTILE, HUMAN, PHONE, SEED, T, genesis, mount, windowSize } from './fakes';
+import { DESKTOP, FakeOnlineController, HOSTILE, HUMAN, PHONE, SEED, T, TABLET, genesis, mount, windowSize } from './fakes';
 
 const A = 'alice';
 const B = 'bob';
@@ -42,6 +44,8 @@ function open(ctl: FakeOnlineController, opponentName = 'Rival'): HTMLElement {
 const q = (el: HTMLElement, sel: string) => el.querySelector<HTMLElement>(sel);
 /** Let act() promises and their notifications settle. */
 const settle = () => vi.advanceTimersByTimeAsync(0);
+/** With auto-pass on, a window with nothing to do in it is shown as one that is not the viewer's. */
+const autoPassOff = () => writeAutoPass({ on: false, explained: true });
 
 beforeEach(() => {
   vi.useFakeTimers({ now: T });
@@ -125,7 +129,7 @@ describe('online mode', () => {
       screen.destroy();
       return [deck, hand.length, ...new Set(hand)];
     };
-    for (const size of [DESKTOP, PHONE]) {
+    for (const size of [DESKTOP, TABLET, PHONE]) {
       windowSize(size);
       expect(backs({ mine: '13469', theirs: '2cbe6' })).toEqual([skinUrl('13469'), 7, skinUrl('2cbe6')]);
       expect(backs({ mine: null, theirs: null })).toEqual([skinUrl(null), 7, skinUrl(null)]);
@@ -134,20 +138,27 @@ describe('online mode', () => {
     expect(new Set([skinUrl('13469'), skinUrl('2cbe6'), skinUrl(null)]).size).toBe(3);
   });
 
-  it('renders the opponent\'s moves as they arrive', () => {
+  it('renders the moves that arrive: a step is over once both have passed', () => {
+    autoPassOff();
     const s = startedOnline();
     const them = s.currentTurn;
-    const ctl = new FakeOnlineController(s, other(s, them));
-    const el = open(ctl);
-    expect(q(el, '.center-phase-text')!.textContent).toBe('PLAY 1');
-    expect(ctl.arrive(them, { t: 'advancePhase' }).ok).toBe(true);
-    expect(q(el, '.center-phase-text')!.textContent).toBe('PLAY 2'); // nobody who could attack
-    // The turn ends, and the next one is at its play phase in one move.
-    for (const phase of ['END', 'PLAY 1']) {
-      expect(ctl.arrive(them, { t: 'advancePhase' }).ok).toBe(true);
-      expect(q(el, '.center-phase-text')!.textContent).toBe(phase);
+    const me = other(s, them);
+    const ctl = new FakeOnlineController(s, me);
+    const el = open(ctl, 'Bob');
+    const shown = () => ['.center-phase-text', '#priority-timer'].map((sel) => q(el, sel)!.textContent);
+    expect(shown()).toEqual(['PLAY 1', '30s · Bob']);
+    const goOn: GameAction = { t: 'advancePhase' };
+    const pass: GameAction = { t: 'passPriority' };
+    for (const [by, action, phase, clock] of [
+      [them, goOn, 'PLAY 1', 'you'], [me, pass, 'PLAY 2', 'Bob'], // nobody who could attack
+      [them, goOn, 'PLAY 2', 'you'], [me, pass, 'END', 'Bob'],
+      [them, goOn, 'END', 'you'], [me, pass, 'DRAW', 'you'], // the turn ends, and the next one is at its draw step in one move
+      [me, goOn, 'DRAW', 'Bob'], [them, pass, 'PLAY 1', 'you'],
+    ] as const) {
+      expect(ctl.arrive(by, action).ok).toBe(true);
+      expect(shown()).toEqual([phase, `30s · ${clock}`]);
     }
-    expect(ctl.state.currentTurn).not.toBe(them);
+    expect(ctl.state.currentTurn).toBe(me);
   });
 
   it('counts down from state.deadline on the controller\'s clock', async () => {
@@ -182,9 +193,11 @@ describe('online mode', () => {
 
   it.each([
     ['the wide board', DESKTOP, { '.center-turn-label': "Ann's turn", '.center-phase-desc': 'Ann plays cards.' }],
+    ['the small board', TABLET, {
+      '.center-turn-label': "[player] Ann's turn", '.priority-field-theirs': '[bolt] Ann has priority',
+    }],
     ["a phone's board", PHONE, {
-      '.center-turn-label': "[player] Ann's turn", '.turn-info > span': "[player] Ann's turn",
-      '.priority-theirs': "[bolt] Ann's priority", '.priority-field-theirs': '[bolt] Ann has priority',
+      '.center-turn-label': "[player] Ann's turn", '.priority-theirs': "[bolt] Ann's priority", '.center-phase-desc': 'Ann plays cards.',
     }],
   ] as const)("keeps the opponent's name as written in the lines about the turn and the priority, and the rest in plain words: %s", (_, size, lines) => {
     windowSize(size);
@@ -217,6 +230,7 @@ describe('online mode', () => {
   });
 
   it('Done Blocking sends finishBlocks and the spacebar passes priority', async () => {
+    autoPassOff();
     const s0 = startedOnline();
     const turn = s0.currentTurn;
     const me = other(s0, turn);

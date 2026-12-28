@@ -15,9 +15,9 @@ const controllerOptions: OnlineMatchControllerOptions = { attach: (s) => attachR
 void realSessionFits;
 void controllerOptions;
 
-const { s0, first } = startState();
+const { s0, first, second } = startState();
 const s1 = play(s0, first, { t: 'advancePhase' }, T0);
-const s2 = play(s1, first, { t: 'advancePhase' }, T0);
+const s2 = play(s1, second, { t: 'passPriority' }, T0);
 
 describe('attachResilience', () => {
   beforeEach(() => {

@@ -9,7 +9,8 @@
 // the rules take lands. Rarely, someone concedes.
 //
 // Some games have a player who stops playing (model.ts IdleKind) or one who thinks until
-// just before every deadline, which is what the turn window is for.
+// just before every deadline and passes only when nothing else is left to do, which is what
+// the turn window is for.
 import type { GameState } from '../../../src/types';
 import type { GameAction, Uid } from '../../../src/game/actions/types';
 import { ANCIENTS } from '../../../src/game/constants';
@@ -58,12 +59,15 @@ export function specFor(seed: number, over: Partial<GameSpec> = {}): GameSpec {
     : ['uniform', 'typed'];
   const maxSkew = limits === 'prod' ? 3_000 : 300;
   const skewOf = () => Math.round((rand() * 2 - 1) * maxSkew);
-  const staller = mode === 'online' && rand() < 0.15 ? (rand() < 0.5 ? a : b) : null;
   const idleRoll = rand();
   const idleKind: IdleKind = idleRoll < 0.5 ? 'silent' : idleRoll < 0.8 ? 'own' : 'gone';
   const idle = mode === 'online' && rand() < 0.2
     ? { who: rand() < 0.5 ? a : b, fromStep: 4 + Math.floor(rand() * 40), kind: idleKind }
     : null;
+  // Some who fall silent stalled before: their turn window then ends before their turn time does.
+  const staller = mode !== 'online' ? null
+    : idle?.kind === 'silent' && rand() < 0.3 ? idle.who
+      : rand() < 0.15 ? (rand() < 0.5 ? a : b) : null;
   const markerLag = rand() < 0.5 ? 0 : Math.floor(rand() * (limits === 'prod' ? 2_000 : 300));
   const policy = { [a]: pick(policies, rand), [b]: pick(policies, rand) };
   const skew = { [a]: skewOf(), [b]: skewOf() };
@@ -71,6 +75,9 @@ export function specFor(seed: number, over: Partial<GameSpec> = {}): GameSpec {
   const careful = rand() < 0.75;
   return { seed, mode, limits, a, b, mid, matchSeed, picks, markerLag, policy, skew, staller, keeper, careful, idle, maxSteps: idle ? 700 : 400, ...over };
 }
+
+/** The moves with which a player gives the wait away. */
+const PASSES: ReadonlySet<string> = new Set(['passPriority', 'advancePhase', 'endTurn', 'finishBlocks']);
 
 /** The cards a final blow is made of (game/finalBlow.ts). */
 const BLOWS: ReadonlySet<string> = new Set(['ignite', 'spike']);
@@ -87,8 +94,9 @@ const hasLandscape = (s: GameState, uid: Uid): boolean => inPlay(getPlayerState(
 
 /**
  * A move for `uid` by its policy, at the writer's clock `now`; null when it has none
- * (claims aside). A keeper casts no Ignite or Spike while no final-blow window is open, and
- * a careful player doesn't give up their last landscape.
+ * (claims aside). A keeper casts no Ignite or Spike while no final-blow window is open, a
+ * careful player doesn't give up their last landscape, and a staller doesn't pass while there
+ * is anything else to do.
  */
 export function choose(spec: GameSpec, s: GameState, uid: Uid, now: number, rand: Rand): GameAction | null {
   const policy = spec.policy[uid];
@@ -97,12 +105,15 @@ export function choose(spec: GameSpec, s: GameState, uid: Uid, now: number, rand
   const wanted = (a: GameAction, next: GameState) => !EVENTS.has(a.t)
     && !(spec.keeper === uid && !s.finalBlow && castsBlow(s, uid, a))
     && !(spec.careful && mine && !hasLandscape(next, uid));
-  if (ctx.online && (policy === 'rush' || policy === 'random' || policy === 'passive')) {
+  const stalls = spec.staller === uid;
+  if (ctx.online && !stalls && (policy === 'rush' || policy === 'random' || policy === 'passive')) {
     const a = chooseAction(s, uid, now, rand, policy);
     const r = a && applyAction(s, uid, a, ctx);
     if (a && r?.ok && wanted(a, r.state)) return a;
   }
-  const legal = legalActions(s, uid, ctx).filter(x => wanted(x.action, x.next));
+  const all = legalActions(s, uid, ctx).filter(x => wanted(x.action, x.next));
+  const busy = stalls ? all.filter(x => !PASSES.has(x.action.t)) : [];
+  const legal = busy.length > 0 ? busy : all;
   if (legal.length === 0) return null;
   if (policy === 'uniform') return pick(legal, rand).action;
   const types = [...new Set(legal.map(x => x.action.t))];
@@ -272,13 +283,24 @@ export function tryIllegal(g: FuzzGame, rand: Rand, want = 3): void {
   if (JSON.stringify(s) !== before) g.violate('pure', 'a refused action changed its input');
 }
 
+/**
+ * Whether the idle player stops playing now: from its step on, and a staller only late in a turn window
+ * of its own, which then ends before the time of its next move does.
+ */
+function stopsNow(g: FuzzGame): boolean {
+  const { idle, staller } = g.spec;
+  if (!idle || g.idleSince !== null || g.steps.length < idle.fromStep) return false;
+  return staller !== idle.who || idle.kind !== 'silent'
+    || (g.toAct === idle.who && g.lastAt + g.limits!.turnMs > g.windowAt + g.limits!.windowMs);
+}
+
 /** Plays `spec` to the end (or `maxSteps`), checking as it goes, then the whole-game checks. */
 export function playFuzzGame(spec: GameSpec, opts: GameOptions): FuzzGame {
   const g = new FuzzGame(spec, opts);
   const rand = seededRandom(Math.imul(spec.seed + 1, 0x9e3779b1) ^ 0x2545f491);
   let stalled = 0;
   while (!g.ended && g.steps.length < spec.maxSteps && !g.stopped) {
-    if (spec.idle && g.idleSince === null && g.steps.length >= spec.idle.fromStep) g.beginIdle(g.lastAt);
+    if (stopsNow(g)) g.beginIdle(g.lastAt);
     if (g.steps.length % 10 === 0) tryIllegal(g, rand);
     const before = g.steps.length;
     if (g.online) nextOnline(g, rand);

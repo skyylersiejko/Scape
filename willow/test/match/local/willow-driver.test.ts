@@ -6,6 +6,7 @@ import type { GameAction } from '../../../src/game/actions/types';
 import { ANCIENTS } from '../../../src/game/constants';
 import { getPlayerState, makeInstance } from '../../../src/game/engine';
 import { EARLY_AUTO_MS, getPending } from '../../../src/game/pending';
+import { AUTO_PASS_DELAY_MS, QUIET_PASS_DELAY_MS, writeAutoPass } from '../../../src/match/autoPassSetting';
 import { LocalController } from '../../../src/match/LocalController';
 import { GameClock } from '../../../src/match/local/clock';
 import { WILLOW_UID } from '../../../src/match/local/WillowDriver';
@@ -31,27 +32,33 @@ const cards = (defId: string, n: number, from: number): CardInstance[] =>
 
 /**
  * Both Ancients chosen through the reducer, then (test setup) `turn` at `phase` with priority, both hands
- * and boards empty, and no Ancient left: each test gives what it is about.
+ * and boards empty, and no Ancient left: each test gives what it is about. What is drawn is of no use to anybody:
+ * a Pondus costs five landscapes.
  */
 function table(turn: string, phase: GameState['phase']): GameState {
   const ctl = new LocalController(genesis(), HUMAN, { now: () => T });
   ctl.actNow({ t: 'selectAncient', defId: 'misty_isle' });
   ctl.actNow({ t: 'selectAncient', defId: 'misty_isle' }, WILLOW);
   let s: GameState = { ...ctl.state, currentTurn: turn, priorityPlayer: turn, phase, combatStep: 'none', turnNumber: 4, p1TurnCount: 2, p2TurnCount: 2 };
-  for (const uid of [HUMAN, WILLOW]) s = withPlayer(s, uid, (ps) => ({ ...ps, hand: [], battlefield: [], ancient: null, deck: cards('cancel', 9, uid === WILLOW ? 9400 : 9420) }));
+  for (const uid of [HUMAN, WILLOW]) s = withPlayer(s, uid, (ps) => ({ ...ps, hand: [], battlefield: [], ancient: null, deck: cards('pondus', 9, uid === WILLOW ? 9400 : 9420) }));
   return s;
 }
 
-/** A game on `state` with Willow at the table. `moves`: who made which move, and when. */
+/** A game on `state` with Willow at the table. `moves`: who made which move, and when. `told`: the passes that the game said it would make. */
 function open(state: GameState) {
   const ctl = new LocalController(state, HUMAN, { now: () => Date.now() });
   const moves: Array<{ by: string; t: GameAction['t']; at: number }> = [];
   ctl.subscribe(({ move }) => { moves.push({ by: move!.by, t: move!.action.t, at: Date.now() - T }); });
-  const driver = ctl.startWillow(new GameClock());
+  const told: number[] = [];
+  const driver = ctl.startWillow(new GameClock(), (pass) => {
+    told.push(Date.now() - T);
+    pass();
+  });
   return {
-    ctl, driver, moves,
+    ctl, driver, moves, told,
     act: (action: GameAction) => ctl.actNow(action).ok,
     by: (uid: string) => moves.filter((m) => m.by === uid).map((m) => m.t),
+    step: () => (ctl.state.phase === 'combat' ? ctl.state.combatStep : ctl.state.phase),
     /** What the game waits for from the player. */
     mine: () => { const wait = getPending(ctl.state); return wait?.actors[0] === HUMAN ? wait.kind : null; },
     /** Milliseconds left on the countdown; null when there is none. */
@@ -72,26 +79,28 @@ async function until(there: () => boolean): Promise<void> {
   expect(there()).toBe(true);
 }
 
-/** Willow goes into combat. The player holds an Ignite, so their window before her attackers waits for them: they pass it. */
-async function passBeforeHerAttack(game: Table): Promise<void> {
-  await until(() => game.mine() === 'respond');
-  expect([game.ctl.state.phase, game.ctl.state.combatStep]).toEqual(['combat', 'pre']);
-  expect(game.act({ t: 'passPriority' })).toBe(true);
+/** The player passes in every window that waits for them, until the one of `step`. */
+async function passUntil(game: Table, step: string): Promise<void> {
+  for (;;) {
+    await until(() => game.mine() !== null);
+    if (game.step() === step) return;
+    expect(game.act({ t: 'passPriority' })).toBe(true);
+  }
 }
 
-/** The player's turn, an Ignite on Willow just cast, and her think time and pass behind it. */
-async function playerWaitingOnStack(): Promise<Table> {
-  const game = open(withPlayer(table(HUMAN, 'play1'), HUMAN, (ps) => ({ ...ps, hand: cards('ignite', 1, 9000) })));
-  expect(game.act({ t: 'playCard', cardId: 'c9000', target: 'opponent' })).toBe(true);
-  await vi.advanceTimersByTimeAsync(1200);
-  expect(game.by(WILLOW)).toEqual(['passPriority']);
-  expect(game.mine()).toBe('stack');
+/** Willow's turn, and her Merfolk on the stack. She has passed over it, and the player holds an Ignite, so it waits for them. */
+async function herCardOnTheStack(edit: (ps: GameState['p1State']) => GameState['p1State'] = (ps) => ps): Promise<Table> {
+  const s = withPlayer(table(WILLOW, 'play1'), WILLOW, (ps) => ({ ...ps, hand: cards('merfolk', 1, 9100), battlefield: cards('landscape', 2, 9200) }));
+  const game = open(withPlayer(s, HUMAN, (ps) => edit({ ...ps, hand: cards('ignite', 1, 9000) })));
+  await vi.advanceTimersByTimeAsync(400 + QUIET_PASS_DELAY_MS);
+  expect([game.by(WILLOW), game.mine()]).toEqual([['playCard', 'passPriority'], 'stack']);
   return game;
 }
 
 beforeEach(() => {
   willow.decide = null;
   willow.chosen = [];
+  writeAutoPass({ on: true, explained: true });
   vi.useFakeTimers({ now: T });
   vi.spyOn(Math, 'random').mockReturnValue(0.5);
 });
@@ -115,29 +124,43 @@ describe('Willow\'s driver: she plays', () => {
     expect([getPlayerState(ctl.state, HUMAN).ancient, ctl.state.aborted, driver.countdown]).toEqual([null, undefined, null]);
   });
 
-  it('plays her turn to the end, waits for the player before the damage, and hands the turn over', async () => {
+  it('plays her turn to the end, waits for the player where they have an answer, and hands the turn over', async () => {
     const s = withPlayer(table(WILLOW, 'replenish'), WILLOW, (ps) => ({ ...ps, hand: cards('landscape', 1, 9100), battlefield: cards('merfolk', 1, 9200) }));
-    const game = open(s);
+    const game = open(withPlayer(s, HUMAN, (ps) => ({ ...ps, hand: cards('ignite', 1, 9000) })));
     const wp = getPlayerState(s, HUMAN).willPower;
-    await vi.advanceTimersByTimeAsync(5_000);
-    expect(game.by(WILLOW)).toEqual(['advancePhase', 'advancePhase', 'playCard', 'advancePhase', 'advancePhase', 'advancePhase', 'declareAttackers', 'advancePhase', 'passPriority']);
-    expect(game.mine()).toBe('predamage');
-    expect(getPlayerState(game.ctl.state, HUMAN).willPower).toBe(wp);
-    game.act({ t: 'passPriority' });
-    await until(() => game.ctl.state.currentTurn === HUMAN);
-    expect(getPlayerState(game.ctl.state, HUMAN).willPower).toBe(wp - 2);
+    const stops: string[] = [];
+    const theirTurn = () => game.ctl.state.currentTurn === HUMAN;
+    for (;;) {
+      await until(() => theirTurn() || (game.mine() !== null && game.left() !== null));
+      if (theirTurn()) break;
+      stops.push(`${game.step()} ${getPlayerState(game.ctl.state, HUMAN).willPower}`);
+      game.act({ t: 'passPriority' });
+    }
+    // Every step passes both players. What stops there is where an Ignite counts: before the attackers, before the damage, and as her turn ends.
+    expect(stops).toEqual([`pre ${wp}`, `pre-damage ${wp}`, `end ${wp - 2}`]);
+    expect(game.by(WILLOW)).toEqual([
+      'advancePhase', // replenish
+      'passPriority', // draw
+      'playCard', 'advancePhase',
+      'passPriority', // before the attackers
+      'declareAttackers', 'advancePhase',
+      'passPriority', // the attack is declared; nobody can block it
+      'chooseDamageMode', 'passPriority',
+      'passPriority', // after the damage
+      'advancePhase', // play 2
+      'passPriority', // end
+    ]);
   });
 
   it('stops where the player may answer, and is asked again: two cards are two decisions', async () => {
-    const game = open(withPlayer(table(WILLOW, 'play1'), WILLOW, (ps) => ({ ...ps, hand: cards('merfolk', 2, 9100), battlefield: cards('landscape', 4, 9200) })));
-    await vi.advanceTimersByTimeAsync(400);
-    expect([game.by(WILLOW), game.mine()]).toEqual([['playCard'], 'stack']);
-    game.act({ t: 'passPriority' });
-    await vi.advanceTimersByTimeAsync(1_200);
-    expect([game.by(WILLOW), game.mine()]).toEqual([['playCard', 'playCard'], 'stack']);
-    game.act({ t: 'passPriority' });
-    await vi.advanceTimersByTimeAsync(1_200);
-    expect([game.by(WILLOW), game.ctl.state.stack, getPlayerState(game.ctl.state, WILLOW).battlefield.length]).toEqual([['playCard', 'playCard', 'passPriority'], [], 6]);
+    const s = withPlayer(table(WILLOW, 'play1'), WILLOW, (ps) => ({ ...ps, hand: cards('merfolk', 2, 9100), battlefield: cards('landscape', 4, 9200) }));
+    const game = open(withPlayer(s, HUMAN, (ps) => ({ ...ps, hand: cards('ignite', 1, 9000) })));
+    for (const played of [1, 2]) {
+      await vi.advanceTimersByTimeAsync(400 + QUIET_PASS_DELAY_MS); // the card, and her own pass over it
+      expect([game.by(WILLOW), game.mine()]).toEqual([Array(played).fill(['playCard', 'passPriority']).flat(), 'stack']);
+      game.act({ t: 'passPriority' });
+      expect([game.ctl.state.stack, getPlayerState(game.ctl.state, WILLOW).battlefield.length]).toEqual([[], 4 + played]);
+    }
   });
 
   it('strikes her final blow after her think time, and the blow decides the game', async () => {
@@ -158,10 +181,12 @@ describe('Willow\'s driver: she plays', () => {
   it('once her attack has won she does nothing more, and nothing is left running', async () => {
     const s = withPlayer(table(WILLOW, 'replenish'), WILLOW, (ps) => ({ ...ps, battlefield: cards('merfolk', 1, 9210) }));
     const game = open(withPlayer(s, HUMAN, (ps) => ({ ...ps, willPower: 2 })));
+    // Deadly damage is coming: no auto-pass, though the player has no answer.
     await until(() => game.mine() === 'predamage');
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(game.mine()).toBe('predamage');
     game.act({ t: 'passPriority' });
-    await until(() => !!game.ctl.state.winner); // She has the damage to choose.
-    expect([game.ctl.state.winner, game.by(WILLOW).at(-1), vi.getTimerCount()]).toEqual([WILLOW, 'chooseDamageMode', 0]);
+    expect([game.ctl.state.winner, game.by(WILLOW).slice(-2), vi.getTimerCount()]).toEqual([WILLOW, ['chooseDamageMode', 'passPriority'], 0]);
   });
 
   it.each([
@@ -172,16 +197,14 @@ describe('Willow\'s driver: she plays', () => {
     vi.spyOn(console, 'warn').mockImplementation(() => {});
     willow.decide = decide;
     const game = open(withPlayer(table(WILLOW, 'replenish'), WILLOW, (ps) => ({ ...ps, battlefield: cards('merfolk', 1, 9210) })));
-    await until(() => game.mine() === 'predamage');
-    game.act({ t: 'passPriority' });
     await until(() => game.ctl.state.currentTurn === HUMAN);
     expect(new Set(game.by(WILLOW))).toEqual(new Set(['claimTimeout']));
+    expect(new Set(game.by(HUMAN))).toEqual(new Set(['passPriority']));
 
     const answer = open(withPlayer(table(HUMAN, 'play1'), HUMAN, (ps) => ({ ...ps, hand: cards('ignite', 1, 9000) })));
     answer.act({ t: 'playCard', cardId: 'c9000', target: 'opponent' });
-    await until(() => answer.mine() === 'stack');
-    answer.act({ t: 'passPriority' });
-    expect([answer.ctl.state.stack.length, getPlayerState(answer.ctl.state, WILLOW).willPower]).toEqual([0, 23]);
+    await until(() => answer.ctl.state.stack.length === 0);
+    expect([answer.by(WILLOW), getPlayerState(answer.ctl.state, WILLOW).willPower]).toEqual([['claimTimeout'], 23]);
   });
 
   it('hands priority back that she shouldn\'t have', async () => {
@@ -193,99 +216,105 @@ describe('Willow\'s driver: she plays', () => {
 
 describe('Willow\'s driver: the player\'s time', () => {
   it('is 30 s over a stack, then it is claimed for them', async () => {
-    const game = await playerWaitingOnStack();
+    const game = await herCardOnTheStack();
     expect([game.left(), game.driver.countdown!.actors]).toEqual([30_000, [HUMAN]]);
-    const wp = getPlayerState(game.ctl.state, WILLOW).willPower;
     await vi.advanceTimersByTimeAsync(29_999);
     expect(game.ctl.state.stack).toHaveLength(1);
     await vi.advanceTimersByTimeAsync(1);
-    expect(game.by(HUMAN)).toEqual(['playCard', 'claimTimeout']);
-    expect([game.ctl.state.stack.length, getPlayerState(game.ctl.state, WILLOW).willPower]).toEqual([0, wp - 2]);
+    expect(game.by(HUMAN)).toEqual(['claimTimeout']);
+    expect([game.ctl.state.stack.length, getPlayerState(game.ctl.state, WILLOW).battlefield.length]).toEqual([0, 3]);
   });
 
   it('runs in their own turn: a second each through replenish and draw, where nothing is counted down, then 30 s', async () => {
     const game = open(withPlayer(table(HUMAN, 'replenish'), HUMAN, (ps) => ({ ...ps, deck: cards('landscape', 5, 9600), battlefield: cards('merfolk', 1, 9010) })));
     for (const phase of ['replenish', 'draw'] as const) {
       expect([game.ctl.state.phase, game.driver.countdown]).toEqual([phase, null]);
-      await vi.advanceTimersByTimeAsync(1_000);
+      await vi.advanceTimersByTimeAsync(EARLY_AUTO_MS);
     }
+    await vi.advanceTimersByTimeAsync(QUIET_PASS_DELAY_MS); // Willow passes in the draw step too
     expect([game.ctl.state.phase, game.left()]).toEqual(['play1', 30_000]);
     await vi.advanceTimersByTimeAsync(30_000);
-    expect([game.by(HUMAN), game.ctl.state.phase]).toEqual([['advancePhase', 'advancePhase', 'claimTimeout'], 'combat']);
+    expect(game.by(HUMAN)).toEqual(['advancePhase', 'passPriority', 'claimTimeout']);
+    await vi.advanceTimersByTimeAsync(QUIET_PASS_DELAY_MS);
+    expect(game.step()).toBe('pre');
   });
 
   it('counts down Willow\'s answers too, and not the moves of her own turn', async () => {
     const game = open(withPlayer(table(HUMAN, 'play1'), HUMAN, (ps) => ({ ...ps, hand: cards('ignite', 1, 9000) })));
     game.act({ t: 'playCard', cardId: 'c9000', target: 'opponent' });
+    game.act({ t: 'passPriority' });
     expect([game.left(), game.driver.countdown!.actors]).toEqual([1_200, [WILLOW]]);
     expect(open(table(WILLOW, 'play1')).driver.countdown).toBeNull();
   });
 
   it('a pause keeps what was left of it, however long it lasts', async () => {
-    const game = await playerWaitingOnStack();
+    const game = await herCardOnTheStack();
     await vi.advanceTimersByTimeAsync(10_000);
     game.driver.pause();
     await vi.advanceTimersByTimeAsync(10 * 60_000);
-    expect([game.ctl.state.stack.length, game.by(HUMAN)]).toEqual([1, ['playCard']]);
+    expect([game.ctl.state.stack.length, game.by(HUMAN)]).toEqual([1, []]);
     game.driver.resume();
     expect(game.left()).toBe(20_000);
     await vi.advanceTimersByTimeAsync(19_999);
     expect(game.ctl.state.stack).toHaveLength(1);
     await vi.advanceTimersByTimeAsync(1);
-    expect(game.by(HUMAN)).toEqual(['playCard', 'claimTimeout']);
+    expect(game.by(HUMAN)).toEqual(['claimTimeout']);
   });
 
   it('after a pause in the last second there is a whole one left', async () => {
-    const game = await playerWaitingOnStack();
+    const game = await herCardOnTheStack();
     await vi.advanceTimersByTimeAsync(29_900);
     game.driver.pause();
     game.driver.resume();
     expect(game.left()).toBe(1_000);
   });
 
-  it('an answer ends it, and both pass again before anything happens', async () => {
-    const waiting = await playerWaitingOnStack();
-    // Test setup: an Ignite in the yard, and a landscape to pay for it.
-    const game = open(withPlayer(waiting.ctl.state, HUMAN, (ps) => ({ ...ps, yard: cards('ignite', 1, 9020), battlefield: cards('landscape', 1, 9030) })));
+  it('an answer ends it: both pass again, that card alone resolves, and hers has a whole window again', async () => {
+    const game = await herCardOnTheStack((ps) => ({ ...ps, yard: cards('ignite', 1, 9020), battlefield: cards('landscape', 1, 9030) }));
     const wp = getPlayerState(game.ctl.state, WILLOW).willPower;
+    await vi.advanceTimersByTimeAsync(10_000);
     expect(game.act({ t: 'study', yardSpellId: 'c9020', sacrificeIds: ['c9030'], target: 'opponent' })).toBe(true);
+    // Whoever casts keeps priority: another one may follow.
+    expect([game.mine(), game.left()]).toEqual(['stack', 30_000]);
+    expect(game.act({ t: 'passPriority' })).toBe(true);
+    await vi.advanceTimersByTimeAsync(1_200);
+    expect([game.ctl.state.stack.length, getPlayerState(game.ctl.state, WILLOW).willPower]).toEqual([1, wp - 2]);
+    // The turn player is first over what is left: Willow passes over her Merfolk again.
     expect(game.mine()).toBeNull();
-    await vi.advanceTimersByTimeAsync(1200);
-    expect([game.by(WILLOW), game.mine(), game.ctl.state.stack.length, game.left()]).toEqual([['passPriority'], 'stack', 2, 30_000]);
-    game.act({ t: 'passPriority' });
-    expect([game.ctl.state.stack.length, getPlayerState(game.ctl.state, WILLOW).willPower]).toEqual([0, wp - 6]); // 1 more for the other, each
+    await vi.advanceTimersByTimeAsync(1_200);
+    expect([game.by(WILLOW), game.mine(), game.left()]).toEqual([['playCard', 'passPriority', 'passPriority', 'passPriority'], 'stack', 30_000]);
   });
 
   it.each([
     ['in the middle of it', 12_000],
     ['at once', 0],
-  ] as const)('a spell cast while blocking, %s: it is played out, and the blocks go on with their whole time', async (_name, later) => {
+  ] as const)('a spell at her attack, %s: it is played out, and then the blocks have their whole time', async (_name, later) => {
     const game = open(blockingTable());
-    await passBeforeHerAttack(game);
-    await until(() => game.mine() === 'blocks');
+    await passUntil(game, 'attacked');
     await vi.advanceTimersByTimeAsync(later);
     const wp = getPlayerState(game.ctl.state, WILLOW).willPower;
     expect(game.act({ t: 'playCard', cardId: 'c9000', target: 'opponent' })).toBe(true);
-    await until(() => game.mine() === 'stack');
-    expect(game.by(WILLOW).at(-1)).toBe('passPriority');
-    game.act({ t: 'passPriority' });
+    await until(() => game.mine() === 'blocks');
     expect([game.ctl.state.stack.length, getPlayerState(game.ctl.state, WILLOW).willPower]).toEqual([0, wp - 2]);
-    expect([game.mine(), game.left()]).toEqual(['blocks', 30_000]);
+    expect(game.left()).toBe(30_000);
 
     expect(game.act({ t: 'declareBlockers', pairs: [['c9010', 'c9200']] })).toBe(true);
     expect(game.mine()).toBe('blocks');
     game.act({ t: 'finishBlocks' });
-    await until(() => game.mine() === 'predamage');
+    await until(() => game.step() === 'pre-damage');
     expect(getPlayerState(game.ctl.state, HUMAN).blockers).toEqual({ c9010: 'c9200' });
   });
 
-  it('every move that leaves the window open gives the whole time again: a blocker, an Ancient, a landscape given up', async () => {
+  it('every move that leaves the window open gives the whole time again: an Ancient once she attacks, then a blocker and a landscape given up', async () => {
     const game = open(withPlayer(blockingTable(), HUMAN, (ps) => ({
       ...ps, ancient: makeInstance('nest_of_swarm', 'c9500'), battlefield: [...ps.battlefield, ...cards('landscape', 2, 9020)],
     })));
-    await passBeforeHerAttack(game);
-    await until(() => game.mine() === 'blocks');
-    for (const move of [{ t: 'declareBlockers', pairs: [['c9010', 'c9200']] }, { t: 'useAncient' }, { t: 'sacrificeLandscape', cardId: 'c9020' }] as GameAction[]) {
+    await passUntil(game, 'attacked');
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(game.act({ t: 'useAncient' })).toBe(true);
+    expect([game.mine(), game.left()]).toEqual(['respond', 30_000]);
+    await passUntil(game, 'blocks');
+    for (const move of [{ t: 'declareBlockers', pairs: [['c9010', 'c9200']] }, { t: 'sacrificeLandscape', cardId: 'c9020' }] as GameAction[]) {
       await vi.advanceTimersByTimeAsync(20_000);
       expect(game.act(move), move.t).toBe(true);
       expect([game.mine(), game.left()], move.t).toEqual(['blocks', 30_000]);
@@ -296,14 +325,11 @@ describe('Willow\'s driver: the player\'s time', () => {
     expect(game.ctl.state.combatStep).toBe('pre-damage');
   });
 
-  it.each(['blocks', 'predamage', 'stack'] as const)('Cavern of the See at %s: who doesn\'t choose has the card chosen for them, and then their window again', async (kind) => {
+  it.each(['attacked', 'pre-damage', 'stack'] as const)('Cavern of the See at %s: who doesn\'t choose has the card chosen for them, and then their window again', async (at) => {
     const cavern = (s: GameState) => withPlayer(withPlayer(s, WILLOW, (ps) => ({ ...ps, hand: cards('landscape', 2, 9110) })), HUMAN, (ps) => ({ ...ps, ancient: makeInstance('cavern_of_the_see', 'c9500') }));
-    const s = kind === 'stack' ? withPlayer(table(HUMAN, 'play1'), HUMAN, (ps) => ({ ...ps, hand: cards('ignite', 1, 9000) }))
-      : kind === 'blocks' ? blockingTable() : withPlayer(blockingTable(), HUMAN, (ps) => ({ ...ps, battlefield: [] }));
-    const game = open(cavern(s));
-    if (kind === 'stack') game.act({ t: 'playCard', cardId: 'c9000', target: 'opponent' });
-    else await passBeforeHerAttack(game);
-    await until(() => game.mine() === kind);
+    const game = at === 'stack' ? open(cavern((await herCardOnTheStack()).ctl.state)) : open(cavern(blockingTable()));
+    if (at !== 'stack') await passUntil(game, at);
+    const kind = game.mine();
     expect(game.act({ t: 'useAncient' })).toBe(true);
     expect(game.mine()).toBe('recycle');
     await vi.advanceTimersByTimeAsync(30_000);
@@ -313,49 +339,88 @@ describe('Willow\'s driver: the player\'s time', () => {
 
   it('before her attackers the player may answer: with a spell in hand the window waits for them, and what they cast resolves before she attacks', async () => {
     const game = open(blockingTable());
-    await until(() => game.mine() === 'respond');
-    expect(game.ctl.state.combatStep).toBe('pre');
+    await passUntil(game, 'pre');
     await vi.advanceTimersByTimeAsync(20_000);
-    expect([game.mine(), game.by(HUMAN)]).toEqual(['respond', []]);
-    const wp = getPlayerState(game.ctl.state, WILLOW).willPower;
+    expect([game.mine(), game.step()]).toEqual(['respond', 'pre']);
+    const [wp, before] = [getPlayerState(game.ctl.state, WILLOW).willPower, game.by(HUMAN).length];
     expect(game.act({ t: 'playCard', cardId: 'c9000', target: 'opponent' })).toBe(true);
-    await until(() => game.mine() === 'stack');
-    expect(game.act({ t: 'passPriority' })).toBe(true);
-    expect([game.ctl.state.stack.length, getPlayerState(game.ctl.state, WILLOW).willPower, game.ctl.state.combatStep]).toEqual([0, wp - 2, 'pre']);
+    await until(() => game.ctl.state.stack.length === 0);
+    expect([getPlayerState(game.ctl.state, WILLOW).willPower, game.step()]).toEqual([wp - 2, 'pre']);
     expect(getPlayerState(game.ctl.state, WILLOW).attackers).toEqual([]);
-    // She steps on again, and with nothing left to play the player's window goes by itself.
+    // She goes on, and with nothing left to play the player's windows go by themselves, up to the blocks.
     await until(() => game.mine() === 'blocks');
-    expect(game.by(HUMAN)).toEqual(['playCard', 'passPriority', 'passPriority']);
+    expect(game.by(HUMAN).slice(before)).toEqual(['playCard', 'passPriority', 'passPriority', 'passPriority']);
     expect(getPlayerState(game.ctl.state, WILLOW).attackers).toEqual(['c9200']);
   });
 
-  it('with nothing to answer, the player\'s window before her attackers goes by itself in a moment, with no countdown', async () => {
-    const game = open(withPlayer(table(WILLOW, 'replenish'), WILLOW, (ps) => ({ ...ps, battlefield: cards('merfolk', 1, 9200) })));
-    await until(() => game.mine() === 'respond');
-    expect([game.ctl.state.combatStep, game.driver.countdown, game.by(HUMAN)]).toEqual(['pre', null, []]);
-    await vi.advanceTimersByTimeAsync(EARLY_AUTO_MS);
-    expect(game.by(HUMAN)).toEqual(['passPriority']);
-    expect(game.ctl.state.combatStep).not.toBe('pre');
-  });
-
-  it('when the player goes into combat, Willow has her answer before the attackers: she thinks for a moment, counted down', async () => {
+  it('when the player goes into combat, Willow has her answer before the attackers: she thinks for a moment, too short to be counted down', async () => {
     const s = withPlayer(table(HUMAN, 'play1'), HUMAN, (ps) => ({ ...ps, battlefield: cards('merfolk', 1, 9010) }));
     const game = open(withPlayer(s, WILLOW, (ps) => ({ ...ps, hand: cards('ignite', 1, 9100) })));
-    while (!(game.ctl.state.phase === 'combat' && game.ctl.state.combatStep === 'pre')) expect(game.act({ t: 'advancePhase' })).toBe(true);
-    expect(game.mine()).toBe('main');
     expect(game.act({ t: 'advancePhase' })).toBe(true);
-    expect([getPending(game.ctl.state), game.left()]).toEqual([{ kind: 'respond', actors: [WILLOW] }, 1_200]);
-    await vi.advanceTimersByTimeAsync(1_199);
-    expect(game.by(WILLOW)).toEqual([]);
-    await vi.advanceTimersByTimeAsync(1);
-    expect(game.by(WILLOW)).toHaveLength(1);
-    expect(['passPriority', 'playCard']).toContain(game.by(WILLOW)[0]);
+    // Willow lets the play phase go by, and the player's own window before the attackers goes by too: one press goes into combat.
+    await until(() => game.step() === 'pre' && game.mine() === null);
+    expect(game.by(HUMAN)).toEqual(['advancePhase', 'passPriority']);
+    expect([getPending(game.ctl.state), game.left()]).toEqual([{ kind: 'respond', actors: [WILLOW] }, null]);
+    const before = game.by(WILLOW).length;
+    await vi.advanceTimersByTimeAsync(550);
+    expect(game.by(WILLOW)).toHaveLength(before);
+    await vi.advanceTimersByTimeAsync(50);
+    expect(game.by(WILLOW)).toHaveLength(before + 1);
+    expect(['passPriority', 'playCard']).toContain(game.by(WILLOW).at(-1));
+  });
+});
+
+describe('Willow\'s driver: auto-pass', () => {
+  /** Her attack, about to deal its damage; the player has nothing at all. */
+  const herAttack = () => withPlayer(table(WILLOW, 'replenish'), WILLOW, (ps) => ({ ...ps, battlefield: cards('merfolk', 1, 9200) }));
+
+  it('with nothing to answer, a window with something to see goes by after a moment, with no countdown, and the game says so', async () => {
+    const game = open(herAttack());
+    await until(() => game.mine() === 'respond' && game.step() === 'pre');
+    expect([game.driver.countdown, game.told]).toEqual([null, []]);
+    const since = Date.now();
+    await until(() => game.step() !== 'pre');
+    expect(Date.now() - since).toBeLessThanOrEqual(AUTO_PASS_DELAY_MS);
+    expect(game.told).toHaveLength(1);
+    await until(() => game.ctl.state.currentTurn === HUMAN);
+    // Before the attackers, before the damage, and as her turn ends. The draw, her play phases, an attack that nobody can block and what follows the damage go by without a word.
+    expect([game.told.length, new Set(game.by(HUMAN))]).toEqual([3, new Set(['passPriority'])]);
+  });
+
+  it('a window with nothing new to see goes by sooner, and nothing is said', async () => {
+    const game = open(table(WILLOW, 'play1'));
+    await until(() => game.mine() === 'respond');
+    expect(game.step()).toBe('play1');
+    await vi.advanceTimersByTimeAsync(QUIET_PASS_DELAY_MS);
+    expect([game.by(HUMAN), game.told]).toEqual([['passPriority'], []]);
+
+    // Nor when the player's own card is all there is: the next to act is Willow.
+    const mine = open(withPlayer(table(HUMAN, 'play1'), HUMAN, (ps) => ({ ...ps, hand: cards('ignite', 1, 9000) })));
+    mine.act({ t: 'playCard', cardId: 'c9000', target: 'opponent' });
+    await vi.advanceTimersByTimeAsync(QUIET_PASS_DELAY_MS);
+    expect([mine.by(HUMAN), mine.told, mine.driver.countdown!.actors]).toEqual([['playCard', 'passPriority'], [], [WILLOW]]);
+  });
+
+  it('switched off, every step waits for the player, their own draw step too', async () => {
+    writeAutoPass({ on: false, explained: true });
+    const game = open(herAttack());
+    const steps: string[] = [];
+    while (game.ctl.state.currentTurn === WILLOW) {
+      await until(() => game.mine() !== null);
+      expect(game.left()).toBe(30_000);
+      steps.push(game.step());
+      game.act({ t: 'passPriority' });
+    }
+    expect(steps).toEqual(['draw', 'play1', 'pre', 'attacked', 'pre-damage', 'after', 'play2', 'end']);
+    expect(game.told).toEqual([]);
+    await until(() => game.step() === 'draw');
+    expect([game.mine(), game.left()]).toEqual(['respond', 30_000]);
   });
 });
 
 describe('Willow\'s driver: with the game', () => {
   it('the move that ends the game ends every wait', async () => {
-    const game = await playerWaitingOnStack();
+    const game = await herCardOnTheStack();
     expect(game.act({ t: 'concede' })).toBe(true);
     expect([game.driver.countdown, vi.getTimerCount()]).toEqual([null, 0]);
   });
@@ -366,8 +431,8 @@ describe('Willow\'s driver: with the game', () => {
     await vi.advanceTimersByTimeAsync(60_000);
     expect(game.moves).toEqual([]);
     game.driver.resume();
-    await vi.advanceTimersByTimeAsync(1_000);
-    expect(game.by(WILLOW)).toEqual(['advancePhase', 'advancePhase']);
+    await vi.advanceTimersByTimeAsync(EARLY_AUTO_MS + QUIET_PASS_DELAY_MS);
+    expect(game.by(WILLOW)).toEqual(['advancePhase', 'passPriority']);
 
     // A phase stop comes with the move that reaches it.
     const stopped = open(table(HUMAN, 'replenish'));
@@ -375,15 +440,15 @@ describe('Willow\'s driver: with the game', () => {
     await vi.advanceTimersByTimeAsync(60_000);
     expect(stopped.ctl.state.phase).toBe('draw');
     stopped.driver.resume();
-    await vi.advanceTimersByTimeAsync(1_000);
-    expect(stopped.ctl.state.phase).toBe('play1');
+    await vi.advanceTimersByTimeAsync(EARLY_AUTO_MS);
+    expect(stopped.by(HUMAN)).toEqual(['advancePhase', 'passPriority']);
   });
 
   it('a game that is closed in the middle of her turn goes no further, and nothing is left running', async () => {
     const game = open(withPlayer(table(WILLOW, 'replenish'), WILLOW, (ps) => ({ ...ps, hand: cards('landscape', 3, 9100) })));
-    await vi.advanceTimersByTimeAsync(1_100);
+    await until(() => game.by(WILLOW).length > 2);
     const before = game.by(WILLOW);
-    expect(before.length).toBeGreaterThan(2);
+    expect(game.ctl.state.currentTurn).toBe(WILLOW);
     game.ctl.dispose();
     expect(vi.getTimerCount()).toBe(0);
     expect(game.by(WILLOW)).toEqual(before);
@@ -404,8 +469,8 @@ describe('Willow\'s driver: with the game', () => {
 describe("Willow's driver: what she has learned from the player", () => {
   it('without a lineage she plays as always, and no lesson is looked for', async () => {
     const game = open(blockingTable());
-    await passBeforeHerAttack(game);
-    await until(() => game.by(WILLOW).includes('declareAttackers'));
+    await passUntil(game, 'attacked');
+    expect(game.by(WILLOW)).toContain('declareAttackers');
     expect(willow.chosen).toEqual([]);
   });
 
@@ -416,7 +481,8 @@ describe("Willow's driver: what she has learned from the player", () => {
     ctl.startWillow(new GameClock());
     const theirs: string[] = [];
     ctl.subscribe(({ move }) => { if (move?.by === WILLOW) theirs.push(move.action.t); });
-    await until(() => getPending(ctl.state)?.kind === 'respond' && getPending(ctl.state)?.actors[0] === HUMAN);
+    // The player's Ignite stops the game before her attackers.
+    await until(() => ctl.state.combatStep === 'pre' && getPending(ctl.state)?.actors[0] === HUMAN);
     ctl.actNow({ t: 'passPriority' });
     await until(() => theirs.includes('declareAttackers'));
     expect(willow.chosen.length).toBeGreaterThan(0);

@@ -82,9 +82,15 @@ describe('useAncient', () => {
     ok(act(next, P1, { t: 'advancePhase' }, ctx));
   });
 
-  it.each(MODES)("%s: usable whenever one has priority: in every phase, on the opponent's turn and over the stack", (_m, ctx) => {
-    for (const where of [{ phase: 'draw' }, { phase: 'combat', combatStep: 'pre-damage' }, { phase: 'end' }, { turn: P2, priority: P1 }] as const) {
-      ok(act(withAncient('misty_isle', where), P1, { t: 'useAncient' }, ctx));
+  it.each(MODES)("%s: usable with priority in every step where both players may act, on the opponent's turn too, and over the stack", (_m, ctx) => {
+    const steps = [
+      { phase: 'draw' }, { phase: 'play1' },
+      { phase: 'combat', combatStep: 'pre' }, { phase: 'combat', combatStep: 'attacked' },
+      { phase: 'combat', combatStep: 'pre-damage' }, { phase: 'combat', combatStep: 'after' },
+      { phase: 'play2' }, { phase: 'end' },
+    ] as const;
+    for (const step of steps) {
+      for (const turn of [P1, P2]) ok(act(withAncient('misty_isle', { ...step, turn, priority: P1 }), P1, { t: 'useAncient' }, ctx));
     }
     const stacked = withAncient('misty_isle', {
       turn: P2, priority: P1,
@@ -94,16 +100,32 @@ describe('useAncient', () => {
     expect(ok(act(stacked, P1, { t: 'useAncient' }, ctx)).priorityPlayer).toBe(P1);
   });
 
+  it.each(MODES)('%s: not usable, even with priority, where nobody casts anything: replenish, the attackers, the blockers, the damage choice', (_m, ctx) => {
+    for (const [where, reason] of [
+      [{ phase: 'replenish' }, /^not in the replenish phase$/],
+      [{ phase: 'combat', combatStep: 'attackers' }, /^not while the attackers are chosen$/],
+      [{ phase: 'combat', combatStep: 'blocks', turn: P2, priority: P1 }, /^not while the blockers are chosen$/],
+      [{ phase: 'combat', combatStep: 'pre-damage', patch: { pendingDamageChoice: true } }, /^choose the combat damage mode first$/],
+    ] as const) {
+      expectIllegal(act(withAncient('misty_isle', where), P1, { t: 'useAncient' }, ctx), reason);
+    }
+  });
+
   it.each(MODES)('%s: over a stack its player goes on too, and a pass from before it no longer counts', (_m, ctx) => {
-    const cast = ok(act(withAncient('nest_of_swarm', { p1: { hand: [card('p1-ignite', 'ignite')] } }), P1,
-      { t: 'playCard', cardId: 'p1-ignite', target: 'opponent' }, ctx));
-    const passed = ok(act(cast, P2, { t: 'passPriority' }, ctx));
-    const used = ok(act(passed, P1, { t: 'useAncient' }, ctx));
-    expect([used.priorityPlayer, used.stack.length]).toEqual([P1, 1]);
-    // My pass goes to the opponent, who may answer the Ignite again; theirs resolves it.
-    const mine = ok(act(used, P1, { t: 'passPriority' }, ctx));
-    expect([mine.priorityPlayer, mine.stack.length]).toEqual([P2, 1]);
-    const both = ok(act(mine, P2, { t: 'passPriority' }, ctx));
+    // That whoever acts begins a new round of passes is the reducer's, so all of it goes through there.
+    const go = (s: GameState, uid: string, action: GameAction) => ok(viaReducer(s, uid, action, ctx));
+    const cast = go(withAncient('nest_of_swarm', { p1: { hand: [card('c1', 'ignite')] } }), P1, { t: 'playCard', cardId: 'c1', target: 'opponent' });
+    // Over a card of their own.
+    const own = go(cast, P1, { t: 'useAncient' });
+    expect([own.priorityPlayer, own.stack.length]).toEqual([P1, 1]);
+    // Over the opponent's, who has passed.
+    const passed = go(cast, P1, { t: 'passPriority' });
+    const used = go(passed, P2, { t: 'useAncient' });
+    expect([used.priorityPlayer, used.stack.length]).toEqual([P2, 1]);
+    // Their pass goes to the caster, who may act again; the caster's resolves the Ignite.
+    const theirs = go(used, P2, { t: 'passPriority' });
+    expect([theirs.priorityPlayer, theirs.stack.length]).toEqual([P1, 1]);
+    const both = go(theirs, P1, { t: 'passPriority' });
     expect([both.stack.length, player(both, P2).willPower]).toEqual([0, player(passed, P2).willPower - 2]);
   });
 
@@ -112,18 +134,26 @@ describe('useAncient', () => {
     expectIllegal(act(game({ p1: { ancient: null } }), P1, { t: 'useAncient' }, ctx), /no Ancient/);
   });
 
-  it.each(MODES)('%s: a Nest of Swarm that is not used yet keeps the blocks step, so its Insects can block', (_m, ctx) => {
-    const attack = (theirs: Partial<CardInstance> | null, attacker: string) => ok(act(game({
-      phase: 'combat', combatStep: 'attackers',
-      p1: { battlefield: [card('p1-a', attacker)] },
-      p2: { ancient: theirs && card('p2-ancient', 'nest_of_swarm') },
-      patch: {},
-    }), P1, { t: 'declareAttackers', cardIds: ['p1-a'], on: true }, ctx));
-    const step = (s: GameState) => ok(act(s, P1, { t: 'advancePhase' }, ctx)).combatStep;
-    expect([step(attack({}, 'pondus')), step(attack(null, 'pondus')), step(attack({}, 'wasp'))]).toEqual(['blocks', 'pre-damage', 'pre-damage']);
-    const used = ok(act(ok(act(attack({}, 'pondus'), P1, { t: 'advancePhase' }, ctx)), P2, { t: 'useAncient' }, ctx));
+  it.each(MODES)('%s: Insects of a Nest of Swarm can block when it is used before the blockers are chosen; one that is not used keeps no blocks step', (_m, ctx) => {
+    /** P1 attacks, and P2, with nobody in play, uses their Nest or not. Both pass, and the next step begins. */
+    const attack = (use: boolean, attacker: string): GameState => {
+      const s = game({
+        phase: 'combat', combatStep: 'attackers',
+        p1: { battlefield: [card('c1', attacker)] },
+        p2: { ancient: card('p2-ancient', 'nest_of_swarm') },
+      });
+      const moves: ReadonlyArray<readonly [string, GameAction]> = [
+        [P1, { t: 'declareAttackers', cardIds: ['c1'], on: true }], [P1, { t: 'advancePhase' }],
+        [P1, { t: 'passPriority' }],
+        ...(use ? [[P2, { t: 'useAncient' }], [P2, { t: 'passPriority' }], [P1, { t: 'passPriority' }]] as const : [[P2, { t: 'passPriority' }]] as const),
+      ];
+      return moves.reduce((x, [uid, action]) => ok(viaReducer(x, uid, action, ctx)), s);
+    };
+    const used = attack(true, 'pondus');
+    // A Wasp flies over them.
+    expect([used, attack(false, 'pondus'), attack(true, 'wasp')].map(s => s.combatStep)).toEqual(['blocks', 'pre-damage', 'pre-damage']);
     const insect = player(used, P2).battlefield[0].id;
-    expect(player(ok(act(used, P2, { t: 'declareBlockers', pairs: [[insect, 'p1-a']] }, ctx)), P2).blockers).toEqual({ [insect]: 'p1-a' });
+    expect(player(ok(viaReducer(used, P2, { t: 'declareBlockers', pairs: [[insect, 'c1']] }, ctx)), P2).blockers).toEqual({ [insect]: 'c1' });
   });
 
   describe('Smoldering Volcano', () => {
@@ -164,9 +194,10 @@ describe('useAncient', () => {
       const done = play(s, [
         [P1, { t: 'useAncient' }],
         [P1, { t: 'playCard', cardId: 'p1-spike', target: 'p2-insect' }],
-        [P2, { t: 'playCard', cardId: 'p2-ignite', target: 'opponent' }],
         [P1, { t: 'passPriority' }],
-        [P2, { t: 'passPriority' }],
+        [P2, { t: 'playCard', cardId: 'p2-ignite', target: 'opponent' }],
+        [P2, { t: 'passPriority' }], [P1, { t: 'passPriority' }],
+        [P1, { t: 'passPriority' }], [P2, { t: 'passPriority' }],
       ], ctx);
       expect([wp(done), done.stack.length]).toEqual([[22, 24], 0]);
       expect(player(done, P2).battlefield).toEqual([card('p2-insect', 'insect')]);
@@ -184,7 +215,7 @@ describe('useAncient', () => {
       expect(wp(play(answer, [[P2, { t: 'useAncient', target: 'opponent' }]], ctx))).toEqual([25, 25]);
       const studied = play(used, [[P1, { t: 'study', yardSpellId: 'p1-y-ignite', sacrificeIds: ['p1-land-1'], target: 'opponent' }]], ctx);
       expect(wp(studied)).toEqual([25, 25]); // nor does its caster take any
-      expect(wp(play(studied, [[P2, { t: 'passPriority' }], [P1, { t: 'passPriority' }]], ctx))).toEqual([25, 25]);
+      expect(wp(play(studied, [[P1, { t: 'passPriority' }], [P2, { t: 'passPriority' }]], ctx))).toEqual([25, 25]);
     });
 
     it.each(MODES)('%s: combat ends with everybody as they were, and asks no question about the damage', (_m, ctx) => {
@@ -192,29 +223,37 @@ describe('useAncient', () => {
         p1: { battlefield: [card('p1-pondus', 'pondus'), card('p1-merfolk', 'merfolk')] },
         p2: { battlefield: [card('p2-insect', 'insect')] },
       });
-      const done = play(s, [
+      const blocked = play(s, [
         [P1, { t: 'useAncient' }],
-        [P1, { t: 'advancePhase' }], [P1, { t: 'advancePhase' }], [P1, { t: 'advancePhase' }], [P2, { t: 'passPriority' }],
+        [P1, { t: 'advancePhase' }], [P2, { t: 'passPriority' }],
+        [P1, { t: 'advancePhase' }], [P2, { t: 'passPriority' }],
         [P1, { t: 'declareAttackers', cardIds: ['p1-pondus', 'p1-merfolk'], on: true }],
         [P1, { t: 'advancePhase' }],
+        [P1, { t: 'passPriority' }], [P2, { t: 'passPriority' }],
         [P2, { t: 'declareBlockers', pairs: [['p2-insect', 'p1-merfolk']] }],
         [P2, { t: 'finishBlocks' }],
-        [P1, { t: 'passPriority' }], [P2, { t: 'passPriority' }],
       ], ctx);
-      expect([done.phase, done.pendingDamageChoice, wp(done)]).toEqual(['play2', undefined, [25, 25]]);
+      expect([blocked.combatStep, blocked.pendingDamageChoice]).toEqual(['pre-damage', undefined]);
+      const done = play(blocked, [[P1, { t: 'passPriority' }], [P2, { t: 'passPriority' }]], ctx);
+      expect([done.phase, done.combatStep, done.pendingDamageChoice, wp(done)]).toEqual(['combat', 'after', undefined, [25, 25]]);
       expect(player(done, P1).battlefield.map(c => [c.id, c.counters, c.exhausted])).toEqual([['p1-pondus', 0, true], ['p1-merfolk', 0, true]]);
       expect(player(done, P2).battlefield.map(c => [c.id, c.counters])).toEqual([['p2-insect', 0]]);
+      expect(play(done, [[P1, { t: 'passPriority' }], [P2, { t: 'passPriority' }]], ctx).phase).toBe('play2');
     });
 
-    it.each(MODES)('%s: in the next turn damage counts again', (_m, ctx) => {
+    it.each(MODES)('%s: not in the end step either; in the next turn damage counts again', (_m, ctx) => {
       const s = misty({ p1: { deck: [card('p1-d-a', 'insect')] }, p2: { hand: [card('p2-ignite', 'ignite')], deck: [card('p2-d-a', 'insect')] } });
-      const done = play(s, [
-        [P1, { t: 'useAncient' }],
-        [P1, { t: 'endTurn' }],
-        [P2, { t: 'playCard', cardId: 'p2-ignite', target: 'opponent' }],
-        [P1, { t: 'passPriority' }], [P2, { t: 'passPriority' }],
+      const ignite: ReadonlyArray<readonly [string, GameAction]> = [
+        [P2, { t: 'playCard', cardId: 'p2-ignite', target: 'opponent' }], [P2, { t: 'passPriority' }], [P1, { t: 'passPriority' }],
+      ];
+      const end = play(s, [[P1, { t: 'useAncient' }], [P1, { t: 'endTurn' }]], ctx);
+      expect(wp(play(end, ignite, ctx))).toEqual([25, 24]); // the end step is still this turn's
+      const next = play(end, [
+        [P2, { t: 'passPriority' }],
+        ...(ctx.online ? [] : [[P2, { t: 'advancePhase' }]] as const), // replenish, which goes by itself online
       ], ctx);
-      expect(wp(done)).toEqual([23, 24]);
+      expect([next.currentTurn, next.phase]).toEqual([P2, 'draw']);
+      expect(wp(play(next, ignite, ctx))).toEqual([23, 24]);
     });
   });
 
@@ -254,6 +293,25 @@ describe('useAncient', () => {
       }
       const late = ok(viaReducer(used, P1, { t: 'claimTimeout' }, ctx));
       expect([late.pendingRecycle, ids(player(late, P2).hand).includes('c3'), player(late, P2).hand.length]).toEqual([undefined, true, 2]);
+    });
+
+    it.each(MODES)('%s: meanwhile the hand stays as it is: its player changes nothing, though they could at any other time, but may give the game up', (_m, ctx) => {
+      // P2's turn. Their hand would be empty once its Cancel lies in the ritual zone, or its three cards are given up.
+      const looked = (hand: CardInstance[]) => game({
+        turn: P2, patch: { pendingRecycle: { uid: P1 } }, p2: { hand, deck: [], battlefield: [card('c9', 'landscape')], yard: Array.from({ length: 5 }, (_, i) => card(`c2${i}`, 'insect')) },
+      });
+      const cases: Array<[CardInstance[], GameAction]> = [
+        [[card('c1', 'cancel')], { t: 'ritualAdd', cardId: 'c1' }],
+        [['c1', 'c2', 'c3'].map((id) => card(id, 'insect')), { t: 'discardThree', cardIds: ['c1', 'c2', 'c3'] }],
+        [[card('c1', 'cancel')], { t: 'sacrificeLandscape', cardId: 'c9' }],
+      ];
+      for (const [hand, action] of cases) {
+        const s = looked(hand);
+        ok(viaReducer({ ...s, pendingRecycle: undefined }, P2, action, ctx));
+        expect(viaReducer(s, P2, action, ctx)).toEqual({ illegal: 'the other player chooses a card of your hand first' });
+        expect(ok(viaReducer(s, P1, { t: 'claimTimeout' }, ctx)).pendingRecycle).toBeUndefined();
+        expect(ok(viaReducer(s, P2, { t: 'concede' }, ctx)).winner).toBe(P1);
+      }
     });
   });
 

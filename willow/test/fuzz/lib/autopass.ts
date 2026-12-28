@@ -1,7 +1,7 @@
 // Auto-pass rates in whole games (retention §4.9; not a test file). In every window a
 // pass answers (stack, predamage, respond, blocks) the harness records, for the player
 // the game waits on:
-// - `passable`: responseReasons() is empty, the whole test auto-pass uses;
+// - `passable`: stopReasons() is empty, the whole test auto-pass uses;
 // - `literal`: the player can do nothing but pass (hasNonPassAction is false), the test
 //   a naive auto-pass would use;
 // - `fires`: planAutoPass() would pass, its gates included (no final-blow window, no
@@ -12,7 +12,7 @@
 // by the policy of the player the window waits on.
 import type { GameState } from '../../../src/types';
 import type { Uid } from '../../../src/game/actions/types';
-import { hasNonPassAction, responseReasons, type LegalCtx, type ResponseReason } from '../../../src/game/legal';
+import { hasNonPassAction, stopReasons, type LegalCtx, type ResponseReason } from '../../../src/game/legal';
 import { getPending } from '../../../src/game/pending';
 import { planAutoPass } from '../../../src/match/online/autopass';
 import { LIMITS } from '../../../src/net/contract';
@@ -59,7 +59,7 @@ function recordWindow(p: PlayersTally, s: GameState, seq: number, ctx: LegalCtx)
   if (!wait || s.winner || !(WINDOW_KINDS as readonly string[]).includes(wait.kind)) return;
   const uid = wait.actors[0];
   const k = (p.kinds[wait.kind as WindowKind] ??= emptyKind());
-  const reasons = responseReasons(s, uid, ctx);
+  const reasons = stopReasons(s, uid, ctx);
   k.windows += 1;
   if (reasons.length === 0) k.passable += 1;
   if (!hasNonPassAction(s, uid, ctx)) k.literal += 1;

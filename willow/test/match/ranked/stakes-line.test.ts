@@ -6,11 +6,12 @@
 // the chip shows it again for a while.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as chromeItems from '../../../src/screens/match/chrome-items';
-import { STAKES_SHOWN_MS, mountStakesLine, stakesChipText, stakesLine, stakesLineText, type TouchScreen } from '../../../src/ui/match/StakesLine';
+import { STAKES_SHOWN_MS, mountStakesLine, stakesChipText, stakesLine, stakesLineText, touchScreen, type TouchScreen } from '../../../src/ui/match/StakesLine';
 import type { ClientConfig } from '../../../src/net/config';
 import type { FirebaseClient } from '../../../src/net/firebase';
 import type { SessionPhase } from '../../../src/match/online/types';
 import type { MatchMeta, RankedMeta } from '../../../src/net/contract';
+import { DESKTOP, PHONE, TABLET, windowSize } from '../local/fakes';
 import { A, B, CONFIG, META } from './world';
 
 describe('stakesLineText()', () => {
@@ -50,14 +51,17 @@ describe('the item', () => {
     vi.useRealTimers();
   });
 
-  /** A screen that is a touch screen or not, and can turn into the other. */
-  function screenOf(touch: boolean): TouchScreen & { set(touch: boolean): void } {
+  /** A screen that is a touch screen or not, a phone's or not, and can turn into the other. */
+  function screenOf(touch: boolean): TouchScreen & { set(touch: boolean, phone?: boolean): void } {
     let listener = () => {};
+    let small = false;
     return {
       matches: () => touch,
+      small: () => small,
       onChange: (l) => ((listener = l), () => { listener = () => {}; }),
-      set(now) {
+      set(now, phone = false) {
         touch = now;
+        small = phone;
         listener();
       },
     };
@@ -129,7 +133,7 @@ describe('the item', () => {
     m.item.dispose();
   });
 
-  it('a touch screen shows the line while the Ancients are picked and for the first seconds of play, then the chip', () => {
+  it('a tablet shows the line while the Ancients are picked and for the first seconds of play, then the chip', () => {
     const m = mounted(true);
     vi.advanceTimersByTime(60_000); // picking takes as long as it takes
     expect([lineSeen(), chipSeen()]).toEqual([true, false]);
@@ -144,6 +148,24 @@ describe('the item', () => {
     expect(chip.getAttribute('aria-label')).toBe('Ranked · win +13 / lose −19');
     expect(chip.getAttribute('aria-expanded')).toBe('false');
     m.item.dispose();
+  });
+
+  it('a phone has the chip while the Ancients are picked, where the line would lie on them or their words, and the line on a tap', () => {
+    const m = mounted(true);
+    m.screen.set(true, true);
+    expect([lineSeen(), chipSeen()]).toEqual([false, true]);
+    node('btn-match-stakes').click();
+    expect([lineSeen(), chipSeen()]).toEqual([true, false]);
+    vi.advanceTimersByTime(STAKES_SHOWN_MS);
+    expect([lineSeen(), chipSeen()]).toEqual([false, true]);
+    m.to('playing'); // the board has a place for the line
+    expect([lineSeen(), chipSeen()]).toEqual([true, false]);
+    m.item.dispose();
+    const grown = mounted(true);
+    grown.screen.set(true, true);
+    grown.screen.set(true);
+    expect([lineSeen(), chipSeen()]).toEqual([true, false]);
+    grown.item.dispose();
   });
 
   it('a tap on the chip shows the line again for a few seconds; the chip keeps its place under it', () => {
@@ -193,6 +215,20 @@ describe('the item', () => {
     m.screen.set(false);
     expect([lineSeen(), chipSeen()]).toEqual([true, false]);
     m.item.dispose();
+  });
+
+  it('a window with the board of a phone counts as a touch screen', () => {
+    const folds = (size: readonly [number, number]) => {
+      windowSize(size);
+      return touchScreen().matches();
+    };
+    expect([DESKTOP, TABLET, PHONE, [844, 390] as const].map(folds)).toEqual([false, false, true, true]);
+    const small = (size: readonly [number, number]) => {
+      windowSize(size);
+      return touchScreen().small();
+    };
+    expect([DESKTOP, TABLET, PHONE, [844, 390] as const, [844, 550] as const].map(small)).toEqual([false, false, true, true, false]);
+    windowSize(DESKTOP);
   });
 
   it('goes with the result, and leaves no timer behind', () => {

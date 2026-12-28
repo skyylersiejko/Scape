@@ -11,6 +11,9 @@
 // when damage leaves it below 1 WP, or when it is below 1 on an empty stack. Paying your
 // last WP is not hitting zero, and the fifth Field of Imagination use needs 1 WP (E8).
 //
+// Since 27 Dec 2026 the cards of the stack resolve one at a time, each once both players have
+// passed, and whoever casts a card keeps priority: of the two passes over it theirs is the first.
+//
 // Ported from the engine review of 3 Dec 2026 ("the seat decides the winner when a
 // player reaches 0 WP and completes a win condition in the same check"). Every
 // scenario is played with the same position in both seats, online and locally,
@@ -26,6 +29,7 @@ import { prepareMove, stateDigest, toActOf } from '../../src/match/online/moves'
 import { replay } from '../../src/match/online/replay';
 import type { MatchHead, MoveWrite, ResultClaim } from '../../src/net/contract';
 import { seatOf } from '../lib/log';
+import { resolveAll, resolveTop } from '../lib/stack';
 import { P1, P2, T0, card, cid, deepFreeze, local, online, other, patchPlayer, turnState } from './fixtures';
 
 const MODES = [['online', online], ['local', local]] as const;
@@ -73,11 +77,11 @@ function growPosition(me: string): GameState {
   });
 }
 
-/** `me` casts Grow with its last 3 WP and the opponent passes: `me` holds priority over it. */
+/** `me` casts Grow with its last 3 WP and passes: the opponent holds priority over it. */
 function growOnStack(me: string, ctx: ApplyCtx): GameState {
   const s = step(growPosition(me), me, { t: 'playCard', cardId: id(me, 50) }, ctx).state;
   expect([s.winner, getPlayerState(s, me).willPower]).toEqual([undefined, 0]);
-  return step(s, other(me), { t: 'passPriority' }, ctx).state;
+  return step(s, me, { t: 'passPriority' }, ctx).state;
 }
 
 /** `me` at `wp` WP with nine landscapes, three Insects and Grow in the yard studies it: three power, and 2 × 3 WP of damage. */
@@ -89,13 +93,13 @@ function studyGrow(me: string, wp: number, ctx: ApplyCtx): GameState {
   return step(s, me, { t: 'study', yardSpellId: id(me, 51), sacrificeIds: insects.map(c => c.id) }, ctx).state;
 }
 
-/** `me` at `wp` WP after four Field of Imagination uses casts Ignite (1 WP; by default its last); the opponent passes. */
+/** `me` at `wp` WP after four Field of Imagination uses casts Ignite (1 WP; by default its last), and holds priority over it. */
 function imaginationPosition(me: string, ctx: ApplyCtx, wp = 1): GameState {
   let s = patchPlayer(turnState(me), me, { willPower: wp, ancient: card(id(me, 30), 'field_of_imagination') });
   s = withImagination(s, me, 4);
   s = step(s, me, { t: 'playCard', cardId: cid(me, 'ign1'), target: 'opponent' }, ctx).state;
-  expect([s.winner, getPlayerState(s, me).willPower]).toEqual([undefined, wp - 1]);
-  return step(s, other(me), { t: 'passPriority' }, ctx).state;
+  expect([s.winner, getPlayerState(s, me).willPower, s.priorityPlayer]).toEqual([undefined, wp - 1, me]);
+  return s;
 }
 
 /** Both players hold nine landscapes and Grow; `me`, the turn player, casts it and the opponent answers with theirs. */
@@ -105,9 +109,10 @@ function bothGrow(me: string, ctx: ApplyCtx): GameState {
     s = patchPlayer(s, uid, { battlefield: landscapes(uid, 9), hand: [card(id(uid, 50), 'grow')] });
   }
   s = step(s, me, { t: 'playCard', cardId: id(me, 50) }, ctx).state;
-  s = step(s, other(me), { t: 'playCard', cardId: id(other(me), 50) }, ctx).state;
   s = step(s, me, { t: 'passPriority' }, ctx).state;
-  return step(s, other(me), { t: 'passPriority' }, ctx).state;
+  s = step(s, other(me), { t: 'playCard', cardId: id(other(me), 50) }, ctx).state;
+  s = step(s, other(me), { t: 'passPriority' }, ctx).state;
+  return step(s, me, { t: 'passPriority' }, ctx).state;
 }
 
 describe.each(MODES)('%s: ten landscapes', (_mode, ctx) => {
@@ -124,11 +129,11 @@ describe.each(MODES)('%s: ten landscapes', (_mode, ctx) => {
 
 describe.each(MODES)('C3, %s: a completed win beats being at 0 WP, in either seat', (_mode, ctx) => {
   it('Grow cast with the last 3 WP lands the tenth landscape: the caster wins by landscapes', () => {
-    const { seatA, seatB } = inBothSeats(me => step(growOnStack(me, ctx()), me, { t: 'passPriority' }, ctx()).state);
+    const { seatA, seatB } = inBothSeats(me => step(growOnStack(me, ctx()), other(me), { t: 'passPriority' }, ctx()).state);
     expect(seatB).toEqual(seatA);
     expect(seatA).toEqual({ winner: 'me', why: 'landscapes' });
 
-    const { state, events } = step(growOnStack(P2, ctx()), P2, { t: 'passPriority' }, ctx());
+    const { state, events } = step(growOnStack(P2, ctx()), P1, { t: 'passPriority' }, ctx());
     expect([landsOf(state, P2), getPlayerState(state, P2).willPower]).toEqual([10, 0]);
     expect(events.filter(e => e.k === 'gameOver')).toEqual([{ k: 'gameOver', winner: P2, why: 'landscapes' }]);
   });
@@ -139,8 +144,8 @@ describe.each(MODES)('C3, %s: a completed win beats being at 0 WP, in either sea
     expect(lost.seatA).toEqual({ winner: 'opponent', why: 'life' });
 
     const { seatA, seatB } = inBothSeats(me => {
-      const passed = step(studyGrow(me, 7, ctx()), other(me), { t: 'passPriority' }, ctx()).state;
-      return step(passed, me, { t: 'passPriority' }, ctx()).state;
+      const passed = step(studyGrow(me, 7, ctx()), me, { t: 'passPriority' }, ctx()).state;
+      return step(passed, other(me), { t: 'passPriority' }, ctx()).state;
     });
     expect(seatB).toEqual(seatA);
     expect(seatA).toEqual({ winner: 'me', why: 'landscapes' });
@@ -158,8 +163,7 @@ describe.each(MODES)('C3, %s: a completed win beats being at 0 WP, in either sea
 
   it("paying the last WP is not hitting zero (Q1 = A): the opponent's Ancient, used before Grow resolves, decides nothing; Grow then wins", () => {
     const play = (me: string, resolve: boolean) => {
-      let s = step(growPosition(me), me, { t: 'playCard', cardId: id(me, 50) }, ctx()).state;
-      s = step(s, other(me), { t: 'useAncient' }, ctx()).state;
+      let s = step(growOnStack(me, ctx()), other(me), { t: 'useAncient' }, ctx()).state;
       if (!resolve) return s;
       s = step(s, other(me), { t: 'passPriority' }, ctx()).state;
       return step(s, me, { t: 'passPriority' }, ctx()).state;
@@ -188,9 +192,10 @@ describe.each(MODES)('C3, %s: a completed win beats being at 0 WP, in either sea
     const play = (me: string) => {
       let s = patchPlayer(growPosition(me), other(me), { willPower: 1 });
       s = step(s, me, { t: 'playCard', cardId: id(me, 50) }, ctx()).state;
-      s = step(s, other(me), { t: 'playCard', cardId: cid(other(me), 'ign1'), target: 'opponent' }, ctx()).state;
       s = step(s, me, { t: 'passPriority' }, ctx()).state;
-      return step(s, other(me), { t: 'passPriority' }, ctx()).state;
+      s = step(s, other(me), { t: 'playCard', cardId: cid(other(me), 'ign1'), target: 'opponent' }, ctx()).state;
+      s = step(s, other(me), { t: 'passPriority' }, ctx()).state;
+      return step(s, me, { t: 'passPriority' }, ctx()).state;
     };
     const { seatA, seatB } = inBothSeats(play);
     expect(seatB).toEqual(seatA);
@@ -218,10 +223,9 @@ describe.each(MODES)('C3, %s: a completed win keeps the reason that decided it',
       });
       s = patchPlayer(s, other(me), { willPower: 2 });
       s = step(s, me, { t: 'playCard', cardId: cid(me, 'ign1'), target: 'opponent' }, ctx()).state;
-      s = step(s, other(me), { t: 'passPriority' }, ctx()).state;
       s = step(s, me, { t: 'playCard', cardId: id(me, 50) }, ctx()).state;
-      s = step(s, other(me), { t: 'passPriority' }, ctx()).state;
-      return step(s, me, { t: 'passPriority' }, ctx());
+      s = step(s, me, { t: 'passPriority' }, ctx()).state;
+      return step(s, other(me), { t: 'passPriority' }, ctx());
     };
     const { seatA, seatB } = inBothSeats(me => play(me).state);
     expect(seatB).toEqual(seatA);
@@ -239,6 +243,7 @@ describe.each(MODES)('C3, %s: a completed win keeps the reason that decided it',
       let s = patchPlayer(turnState(other(me)), me, { ancient: card(id(me, 30), 'field_of_imagination') });
       s = patchPlayer(withImagination(s, me, 4), other(me), { willPower: 1 });
       s = step(s, other(me), { t: 'playCard', cardId: cid(other(me), 'ign1'), target: 'opponent' }, ctx()).state;
+      s = step(s, other(me), { t: 'passPriority' }, ctx()).state;
       expect([s.priorityPlayer, getPlayerState(s, other(me)).willPower, s.stack.length]).toEqual([me, 0, 1]);
       return step(s, me, { t: 'useAncient' }, ctx());
     };
@@ -251,7 +256,7 @@ describe.each(MODES)('C3, %s: a completed win keeps the reason that decided it',
   });
 });
 
-// A win completed in the middle of a resolution stops it as a zero does (zero-WP plan E3:
+// A win completed with cards left on the stack stops there as a zero does (zero-WP plan E3:
 // "a window opens or a winner is set ... the rest of it is skipped"; decided on the review
 // of fe9901a6). The cards under the Grow stay on the stack, and in limbo, unresolved; no
 // stack ritual, STACK WAR, history clear or priority reset follows, and the win's own
@@ -272,23 +277,23 @@ function midStackStart(me: string, turn: string): GameState {
 
 /**
  * The turn player and its opponent trade Ignites, two each; `me` then casts Grow on top,
- * the fifth card (STACK WAR's player), and both pass. Resolved in full, the history would
- * fire Flame Wave (Ignite, Ignite, Grow) and the STACK WAR draw.
+ * the fifth card (STACK WAR's player), and both pass. Resolved to its last card, the stack
+ * would bring Flame Wave (Ignite, Ignite, Grow) and the STACK WAR draw.
  */
 function midStackMoves(me: string, turn: string): Array<[string, GameAction]> {
   const opp = other(me);
   const second = other(turn);
   const ignite = (uid: string, name: 'ign1' | 'ign2'): GameAction => ({ t: 'playCard', cardId: cid(uid, name), target: 'opponent' });
   return [
-    [turn, ignite(turn, 'ign1')], [second, ignite(second, 'ign1')],
-    [turn, ignite(turn, 'ign2')], [second, ignite(second, 'ign2')],
-    // The turn player holds priority again: on the opponent's turn it passes it to `me`.
-    ...(turn === me ? [] : [[opp, PASS] as [string, GameAction]]),
-    [me, { t: 'playCard', cardId: id(me, 50) }], [opp, PASS], [me, PASS],
+    [turn, ignite(turn, 'ign1')], [turn, PASS], [second, ignite(second, 'ign1')], [second, PASS],
+    [turn, ignite(turn, 'ign2')], [turn, PASS], [second, ignite(second, 'ign2')],
+    // The turn player's opponent holds priority: in its own turn it has to pass it to `me`.
+    ...(turn === me ? [[opp, PASS] as [string, GameAction]] : []),
+    [me, { t: 'playCard', cardId: id(me, 50) }], [me, PASS], [opp, PASS],
   ];
 }
 
-describe.each(MODES)('C3, %s: a win completed in the middle of a resolution stops it (E3)', (_mode, ctx) => {
+describe.each(MODES)('C3, %s: a win completed with cards left on the stack stops there (E3)', (_mode, ctx) => {
   it.each(CASES)("%s's Grow lands its tenth landscape on top of four Ignites, on %s's turn: the Ignites stay on the stack and in limbo, and nothing follows the win", (me, turn) => {
     const opp = other(me);
     const moves = midStackMoves(me, turn);
@@ -316,15 +321,92 @@ describe.each(MODES)('C3, %s: a win completed in the middle of a resolution stop
       const [before, after] = [getPlayerState(s, uid), getPlayerState(state, uid)];
       expect([after.hand, after.deck], uid).toEqual([before.hand, uid === me ? before.deck.slice(1) : before.deck]);
     }
-    // No history clear and no priority reset: the pass window holds both passes.
+    // The history stays: the last-card rule reads it.
     expect([state.stackHistoryPlays, state.stackWarPlayer]).toEqual([s.stackHistoryPlays, me]);
-    expect([state.priorityPlayer, state.stackPassPriority])
-      .toEqual([turn, { stackOrder: s.stackPassPriority?.stackOrder, passOrder: { [opp]: 1, [me]: 2 } }]);
     expect([toActOf(state), getPending(state)]).toEqual(['', null]);
+  });
+
+  it.each(CASES)("%s's Grow lies between two Ignites, on %s's turn: the upper one resolves, both may act again, and then the Grow lands the tenth landscape: the lower Ignite stays on the stack", (me, turn) => {
+    const opp = other(me);
+    const ignite = (uid: string): GameAction => ({ t: 'playCard', cardId: cid(uid, 'ign1'), target: 'opponent' });
+    const moves: Array<[string, GameAction]> = [
+      ...(turn === me ? [] : [[opp, PASS] as [string, GameAction]]),
+      [me, ignite(me)], [me, { t: 'playCard', cardId: id(me, 50) }], [me, PASS], [opp, ignite(opp)],
+    ];
+    let s = patchPlayer(midStackStart(me, turn), me, { willPower: 8 });
+    for (const [by, action] of moves) s = step(s, by, action, ctx()).state;
+    // The opponent's Ignite deals 3, for `me`'s own under it counts too: 1 WP is left of 8 - 1 - 3.
+    const between = resolveTop(s, ctx()).state;
+    expect([between.stack, getPlayerState(between, me).willPower, landsOf(between, me)]).toEqual([s.stack.slice(0, 2), 1, 9]);
+    expect([outcome(between, me), getPending(between)]).toEqual([{ winner: 'none', why: undefined }, { kind: 'stack', actors: [turn] }]);
+
+    const { state, events } = resolveTop(between, ctx());
+    expect(outcome(state, me)).toEqual({ winner: 'me', why: 'landscapes' });
+    expect([state.stack, state.stackHistoryPlays]).toEqual([s.stack.slice(0, 1), s.stackHistoryPlays]);
+    expect([landsOf(state, me), getPlayerState(state, me).willPower, getPlayerState(state, opp).willPower]).toEqual([10, 1, 24]);
+    expect(events).toEqual([
+      { k: 'log', lines: [`${me} WINS!`, 'Grow resolved.'] },
+      { k: 'gameOver', winner: me, why: 'landscapes' },
+    ]);
   });
 });
 
-describe('C3 online: a win completed in the middle of a resolution', () => {
+// With both players below 1 WP a completed win does not count, between two cards of the stack either, where both
+// may act. Once one of them is back at 1 WP it does count, and it beats the other one's 0 WP.
+describe.each(MODES)('C3, %s: a tenth landscape that lands between two cards while both players are at 0 WP', (_mode, ctx) => {
+  /** `opp`'s ways back to 1 WP: a landscape given up, or the ten cards of its yard. */
+  const BACK: Array<[string, (opp: string) => GameAction]> = [
+    ['a harvest', opp => ({ t: 'sacrificeLandscape', cardId: cid(opp, 'l1') })],
+    ['Last Breath', () => ({ t: 'lastBreath' })],
+  ];
+
+  /** The opponent's last WP went into an Ignite at `me`; `me`'s Grow over it, for its last 3, has landed the tenth landscape. */
+  function landed(me: string, turn: string): GameState {
+    const opp = other(me);
+    let s = patchPlayer(midStackStart(me, turn), me, { willPower: 3 });
+    s = patchPlayer(s, opp, {
+      willPower: 1, hand: [card(cid(opp, 'ign1'), 'ignite')], yard: Array.from({ length: 10 }, (_, i) => card(id(opp, 80 + i), 'insect')),
+    });
+    const moves: Array<[string, GameAction]> = [
+      ...(turn === me ? [[me, PASS] as [string, GameAction]] : []),
+      [opp, { t: 'playCard', cardId: cid(opp, 'ign1'), target: 'opponent' }], [opp, PASS], [me, { t: 'playCard', cardId: id(me, 50) }],
+    ];
+    for (const [by, action] of moves) s = step(s, by, action, ctx()).state;
+    s = resolveTop(s, ctx()).state;
+    expect([landsOf(s, me), getPlayerState(s, me).willPower, getPlayerState(s, opp).willPower]).toEqual([10, 0, 0]);
+    return s;
+  }
+
+  /** From there the opponent goes back to 1 WP, once it holds priority. */
+  function cameBack(me: string, turn: string, how: (opp: string) => GameAction): GameState {
+    const s = turn === me ? step(landed(me, turn), me, PASS, ctx()).state : landed(me, turn);
+    return step(s, other(me), how(other(me)), ctx()).state;
+  }
+
+  it.each(CASES)("%s's Grow lands it on %s's turn, over the opponent's Ignite: nobody has hit zero, so nothing is decided and both may act again; the Ignite then makes it a FINAL BLOW, and the Grow was the last card", (me, turn) => {
+    const s = landed(me, turn);
+    expect([outcome(s, me), s.stack.map(e => [e.playerId, e.cardDefId])]).toEqual([{ winner: 'none', why: undefined }, [[other(me), 'ignite']]]);
+    expect([getPending(s), s.passedBy]).toEqual([{ kind: 'stack', actors: [turn] }, undefined]);
+
+    // The opponent holds no blow, so no window opens for it.
+    const { state } = resolveTop(s, ctx());
+    expect([outcome(state, me), state.stack]).toEqual([{ winner: 'me', why: 'finalBlow' }, []]);
+    expect(state.log[state.log.length - 1]).toBe(`⚡ FINAL BLOW: Both players at 0 WP! ${me} wins!`);
+  });
+
+  it.each(CASES)("%s's Grow lands it on %s's turn, and the opponent harvests before its Ignite resolves: at 1 WP it is no FINAL BLOW any more, and the ten landscapes win", (me, turn) => {
+    const { state } = resolveAll(cameBack(me, turn, BACK[0][1]), ctx());
+    expect([outcome(state, me), getPlayerState(state, me).willPower, getPlayerState(state, other(me)).willPower])
+      .toEqual([{ winner: 'me', why: 'landscapes' }, 0, 1]);
+  });
+
+  it.each(BACK)('%s that brings the opponent back to 1 WP decides it at once: it gets no chance to pay that WP again and make it a FINAL BLOW', (_how, how) => {
+    const won: Outcome = { winner: 'me', why: 'landscapes' };
+    expect(inBothSeats(me => cameBack(me, other(me), how))).toEqual({ seatA: won, seatB: won });
+  });
+});
+
+describe('C3 online: a win completed with cards left on the stack', () => {
   it.each(CASES)("%s's Grow lands its tenth landscape on top of four Ignites, on %s's turn: the resolving pass claims the game, and the log replays to the same digests", (me, turn) => {
     const start = deepFreeze(midStackStart(me, turn));
     const moves = midStackMoves(me, turn);
@@ -353,10 +435,69 @@ describe('C3 online: a win completed in the middle of a resolution', () => {
 });
 
 describe('C3 online: the move that ends the game carries the claim', () => {
-  it('seat b resolves the Grow it paid its last WP for: the pass claims the game for seat b', () => {
-    const r = prepareMove(growOnStack(P2, online()), P2, { t: 'passPriority' }, { mid: MID, seq: 3, now: T0 });
+  it("seat a's pass resolves the Grow that seat b paid its last WP for: the pass claims the game for seat b", () => {
+    const r = prepareMove(growOnStack(P2, online()), P1, { t: 'passPriority' }, { mid: MID, seq: 3, now: T0 });
     if (!r.ok) throw new Error(r.reason);
-    expect([r.write.toAct, r.write.claim]).toEqual(['', { w: P2, why: 'game' }]);
+    expect([r.write.by, r.write.toAct, r.write.claim]).toEqual([P1, '', { w: P2, why: 'game' }]);
+  });
+
+  it("seat b's own pass resolves that Grow when seat a has used its Ancient over it: it claims the game for seat b too", () => {
+    let s = step(growOnStack(P2, online()), P1, { t: 'useAncient' }, online()).state;
+    s = step(s, P1, { t: 'passPriority' }, online()).state;
+    const r = prepareMove(s, P2, { t: 'passPriority' }, { mid: MID, seq: 5, now: T0 });
+    if (!r.ok) throw new Error(r.reason);
+    expect([r.write.by, r.write.toAct, r.write.claim]).toEqual([P2, '', { w: P2, why: 'game' }]);
+  });
+});
+
+// What a turn's end decides (an empty deck, no landscape in play) is looked at once both players
+// have passed in the end step. The other player holds priority there after the turn player's pass,
+// and what comes of their answer counts first.
+describe.each(MODES)("the end of a turn, %s: its wins wait for the other player's pass", (_mode, ctx) => {
+  const NOTHING: Outcome = { winner: 'none', why: undefined };
+  /** `me` ends its turn with an empty deck, at 2 WP and with no card to strike with: the opponent holds priority in the end step. */
+  const emptyDeck = (me: string): GameState =>
+    step(patchPlayer(turnState(me), me, { willPower: 2, deck: [], hand: [] }), me, { t: 'endTurn' }, ctx()).state;
+  /** `me` ends its turn, and the opponent, who holds Grow, has no landscape left in play. */
+  const landlessOpponent = (me: string): GameState => {
+    const opp = other(me);
+    const s = patchPlayer(turnState(me), opp, { battlefield: [], hand: [card(id(opp, 50), 'grow')] });
+    return step(s, me, { t: 'endTurn' }, ctx()).state;
+  };
+  /** The opponent answers with `action` in the end step, and both pass over it. */
+  const answered = (s: GameState, me: string, action: GameAction): GameState => resolveTop(step(s, other(me), action, ctx()).state, ctx()).state;
+  const passed = (s: GameState, me: string): GameState => step(s, other(me), PASS, ctx()).state;
+
+  it("an empty deck wins with the opponent's pass, unless its answer has brought the turn player to zero", () => {
+    expect(inBothSeats(emptyDeck)).toEqual({ seatA: NOTHING, seatB: NOTHING });
+    const won: Outcome = { winner: 'me', why: 'deck' };
+    expect(inBothSeats(me => passed(emptyDeck(me), me))).toEqual({ seatA: won, seatB: won });
+    const lost: Outcome = { winner: 'opponent', why: 'life' };
+    expect(inBothSeats(me => answered(emptyDeck(me), me, { t: 'playCard', cardId: cid(other(me), 'ign1'), target: 'opponent' })))
+      .toEqual({ seatA: lost, seatB: lost });
+  });
+
+  it.each<GameAction>([PASS, { t: 'advancePhase' }, { t: 'endTurn' }])("the opponent uses its Ancient in the end step and passes: the turn player's $t is the second pass in a row, and the empty deck wins", (last) => {
+    const won: Outcome = { winner: 'me', why: 'deck' };
+    expect(inBothSeats(me => {
+      const s = passed(step(emptyDeck(me), other(me), { t: 'useAncient' }, ctx()).state, me);
+      expect([outcome(s, me), s.phase, s.priorityPlayer]).toEqual([NOTHING, 'end', me]);
+      return step(s, me, last, ctx()).state;
+    })).toEqual({ seatA: won, seatB: won });
+  });
+
+  it('an opponent without a landscape loses with its own pass, unless its Grow has brought one', () => {
+    expect(inBothSeats(landlessOpponent)).toEqual({ seatA: NOTHING, seatB: NOTHING });
+    const won: Outcome = { winner: 'me', why: 'noLandscapes' };
+    expect(inBothSeats(me => passed(landlessOpponent(me), me))).toEqual({ seatA: won, seatB: won });
+    const saved = (me: string): GameState => {
+      const s = answered(landlessOpponent(me), me, { t: 'playCard', cardId: id(other(me), 50) });
+      expect([s.phase, s.priorityPlayer, landsOf(s, other(me))]).toEqual(['end', me, 1]);
+      const next = passed(step(s, me, PASS, ctx()).state, me);
+      expect(next.currentTurn).toBe(other(me));
+      return next;
+    };
+    expect(inBothSeats(saved)).toEqual({ seatA: NOTHING, seatB: NOTHING });
   });
 });
 
