@@ -204,10 +204,14 @@ describe('who wins', () => {
     expect(words(WHY)).toBe("You won by Imagination. You don't have to wait here.");
   });
 
-  it('a lost turn clock is said as well, while the result can be disputed', () => {
+  it('who had no time left, or did not answer, is said as well, while the result can be disputed', () => {
     const { session } = mount();
     session.end(claim(ME, 'afk'));
-    expect(words(WHY)).toBe("Your opponent let the turn clock run out 3 times in a row. You don't have to wait here.");
+    expect(words(WHY)).toBe("Your opponent did not answer for 2:30 of playing time. You don't have to wait here.");
+    session.setResult(claim(ME, 'time'));
+    expect(words(WHY)).toBe("Your opponent used up the 15:00 of their game clock. You don't have to wait here.");
+    session.setResult(claim(OPP, 'time'));
+    expect(words(WHY)).toMatch(/^You used up the 15:00 of your game clock\./);
   });
 });
 

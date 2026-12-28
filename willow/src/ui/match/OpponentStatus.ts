@@ -1,6 +1,7 @@
 // The opponent's connection, at the top of the match screen. While they are away and this client
 // will claim the win for it (match/online/abandon.ts), a banner counts down to that claim. When
 // they come back, it says so.
+import { getPending } from '../../game/pending';
 import type { MatchChromeContext, MatchChromeItem, MountedItem } from '../../screens/match/chrome';
 import '../../styles/match-status.css';
 import { el, say } from '../dom';
@@ -10,9 +11,9 @@ export const OPPONENT_BACK_MS = 3_000;
 
 export const opponentStatus: MatchChromeItem = { id: 'opponent-status', slot: 'top', order: 10, mount: mountOpponentStatus };
 
-/** The away banner's text: `secondsLeft` until this client claims the win by abandon. */
-export function awayText(opponentName: string | null, secondsLeft: number): string {
-  return `${opponentName ?? 'Your opponent'} left the match. You win in ${secondsLeft}s unless they come back. Your turn clock still runs.`;
+/** The away banner's text: `secondsLeft` until this client claims the win by abandon. `asked`: the game waits for this player. */
+export function awayText(opponentName: string | null, secondsLeft: number, asked: boolean): string {
+  return `${opponentName ?? 'Your opponent'} left the match. You win in ${secondsLeft}s unless they come back.${asked ? ' Your turn clock still runs.' : ''}`;
 }
 
 export function mountOpponentStatus(ctx: Pick<MatchChromeContext, 'session' | 'resilience'>): MountedItem {
@@ -42,7 +43,9 @@ export function mountOpponentStatus(ctx: Pick<MatchChromeContext, 'session' | 'r
     }
     told = true;
     hideBack();
-    say(countdown, awayText(session.opponent.name, Math.ceil(left / 1000)));
+    const state = session.state();
+    const asked = state !== null && (getPending(state)?.actors.includes(session.viewerUid) ?? false);
+    say(countdown, awayText(session.opponent.name, Math.ceil(left / 1000), asked));
     tickTimer ??= setInterval(draw, 1000);
   }
 

@@ -11,7 +11,7 @@ import type { ActResult, MatchController, MatchUpdate } from '../match/MatchCont
 import { GameClock } from '../match/local/clock';
 import { PASS_OVERDUE_MS, goesBy, readAutoPass, writeAutoPass } from '../match/autoPassSetting';
 import { WILLOW_UID, type WillowDriver } from '../match/local/WillowDriver';
-import { byFinger, el, say } from '../ui/dom';
+import { byFinger, el } from '../ui/dom';
 import { esc } from '../ui/escape';
 import { icon, iconEl, type IconName } from '../ui/icons';
 import { logLineHtml } from '../ui/logText';
@@ -31,6 +31,7 @@ import { attachRitualTips, ritualTipsOn, setRitualTips, type RitualTips } from '
 import { standBlockers } from './board/blockers';
 import { BlockLines } from './board/blockLines';
 import { cardHtml } from './board/cards';
+import { showTime } from './board/clocks';
 import { BoardDialogs, exilePrice, type Aim } from './board/dialogs';
 import { attachDragging, type Zone } from './board/dragging';
 import { phoneBoard } from './board/phoneBoard';
@@ -140,8 +141,10 @@ export class GameScreen {
   /** A placement game against Willow (GameScreenOptions.placement). */
   private readonly placement: boolean;
   private readonly unsubscribe: () => void;
-  /** Repaints the countdown. */
+  /** Repaints the time. */
   private tickId: ReturnType<typeof setInterval> | null = null;
+  /** The player's own rope burns, so its sound has been heard. */
+  private ropeBurns = false;
   /** Online: why the match ended as no contest, once it has. */
   private noContest: string | null = null;
   /** Why the local game refused a move last. */
@@ -755,23 +758,18 @@ export class GameScreen {
     }
   }
 
-  // ── The countdown ──────────────────────────────────────────────────────────
+  // ── The time ───────────────────────────────────────────────────────────────
 
-  /** The only writer for the countdown element, its visibility included: whose time runs, and how much is left. */
+  /** Whose time runs, and how much is left (board/clocks.ts). Again and again, as it goes by. */
   private updateTimerDisplay(): void {
-    const el = this.container.querySelector<HTMLElement>('#priority-timer');
-    const words = el?.querySelector<HTMLElement>('.priority-timer-text');
-    if (!el || !words) return;
-    const d = this.driver ? this.driver.countdown : this.gameState.deadline;
-    el.hidden = !d || this.matchOver(this.gameState) || this.isHalted() || this.passing;
-    if (!d || el.hidden) return say(words, '');
-    const remaining = Math.max(0, d.at - this.ctl.now());
-    const mine = d.actors.includes(this.seat.uid);
-    // A final-blow window on its empty stack: the striker's clock, whose timeout declines.
-    const label = d.kind === 'finalBlow' ? (mine ? 'your final blow' : `${this.seat.opponent}'s final blow`)
-      : !mine ? this.seat.opponent : d.kind === 'blocks' ? 'blocks' : 'you';
-    say(words, `${Math.ceil(remaining / 1000)}s · ${label}`);
-    el.classList.toggle('is-urgent', remaining <= 5000);
+    const gs = this.gameState;
+    const timed = !this.matchOver(gs) && !this.isHalted() && !this.passing;
+    const deadline = (timed && (this.driver ? this.driver.countdown : gs.deadline)) || null;
+    const ropeBurns = showTime(this.container, { gs, seat: this.seat, now: this.ctl.now(), deadline });
+    // While the other player answers it only stops: it is the same rope that goes on afterwards.
+    if (ropeBurns === null) return;
+    if (ropeBurns && !this.ropeBurns) this.fx.rope();
+    this.ropeBurns = ropeBurns;
   }
 
   // ── FINAL BLOW ───────────────────────────────────────────────────────────

@@ -51,7 +51,8 @@ export function reasonText(why: HistoryWhy, won: boolean): string {
   switch (why) {
     case 'game': return 'Played to the end';
     case 'concede': return won ? 'Opponent conceded' : 'Conceded';
-    case 'afk': return won ? 'Opponent ran out of time' : 'Ran out of time';
+    case 'afk': return won ? 'Opponent stopped playing' : 'Stopped playing';
+    case 'time': return won ? 'Opponent ran out of time' : 'Ran out of time';
     case 'abandon': return won ? 'Opponent left the match' : 'Left the match';
     case 'noreveal': return won ? "Opponent didn't finish connecting" : "Didn't finish connecting";
     case 'noancient': return won ? "Opponent didn't pick an Ancient in time" : "Didn't pick an Ancient in time";

@@ -10,7 +10,7 @@
 // shows why, with Back to Lobby.
 //
 // The controller carries the watchers of match/online/resilience (attachResilience): they send
-// every claimTimeout (the viewer's own, and the waiting player's after turnMs) and
+// every claimTimeout (the viewer's own, and the waiting player's after the grace) and
 // the abandon claim; the screen only paints the countdown. They stop with the controller.
 //
 // Every feature around the board is an item of match/chrome.ts, mounted with the game screen and
@@ -35,6 +35,7 @@ import { forgetSecret } from '../match/online/storage';
 import type { Account } from '../net/account';
 import { errorText } from '../net/answers';
 import { showingMatch } from '../net/budget';
+import { PROTOCOL_VERSION } from '../net/contract';
 import { onlineLimits } from '../net/limits';
 import { browserStore } from '../net/store';
 import { el } from '../ui/dom';
@@ -88,8 +89,11 @@ export class OnlineMatchScreen implements AppScreen {
   private offChange: (() => void) | null = null;
   private destroyed = false;
   private resilience: Resilience | null = null;
-  /** Tells the page's cover (net/budget.ts) to leave a running match alone. */
-  private readonly offShowing = showingMatch(() => ({ live: this.session?.phase !== 'ended', board: this.game !== null }));
+  /** Tells the page's cover (net/budget.ts) to leave a running match alone, unless only a newer version can play it. */
+  private readonly offShowing = showingMatch(() => ({
+    live: this.session?.phase !== 'ended' && (this.session?.meta()?.v ?? 0) <= PROTOCOL_VERSION,
+    board: this.game !== null,
+  }));
 
   /**
    * `chromeItems` go around the board; the router passes the listed ones (chrome-items.ts).

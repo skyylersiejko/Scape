@@ -1,6 +1,7 @@
 import { initializeTestEnvironment, type RulesTestEnvironment } from '@firebase/rules-unit-testing';
 import type { Page } from 'playwright-core';
 import { afterAll, beforeAll, describe, expect, inject, it } from 'vitest';
+import { clockView } from '../../../src/game/clock.ts';
 import { LIMITS, activePath, rankedQueueEntryPath, type MatchNode, type RatingRow } from '../../../src/net/contract.ts';
 import { adminPath } from '../../../src/net/social-contract.ts';
 import { decideOnline } from '../mp/duel.ts';
@@ -727,7 +728,10 @@ describe.skipIf(!ENABLED)(`between the features (${PROJECT})`, () => {
     const end = await replayed(world, mid);
     const claims = end.moves.filter((mv) => mv.action.t === 'claimTimeout').map((mv) => mv.by === ora.uid ? 'ora' : 'pim');
     const seconds = clocks.map((t) => Number(/(\d+)s/.exec(t)?.[1] ?? NaN)).filter(Number.isFinite);
-    expect(Math.max(...seconds), 'the countdown never shows more than the turn').toBeLessThanOrEqual(30);
+    // What was left of a turn clock as each wait began, by the server's times: moves and steps add to it.
+    const left = end.states.flatMap((s) => (s.deadline?.since === undefined ? [] : [clockView(s, s.deadline.actors[0], s.deadline.since)!.turn]));
+    expect(Math.max(...seconds), 'the countdown never shows more than the longest turn clock').toBeLessThanOrEqual(Math.ceil(Math.max(...left) / 1_000));
+    expect(Math.max(...seconds), 'nor much less').toBeGreaterThan(LIMITS.turnClockMs / 1_000 - 10);
     expect(Math.min(...seconds)).toBeGreaterThanOrEqual(0);
     for (const p of [ora, pim]) {
       await pressAs(p, '#btn-back-lobby');

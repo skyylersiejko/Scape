@@ -80,9 +80,10 @@
   #online-match .win-overlay-image { grid-row: 1 / span 3; max-height: 104px; margin: 0; }
 }
 
-/* The turn window (ui/match/TurnWindowNotice.ts): just below the countdown, which stands in the
+/* What the player has to know about their time (ui/match/TimeNotice.ts): just below the countdown, which stands in the
    second row of the bar at the top. Nothing on it is to be pressed. */
-.match-window-notice {
+.match-time { display: contents; }
+.match-time-notice {
   margin-top: 52px;
   padding: 4px 10px;
   font-size: 12px;
@@ -94,12 +95,12 @@
   background: var(--bg2);
   border: 1px solid var(--gold);
 }
-.match-window-notice[hidden] { display: none; }
+.match-time-notice[hidden] { display: none; }
 /* Small screens: the bar has two or three rows there, and the auto-pass switch hangs below it on
    the right (autopass.css: 52px from the top, 25px high, 44px for a finger). Below the switch,
    near the countdown, over the opponent's card backs. */
 @media (max-width: 900px) {
-  .match-window-notice {
+  .match-time-notice {
     align-self: flex-end;
     margin-top: 73px;
     margin-right: calc(12px + env(safe-area-inset-right));
@@ -108,7 +109,7 @@
   }
 }
 @media (max-width: 900px) and (pointer: coarse) {
-  .match-window-notice { margin-top: 92px; }
+  .match-time-notice { margin-top: 92px; }
 }
 
 /* The connection is gone: the board is covered. The cover belongs to the box, behind its words

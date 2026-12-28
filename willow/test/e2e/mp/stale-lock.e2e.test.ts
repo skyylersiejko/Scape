@@ -36,6 +36,7 @@ const L = E2E_LIMITS;
 
 /** What the reopened app showed: the board with the result, the match route's panel, or the lobby. */
 type Shown = 'board' | 'panel' | 'lobby';
+const OUTCOME = /^(You win|Your opponent wins|No contest|The match ended)/;
 
 describe.skipIf(!ENABLED)(`a lock whose match already has a result (${PROJECT}, E2E_LIMITS rules)`, () => {
   const ns = new Namespace(PROJECT);
@@ -74,7 +75,8 @@ describe.skipIf(!ENABLED)(`a lock whose match already has a result (${PROJECT}, 
     // Never hangs: the outcome, or just the lobby.
     const shown = await until<Shown | null>('the outcome or the lobby', async () => {
       if (await page.$('#win-overlay')) return 'board';
-      if ((await page.$('#match-message')) && (await matchView(page)).session === 'ended') return 'panel';
+      // Before the board of a match that had begun, the panel stands there for a moment too: only one that says how it ended counts.
+      if (OUTCOME.test(await text(page, '#match-message'))) return 'panel';
       if ((await lobbyPhase(page)) === 'idle' && (await text(page, '#lobby-connection')) === 'Connected') return 'lobby';
       return null;
     }, (s) => s !== null, 30_000);
@@ -142,6 +144,34 @@ describe.skipIf(!ENABLED)(`a lock whose match already has a result (${PROJECT}, 
       expect(shown).not.toBe('lobby');
       expect(said).not.toMatch(/did not finish connecting/);
       if (shown === 'board') expect(said).toMatch(/DEFEAT/);
+    });
+  });
+
+  // What a release with another version of the rules leaves: a match in play that neither page can go on with.
+  it('a match that began before an update: both players open the app again, read that it has no winner and why, and Play Online works', async () => {
+    await withPlayers(browser!, 'mp-old-version', ['kim', 'lou'], async (kim, lou) => {
+      const { mid } = await startMatch(ns, kim, lou, url, L);
+      for (const p of [kim, lou]) await p.page.close();
+      await until('both away', () => ns.rest<Record<string, { on: boolean }>>(`matches/${mid}/presence`), (rows) => Object.values(rows).every((r) => !r.on));
+      // As version 8 left it: its heads had no pw, ta and tb.
+      await ns.rest('', 'PATCH', JSON.stringify({ [`matches/${mid}/meta/v`]: 8, ...Object.fromEntries(['pw', 'ta', 'tb'].map((f) => [`matches/${mid}/head/${f}`, null])) }));
+      for (const p of [lou, kim]) {
+        const page = await reopen(p);
+        await page.goto(`${url}#/lobby`);
+        const said = await until(`${p.name} reads how it ended`, () => text(page, '#match-message').catch(() => ''), (t) => t.startsWith('No contest'), 30_000);
+        expect(said).toBe('No contest: the game was updated before the match was over.');
+        expect(await matchRoute(page)).toBe(mid);
+        await until('the lock cleared', () => ns.rest(`active/${p.uid}`), (lock) => lock === null, 10_000);
+        await press(page, '#btn-match-lobby');
+        await until('the lobby, connected', () => text(page, '#lobby-connection'), (t) => t === 'Connected', 30_000);
+        await until('the lobby idle (Play Online, not Return to match)', () => lobbyPhase(page), (phase) => phase === 'idle');
+      }
+      expect((await ns.match(mid)).result).toEqual({ void: { why: 'version', by: lou.uid, at: expect.any(Number) } });
+      await press(kim.page, '#btn-lobby-play');
+      await until('kim searching', () => lobbyPhase(kim.page), (p) => p === 'searching');
+      await press(lou.page, '#btn-lobby-play');
+      for (const p of [kim, lou]) await until(`${p.name} at the Ancient picker`, () => matchView(p.page), (m) => m.session === 'picking', 30_000);
+      assertConsole([...kim.captures, ...lou.captures]);
     });
   });
 });

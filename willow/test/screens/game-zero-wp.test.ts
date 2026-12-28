@@ -11,10 +11,10 @@ import type { CardInstance, GameState } from '../../src/types';
 import type { GameAction } from '../../src/game/actions/types';
 import { createInitialGameState, makeInstance, playCard } from '../../src/game/engine';
 import { finalBlowPlan } from '../../src/game/finalBlow';
-import { computeDeadline } from '../../src/game/pending';
 import { applyAction } from '../../src/game/reducer';
 import { LocalController } from '../../src/match/LocalController';
 import { GameScreen } from '../../src/screens/GameScreen';
+import { waiting } from '../reducer/fixtures';
 import { seen } from '../ui/seen';
 import { WILLOW, DESKTOP, FakeOnlineController, HUMAN, PASS_BUTTON, PHONE, SEED, T, TABLET, genesis, mount, windowSize, withPlayer } from '../match/local/fakes';
 
@@ -408,11 +408,11 @@ describe('the popup and the lines online', () => {
     return { ...s, currentTurn: turn, priorityPlayer: turn, phase: 'play1', combatStep: 'none' };
   }
 
-  /** `striker` at 0 WP in its window on an empty stack (a landscape and an Ignite; the other player at 2), with its deadline. */
+  /** `striker` at 0 WP in its window on an empty stack (a landscape and an Ignite; the other player at 2), which opens now. */
   function onlineWindow(striker: string, turn: string): GameState {
     let s = setSide(onlineGame(turn), striker, { wp: 0, lands: cards('landscape', 1, 9000), hand: cards('ignite', 1, 9100) });
     s = openWindow(setSide(s, other(striker), { wp: 2, hand: [] }), striker);
-    return { ...s, deadline: computeDeadline(s, { now: Date.now(), online: true }) };
+    return waiting(s, Date.now());
   }
 
   function openOnline(state: GameState, viewer: string) {
@@ -424,13 +424,16 @@ describe('the popup and the lines online', () => {
   for (const striker of [A, B]) {
     for (const turn of [striker, other(striker)]) {
       describe(`${striker === A ? 'player 1' : 'player 2'} strikes, on ${turn === striker ? 'its own' : 'the other player\'s'} turn`, () => {
+        /** What the striker's clock shows at first. */
+        const left = turn === striker ? '61s' : '45s';
+
         it('the striker: the popup, an empty action bar, Space sends nothing, and the countdown says "your final blow"', async () => {
           const { ctl, el } = openOnline(onlineWindow(striker, turn), striker);
           expect(ctl.state.deadline?.kind).toBe('finalBlow');
           expect(overlays(el)).toEqual(['final-blow-overlay']);
           expect(q(el, '#final-blow-strike')!.textContent).toBe('Give up 1 landscape, cast Ignite');
           expect(q(el, '.action-bar')).toBeNull();
-          expect(q(el, '#priority-timer')!.textContent).toBe('30s · your final blow');
+          expect(q(el, '#priority-timer')!.textContent).toBe(`${left} · your final blow`);
           space();
           await settle();
           expect(ctl.acts).toEqual([]);
@@ -444,7 +447,7 @@ describe('the popup and the lines online', () => {
           expect(overlays(el)).toEqual([]);
           expect(ctl.acts).toEqual([]);
           expect(q(el, '#final-blow-info')!.textContent).toBe('Rival is at 0 WP: final blow?');
-          expect(q(el, '#priority-timer')!.textContent).toBe('30s · Rival\'s final blow');
+          expect(q(el, '#priority-timer')!.textContent).toBe(`${left} · Rival's final blow`);
           expect(q(el, '.action-bar')).toBeNull();
         });
 
@@ -474,11 +477,8 @@ describe('the popup and the lines online', () => {
     }
   }
 
-  /** Test setup: the same window in the combat blocks step instead (its turn player attacks, the other defends), with its deadline. */
-  function atBlocks(s: GameState): GameState {
-    const b: GameState = { ...s, phase: 'combat', combatStep: 'blocks' };
-    return { ...b, deadline: computeDeadline(b, { now: Date.now(), online: true }) };
-  }
+  /** Test setup: the same window in the combat blocks step instead (its turn player attacks, the other defends). */
+  const atBlocks = (s: GameState): GameState => waiting({ ...s, phase: 'combat', combatStep: 'blocks' }, Date.now());
 
   // Nobody casts at blocks, so the engine opens no window there: these are set up by hand.
   // Outside a window the defender's pass at blocks ends the step; in the attacker's window
@@ -635,8 +635,7 @@ describe('the popup and the lines online', () => {
     // A's blow on the stack (A paid its last WP); B holds priority over it with an
     // Ignite to race, and owes a new Ancient.
     let s = setSide(setSide(onlineWindow(A, A), A, { wp: 1 }), B, { hand: cards('ignite', 1, 9400) });
-    s = { ...owing(cast(s, A, 'c9100'), B), priorityPlayer: B };
-    s = { ...s, deadline: computeDeadline(s, { now: Date.now(), online: true }) };
+    s = waiting({ ...owing(cast(s, A, 'c9100'), B), priorityPlayer: B }, Date.now());
     const racer = openOnline(s, B);
     expect(overlays(racer.el)).toEqual([]);
     expect(q(racer.el, PASS_BUTTON)).not.toBeNull();

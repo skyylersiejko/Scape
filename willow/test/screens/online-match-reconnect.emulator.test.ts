@@ -130,7 +130,7 @@ function spaceReachesBoard(): boolean {
     await until('the cover', () => shown('#match-offline'));
     expect($('#match-offline')!.classList.contains('is-covering')).toBe(true);
     expect(text('#match-offline strong')).toMatch(/^Reconnecting… 0:0[12]$/);
-    expect(text('#match-offline p')).toBe("Your moves wait until you're back. After about 1:30 offline your opponent can claim the win.");
+    expect(text('#match-offline p')).toBe("Your moves wait until you're back. After about 1:30 offline, or sooner if your game clock runs out, your opponent can claim the win.");
     expect(spaceReachesBoard()).toBe(false);
 
     // The opponent moves meanwhile if it is their turn. If it is this player's, their own device
@@ -158,7 +158,8 @@ function spaceReachesBoard(): boolean {
     // The opponent is away, and comes back.
     opponent.goOffline();
     await until('the opponent to be away', () => shown('#match-opponent-away'));
-    expect(text('#match-opponent-away')).toMatch(/^Guest-\d{4} left the match\. You win in (90|91|89)s unless they come back\. Your turn clock still runs\.$/);
+    const clock = toActOf(session.state()!) === me.uid ? ' Your turn clock still runs\\.' : '';
+    expect(text('#match-opponent-away')).toMatch(new RegExp(`^Guest-\\d{4} left the match\\. You win in (90|91|89)s unless they come back\\.${clock}$`));
     opponent.goOnline();
     await until('the opponent to be back', () => shown('#match-opponent-back'));
     expect(text('#match-opponent-back')).toMatch(/^Guest-\d{4} is back\.$/);

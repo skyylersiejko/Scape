@@ -44,6 +44,7 @@ export function wideBoard(v: View): string {
         <div class="player-stats">
           <span class="wp-label-opp" title="${them}">${them}</span>
           <span class="opp-counts">${opp.hand.length} in hand, ${opp.deck.length} in the deck</span>
+          ${v.gameClock.theirs}
         </div>
         <div class="opp-hand-row">
           <div class="piles opp-piles">${theirPiles.deck}${theirPiles.yard}</div>
@@ -80,6 +81,7 @@ export function wideBoard(v: View): string {
           ${whatNow(v)}
           ${v.attackZone ? `<div class="attack-zone fan" id="attack-zone" data-drop="attack" style="${fan(myAttackers.map(c => lies(c, true)))}">${cards.attackers}</div>` : ''}
           ${v.actionBar}
+          ${v.rope}
         </div>
 
         <div class="player-area ${myPriority ? 'priority-active' : ''}">
@@ -117,6 +119,7 @@ export function wideBoard(v: View): string {
         </div>
         <div class="my-life">
           <span class="my-life-words"><b>You</b><span class="my-life-deck">${ps.deck.length} in the deck</span></span>
+          ${v.gameClock.mine}
           <div class="my-wp-circle" title="Your WP"><span class="wp-value ${wpLook(ps.willPower)}">${ps.willPower}</span></div>
         </div>
       </div>`;

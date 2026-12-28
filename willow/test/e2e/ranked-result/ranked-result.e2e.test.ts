@@ -26,7 +26,7 @@ import { rebuild } from '../mp/replay.ts';
 
 /**
  * Ranked results in two real browsers, with accounts made in the app, the rules generated from
- * E2E_LIMITS and a build with VITE_FB_LIMITS=e2e (a 6 s dispute window, a 15 s turn window):
+ * E2E_LIMITS and a build with VITE_FB_LIMITS=e2e (a 6 s dispute window, a turn clock of 4 s):
  * PLAN §7.4 E2, E3 up to the dispute, and E5 (CONTRACT.md §6.12).
  *
  * - E2: two verified accounts press Play Ranked, are paired, and each match screen shows the
@@ -426,10 +426,9 @@ describe.skipIf(!suiteEnabled(PROJECT, 'e2e'))(`ranked results in two browsers (
       const { mid, meta, first: loser, second: winner } = await rankedMatch(erin, finn);
       expect(await watchResult(winner.page, mid)).toBe(true);
 
-      // The player to act goes quiet for good: it neither moves nor confirms. The winner's page times out
-      // each of its steps once turnMs has passed, and all at once after the turn window; the third
-      // counted one loses the match by afk: the winner's claim, which only the loser's ok or the
-      // window makes final.
+      // The player to act goes quiet for good: it neither moves nor confirms. The winner's page claims the
+      // timeout of each of its steps once turnGraceMs has passed too; after idleMs without an answer that
+      // ends the match by afk: the winner's claim, which only the loser's ok or the window makes final.
       muted.add(loser);
       const claim = (await until('the afk claim', () => ns.rest<MatchResult['claim'] | null>(`matches/${mid}/result/claim`),
         (c) => !!c, 60_000))!;

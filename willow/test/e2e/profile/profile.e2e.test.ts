@@ -350,7 +350,7 @@ describe.skipIf(!suiteEnabled(PROJECT, 'production'))(`profiles and the SP pill 
       // has the smallest key and the oldest the greatest, the others' keys run against time too.
       const now = Date.now();
       const today = Math.floor(now / DAY);
-      const WHY: Record<number, string> = { 0: 'concede', 1: 'abandon', 3: 'afk', 5: 'ruled' };
+      const WHY: Record<number, string> = { 0: 'concede', 1: 'abandon', 3: 'afk', 5: 'ruled', 7: 'time' };
       const mine: Record<string, object> = {};
       let rating = 1312;
       for (let k = 0; k < 25; k++) {
@@ -411,12 +411,14 @@ describe.skipIf(!suiteEnabled(PROJECT, 'production'))(`profiles and the SP pill 
       const rows = await games(page);
       expect(rows).toHaveLength(20);
       expect(rows[0]).toMatch(/^Won \| Ann \| Opponent conceded \| \+16 \| 1312 \| 3\d min ago$/);
-      expect(rows.slice(1, 6)).toEqual([
+      expect(rows.slice(1, 8)).toEqual([
         'Won | Bob | Opponent left the match | +16 | 1296 | 1 h ago',
         'Won | Ann | Played to the end | +16 | 1280 | 2 h ago',
-        'Lost | Bob | Ran out of time | −16 | 1264 | 3 h ago',
+        'Lost | Bob | Stopped playing | −16 | 1264 | 3 h ago',
         'Won | Ann | Played to the end | +16 | 1280 | 4 h ago',
         'Won | Bob | Decided by an admin | +16 | 1264 | 5 h ago',
+        'Won | Ann | Played to the end | +16 | 1248 | 6 h ago',
+        'Lost | Bob | Ran out of time | −16 | 1232 | 7 h ago',
       ]);
       expect(rows[19]).toBe('Lost | Bob | Played to the end | −16 | 1136 | 19 h ago');
       expect(await page.locator(`#pf-games tr[data-mid="${LAST_KEY}"]`).count()).toBe(0); // the greatest key, the oldest game: not pinned

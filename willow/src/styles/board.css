@@ -191,6 +191,35 @@
 .priority-timer:not([hidden]) { display: flex; align-items: center; min-width: 0; white-space: nowrap; }
 .priority-timer > .ico { flex: none; }
 .priority-timer-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+
+/* The rest of an online game's time, on every board (screens/board/clocks.ts). Each player's game clock, with an hourglass
+   for each extra time they have left: gold for whoever the game waits for, red once a third of it is left. */
+.game-clock { display: inline-flex; align-items: center; gap: 3px; flex: none; font: 13px/16px 'Share Tech Mono', monospace; font-variant-numeric: tabular-nums; color: var(--text-dim); white-space: nowrap; }
+.game-clock[hidden] { display: none; }
+.game-clock .ico { width: 14px; height: 14px; }
+.game-clock.is-running { color: var(--gold); }
+.game-clock.is-low { color: var(--red); }
+.game-clock-extra { display: inline-flex; margin-left: 2px; }
+/* Where there is little room, one hourglass, and how many it stands for when they are more. */
+@media (max-width: 1100px) {
+  .game-clock-extra > .ico:nth-child(n + 2) { display: none; }
+  .game-clock-extra:has(> :nth-child(2))::after { content: '2'; }
+  .game-clock-extra:has(> :nth-child(3))::after { content: '3'; }
+  .game-clock-extra:has(> :nth-child(4))::after { content: '4'; }
+}
+/* The rope: the last seconds of the time that runs, a fuse along the line between the two sides, at the edge of whoever
+   has to act. It burns from its right end: the cord moves out at the left (clocks.ts), so nothing but a layer moves. */
+.rope { position: absolute; right: 0; left: 0; z-index: 1; height: 6px; clip-path: inset(-8px 0); pointer-events: none; }
+.rope[hidden] { display: none; }
+.rope[data-side='mine'] { bottom: -4px; }
+.rope[data-side='theirs'] { top: -4px; }
+.rope > i { position: absolute; inset: 0; background: repeating-linear-gradient(115deg, #d9a066 0 6px, #8f563b 6px 9px); border-block: 1px solid #000; transition: transform .25s linear; will-change: transform; }
+.rope > i::after { content: ''; position: absolute; top: -5px; right: -2px; width: 14px; height: 14px; background: conic-gradient(#fff 0 25%, var(--gold) 0 50%, #ff7a3c 0 75%, var(--gold) 0) 50% / 100% no-repeat; clip-path: polygon(50% 0, 62% 34%, 100% 50%, 62% 66%, 50% 100%, 38% 66%, 0 50%, 38% 34%); animation: rope-spark .3s steps(2) infinite; }
+@keyframes rope-spark { to { transform: rotate(90deg) scale(1.25); } }
+@media (prefers-reduced-motion: reduce) {
+  .rope > i { transition: none; }
+  .rope > i::after { animation: none; }
+}
 .wide #btn-stop-auto { padding: 5px 8px; font-size: 13px; letter-spacing: 0; text-transform: none; white-space: nowrap; box-shadow: none; }
 .wide .btn-settings { flex: none; padding: 4px 7px; font-size: 16px; }
 
@@ -339,6 +368,7 @@
 .wide .attack-zone {
   --a: clamp(var(--attacker-w), (100cqw - 8px * (var(--up) + var(--tap) - 1)) / (var(--up) * 5 / 7 + var(--tap) * 7 / 5), var(--between) - 16px);
   --w: calc(var(--a) * 5 / 7); --h: var(--a); --long: calc(var(--a) * 7 / 5); --standing: 25; --lying: 49; flex: 1 1 0; justify-content: center; min-width: min(300px, 30vw); min-height: 0; height: calc(var(--attacker-w) + 18px); margin: 6px 0; padding: 4px 8px;
+  z-index: 2; /* over the rope */
 }
 /* Its dark ground on the bar's red, so that its cards stand out, grows with them. Where a being is dragged in, it shows. */
 .wide .attack-zone, .wide .attack-zone.drag-over { background: none !important; border-color: transparent !important; box-shadow: none !important; outline: 0; }
@@ -381,6 +411,9 @@
 .wide .my-wp-circle .wp-value { font-size: clamp(15px, calc(var(--life) * .38), 22px); }
 .wide .my-life-words { position: absolute; top: -16px; right: calc(var(--life) / 2 + 10px); display: flex; flex-direction: column; align-items: flex-end; font: 12px/16px 'Share Tech Mono', monospace; color: var(--text-dim); white-space: nowrap; pointer-events: none; }
 .wide .my-life-words b { font-weight: normal; color: var(--gold); }
+/* The stack's column covers the end of the line. */
+.wide .game-area:has(> .stack-col) .rope { right: calc(var(--stack-w) + 24px); }
+.wide .my-life > .game-clock { position: absolute; top: -16px; left: calc(var(--life) / 2 + 10px); }
 
 /* Pass Priority at the right of the hand, by the cards the player plays, over the log: wherever the player has priority. */
 /* It never makes the foot higher than the hand needs: what it holds stands at the foot of it. */
@@ -488,7 +521,9 @@
 #online-match:has(> .wide) .match-stakes { position: fixed !important; top: calc((var(--top) - 41px) / 2 + 24px); left: var(--edge); }
 #online-match:has(> .wide) #match-stakes { display: block !important; position: static !important; max-width: var(--name-w) !important; padding: 0 !important; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px !important; line-height: 17px !important; background: none !important; border: 0 !important; }
 #online-match:has(> .wide) #btn-match-stakes { display: none !important; }
-#online-match:has(> .wide):has(.match-stakes:not([hidden])) .wide .player-stats { flex-wrap: nowrap; padding-bottom: 17px; }
+#online-match:has(> .wide):has(.match-stakes:not([hidden])) .wide .player-stats { position: relative; align-self: stretch; flex-wrap: nowrap; padding-bottom: 17px; }
+/* Their game clock at the end of that line: the name needs the room of its own. */
+#online-match:has(> .wide):has(.match-stakes:not([hidden])) .wide .player-stats > .game-clock { position: absolute; top: calc((var(--top) - 41px) / 2 + 24px); right: 0; }
 
 /* Auto-pass under the chat's button. What it says, and its explanation, under it in the column, one at a time. */
 #online-match:has(> .wide) > .match-chrome-corner { top: calc(var(--top) + 8px + var(--chip-h) + 6px) !important; right: var(--edge) !important; }
@@ -507,11 +542,11 @@
 #online-match:has(> .wide) .match-notice :is(strong, button) { font-size: 12px; }
 #online-match:has(> .wide) .match-chrome-top .match-notice strong { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 #online-match:has(> .wide):has(.match-chrome-top .match-notice:not([hidden])) :is(.player-stats, .match-stakes) { visibility: hidden; }
-/* The turn window's notice: at the foot of the stack's column, over the log. */
-#online-match:has(> .wide) .match-window-notice { position: fixed; bottom: calc(100vh - var(--screen-h) + var(--foot-h) + 8px); bottom: calc(100dvh - var(--screen-h) + var(--foot-h) + 8px); right: var(--edge); width: max-content; max-width: var(--stack-w); margin: 0; padding: 1px 8px; white-space: normal; }
+/* The notice about the player's time: at the foot of the stack's column, over the log. */
+#online-match:has(> .wide) .match-time-notice { position: fixed; bottom: calc(100vh - var(--screen-h) + var(--foot-h) + 8px); bottom: calc(100dvh - var(--screen-h) + var(--foot-h) + 8px); right: var(--edge); width: max-content; max-width: var(--stack-w); margin: 0; padding: 1px 8px; white-space: normal; }
 /* Two buttons there, Attack with All over Done Attacking, reach out of the foot of a low window: over them then. 26 px:
    the gap under each one, and the foot's own under the log. */
-#online-match:has(> .wide):has(.foot-right > button + button) .match-window-notice {
+#online-match:has(> .wide):has(.foot-right > button + button) .match-time-notice {
   bottom: calc(100vh - var(--screen-h) + max(var(--foot-h), var(--log-h) + 2 * var(--pass-h) + 26px) + 8px);
   bottom: calc(100dvh - var(--screen-h) + max(var(--foot-h), var(--log-h) + 2 * var(--pass-h) + 26px) + 8px);
 }
@@ -568,7 +603,7 @@
   .wide .wp-label-opp, .wide .center-phase-text { font-size: 1.333vh; }
   .wide :is(.center-phase-desc, .center-turn-label) { font-size: 1.25vh; }
   .wide .priority-timer { font-size: 1.167vh; }
-  .wide :is(.phase-step, .opp-counts, #btn-stop-auto) { font-size: 1.083vh; }
+  .wide :is(.phase-step, .opp-counts, .game-clock, #btn-stop-auto) { font-size: 1.083vh; }
   .wide .action-bar button { height: 3vh; font-size: 1.167vh !important; }
   .wide .zone-label { font-size: 1vh; }
   .wide .zone-row > .zone-label b { font-size: 1.5vh; }

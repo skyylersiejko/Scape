@@ -6,7 +6,7 @@
 // browser build and the rules must use the same limits: the production suites run
 // a default build on database.rules.json; the short-limits suites run a build with
 // VITE_FB_LIMITS=e2e on rules generated from the same object, E2E_LIMITS
-// (src/net/limits.ts: TEST_LIMITS with 6 s setup windows and a 5 s turnMs).
+// (src/net/limits.ts: TEST_LIMITS with 6 s setup windows and a turn clock of 4 s).
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import type { Browser, Page } from 'playwright-core';
@@ -308,6 +308,20 @@ export function pageModule<T>(page: Page, base: string, path: string, expression
   // A string, not a function: vitest rewrites import() inside functions of this file.
   return page.evaluate(`import(${JSON.stringify(`${base}${path}`)}).then((m) => ${expression})`) as Promise<T>;
 }
+
+/**
+ * The words about the player's time (src/ui/match/TimeNotice.ts) where they stand on the page of a match, as if they had
+ * to be read now: in a match that takes a while. When they come, and what they say: test/ui/time-notice.test.ts.
+ */
+export const stageTimeNotice = (page: Page, base: string, words: string): Promise<void> => pageModule(page, base, 'src/ui/match/TimeNotice.ts', `(() => {
+  const item = m.mountTimeNotice({ session: { state: () => null, viewerUid: '', serverNow: () => 0, phase: 'ended' } });
+  item.dispose(); // it says what it is given here, and stays
+  item.el.id = 'staged-time-notice';
+  const box = item.el.querySelector('.match-time-notice');
+  box.hidden = false;
+  box.textContent = ${JSON.stringify(words)};
+  document.querySelector('.match-chrome-top').append(item.el);
+})()`);
 
 /** The limits the page's build runs on (src/net/limits.ts). */
 export const pageLimits = (page: Page, base: string) => pageModule<Limits>(page, base, 'src/net/limits.ts', 'm.onlineLimits()');

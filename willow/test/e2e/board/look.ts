@@ -104,9 +104,9 @@ export function problems(asked: Asked): string[] {
   }
 
   // The stack, and a match's own items: a wrapper is as large as what is in it, so its parts are asked.
-  const items = dialog ? [] : [...all('.stack-popup'), ...all('.match-chrome').flatMap((c) => [...c.querySelectorAll<HTMLElement>('.matchchat-toggle, .matchchat-bubble, .auto-pass-chip, .auto-pass-hint, .auto-pass-notice, .match-notice, .match-window-notice, #match-stakes')])]
+  const items = dialog ? [] : [...all('.stack-popup'), ...all('.match-chrome').flatMap((c) => [...c.querySelectorAll<HTMLElement>('.matchchat-toggle, .matchchat-bubble, .auto-pass-chip, .auto-pass-hint, .auto-pass-notice, .match-notice, .match-time-notice, #match-stakes')])]
     .filter((el) => seen(el) && (el.textContent ?? '').trim() !== '');
-  const numbers = all('.opp-wp-circle, .opp-hand-cards, .my-wp-circle, .pile-count, .phase-indicator, .center-turn-label', game).filter(seen);
+  const numbers = all('.opp-wp-circle, .opp-hand-cards, .my-wp-circle, .pile-count, .phase-indicator, .center-turn-label, .game-clock', game).filter(seen);
   for (const i of items) {
     const r = box(i);
     if (!inside(r)) out.push(`${what(i)} is not whole in the window: ${px(r)}`);
@@ -114,6 +114,24 @@ export function problems(asked: Asked): string[] {
     for (const c of cards) if (meet(r, box(c))) out.push(`${what(i)} (${px(r)}) is on ${card(c)} (${px(box(c))})`);
     for (const b of buttons) if (!i.contains(b) && !b.contains(i) && meet(r, box(b))) out.push(`${what(i)} (${px(r)}) is on the button ${what(b)} (${px(box(b))})`);
     for (const j of items) if (items.indexOf(i) < items.indexOf(j) && !i.contains(j) && !j.contains(i) && meet(r, box(j))) out.push(`${what(i)} (${px(r)}) meets ${what(j)} (${px(box(j))})`);
+  }
+  // Both game clocks, on no card and no button; and the rope, while it burns: a blocker stands over it, or a tab, but it covers neither.
+  for (const t of all('.game-clock', game).filter(seen)) {
+    const r = box(t);
+    if (!inside(r)) out.push(`${what(t)} is not whole in the window: ${px(r)}`);
+    for (const c of cards) if (meet(r, box(c))) out.push(`${what(t)} (${px(r)}) is on ${card(c)} (${px(box(c))})`);
+    for (const b of buttons) if (meet(r, box(b))) out.push(`${what(t)} (${px(r)}) is on the button ${what(b)} (${px(box(b))})`);
+  }
+  for (const rope of all('#rope', game).filter(seen)) {
+    rope.style.pointerEvents = 'auto'; // it lets the pointer through: it takes it for this look
+    const r = box(rope);
+    for (const under of [...cards, ...buttons]) {
+      const o = box(under);
+      if (!meet(r, o)) continue;
+      const hit = document.elementFromPoint((Math.max(r.left, o.left) + Math.min(r.right, o.right)) / 2, (Math.max(r.top, o.top) + Math.min(r.bottom, o.bottom)) / 2);
+      if (hit && rope.contains(hit)) out.push(`the rope (${px(r)}) lies over ${cards.includes(under) ? card(under) : what(under)} (${px(o)})`);
+    }
+    rope.style.pointerEvents = '';
   }
 
   for (const el of all('*', root)) {

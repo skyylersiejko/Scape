@@ -140,7 +140,7 @@ const ACTION_WORDS: Readonly<Record<GameAction['t'], string>> = {
   discard: 'discards',
   discardThree: 'discards for a new card',
   concede: 'concedes',
-  claimTimeout: 'claims the opponent ran out of time',
+  claimTimeout: 'reports that time ran out',
   claimAbandon: 'claims the opponent left',
 };
 

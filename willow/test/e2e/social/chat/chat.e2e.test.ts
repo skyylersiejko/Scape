@@ -226,7 +226,7 @@ describe.skipIf(!suiteEnabled(PROJECT, 'production'))(`the chats in the browser 
       await hears(ann.page, `${gus.guest}: Good luck`);
       await toggle(gus.page);
       await pickAncients(ann, gus, ['nest_of_swarm', 'misty_isle']);
-      // The first two steps of a turn go by on their own. In the third the game waits for half a minute.
+      // The first two steps of a turn go by on their own. In the third the game waits for a minute.
       for (const { page } of [ann, gus]) await until('the first play phase', () => matchView(page), (now) => now.session === 'playing' && now.phase === 'play1', 30_000);
 
       // Words to the opponent are for premium members: Fern has none yet, so a lock stands where she would type,

@@ -60,6 +60,11 @@ export class BoardFx {
     this.play('refused');
   }
 
+  /** The player's rope begins to burn. */
+  rope(): void {
+    this.play('rope');
+  }
+
   /** The settings changed: what is switched off stops at once. */
   settingsChanged(): void {
     const { sound, motion } = fxSettings();

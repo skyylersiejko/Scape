@@ -339,10 +339,16 @@ icon('lock', 'For premium members.', () => outline(parse([
   '................', '.....eeeeee.....', '....ee....ee....', '....e......e....', '....e......e....', '..yyyyyyyyyyyy..',
   '..yuuyyyyyyyyY..', '..yuyyykkyyyyY..', '..yuyyykkyyyyY..', '..yyyyyykyyyyY..', '..yyyyyyyyyyyY..', '..YYYYYYYYYYYY..',
 ])));
-icon('timer', 'The clock.', () => outline(parse([
+icon('timer', 'The countdown; an extra time.', () => outline(parse([
   '................', '...nnnnnnnnnn...', '....iiiiiiii....', '....iOOOOOOi....', '.....iOOOOi.....', '......iOOi......',
   '.......ii.......', '......iiii......', '.....iiOiii.....', '....iiOOOiii....', '....iOOOOOOi....', '...nnnnnnnnnn...',
 ])));
+
+icon('clock', "A player's game clock.", () => {
+  const g = grid(); disc(g, 8, 8, 6.8, 'e'); disc(g, 8, 8, 5.2, 'c');
+  rect(g, 7, 4, 2, 5, 'q'); rect(g, 9, 7, 2, 2, 'q');
+  return outline(g);
+});
 
 // ── More moments of the game ───────────────────────────────────────────────
 icon('damage', 'Damage.', () => outline(parse([

@@ -6,7 +6,7 @@
 // around the board; why a match ended or could not be joined, with Back to Lobby; and what
 // leaving disposes at every stage. The items themselves: test/ui/match-status-*.test.ts.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { CLAIM_WHYS, LIMITS, SECRET_STORAGE_PREFIX, type ClaimWhy, type Outcome } from '../../src/net/contract';
+import { CLAIM_WHYS, LIMITS, PROTOCOL_VERSION, SECRET_STORAGE_PREFIX, type ClaimWhy, type Outcome } from '../../src/net/contract';
 import { onlineLimits } from '../../src/net/limits';
 import { OnlineMatchScreen, connectingText, endedText } from '../../src/screens/OnlineMatchScreen';
 import type { MatchChromeItem } from '../../src/screens/match/chrome';
@@ -60,6 +60,10 @@ const fakes = vi.hoisted(() => {
     state(): { currentTurn: string; phase: string } | null {
       return this.stateValue;
     }
+    metaValue: { v: number } | null = null;
+    meta(): { v: number } | null {
+      return this.metaValue;
+    }
     seq(): number {
       return this.seqValue;
     }
@@ -84,7 +88,7 @@ const fakes = vi.hoisted(() => {
 
   /** attachResilience's result: the test sets the abandon view and it notifies. */
   class FakeResilience {
-    private current = { turn: {}, abandon: PRESENT };
+    private current = { abandon: PRESENT };
     readonly listeners = new Set<() => void>();
     view() {
       return this.current;
@@ -94,7 +98,7 @@ const fakes = vi.hoisted(() => {
       return () => void this.listeners.delete(listener);
     }
     set(abandon: AbandonView): void {
-      this.current = { ...this.current, abandon };
+      this.current = { abandon };
       for (const listener of [...this.listeners]) listener();
     }
     dispose(): void {}
@@ -138,6 +142,8 @@ const fakes = vi.hoisted(() => {
     readyOptions: null as { attach?: (session: unknown) => unknown } | null,
     /** attachResilience() calls, with what each returned. */
     attached: [] as Array<{ session: unknown; options: unknown; resilience: FakeResilience }>,
+    /** What the screen tells the page's cover (net/budget.ts), as long as it is open. */
+    shown: null as (() => { live: boolean; board: boolean }) | null,
   };
   /** The fake server clock. */
   const NOW = 1_000_000;
@@ -162,6 +168,12 @@ vi.mock('../../src/match/online/resilience', () => ({
   },
 }));
 vi.mock('../../src/screens/GameScreen', () => ({ GameScreen: fakes.FakeGame }));
+vi.mock('../../src/net/budget', () => ({
+  showingMatch: (view: () => { live: boolean; board: boolean }) => {
+    fakes.state.shown = view;
+    return () => { fakes.state.shown = null; };
+  },
+}));
 
 const flush = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
 
@@ -220,6 +232,21 @@ describe('OnlineMatchScreen', () => {
     session.stateValue = { currentTurn: 'opp1', phase: 'replenish' };
     session.emit();
     expect(root.dataset).toMatchObject({ session: 'picking', seq: '-1', turn: 'opp1', phase: 'replenish' });
+  });
+
+  it('the page\'s cover leaves a running match alone, but not one that only a newer version can play', () => {
+    const { session, screen: opened } = open();
+    const live = (v: number | null) => {
+      session.metaValue = v === null ? null : { v };
+      return fakes.state.shown!().live;
+    };
+    expect(fakes.state.shown!()).toEqual({ live: true, board: false });
+    // One of an older version ends by itself (the void `version`).
+    expect([null, PROTOCOL_VERSION - 1, PROTOCOL_VERSION, PROTOCOL_VERSION + 1].map(live)).toEqual([true, true, true, false]);
+    session.phase = 'ended';
+    expect(live(PROTOCOL_VERSION)).toBe(false);
+    opened.destroy();
+    expect(fakes.state.shown).toBeNull();
   });
 
   it('the card backs: the opponent gets the one they may see, the board has the player\'s own and the opponent\'s', async () => {
@@ -330,7 +357,7 @@ describe('OnlineMatchScreen', () => {
     const away = { opponentOff: true, claimAt: fakes.NOW + 30_000, willClaim: true };
     resilience.set(away);
     expect(banner.hidden).toBe(false);
-    expect(banner.textContent).toBe('Guest-2042 left the match. You win in 30s unless they come back. Your turn clock still runs.');
+    expect(banner.textContent).toBe('Guest-2042 left the match. You win in 30s unless they come back.');
     resilience.set({ ...away, willClaim: false }); // e.g. this client went offline: no claim to count down to
     expect(banner.hidden).toBe(true);
     resilience.set(away);
@@ -451,7 +478,8 @@ describe('the match panel texts', () => {
     const table: Array<[ClaimWhy, string, string]> = [
       ['game', 'You win.', 'Your opponent wins.'],
       ['concede', 'You win: your opponent conceded.', 'Your opponent wins: you conceded.'],
-      ['afk', 'You win: your opponent let the turn clock run out 3 times in a row.', 'Your opponent wins: you let the turn clock run out 3 times in a row.'],
+      ['afk', 'You win: your opponent did not answer for 2:30 of playing time.', 'Your opponent wins: you did not answer for 2:30 of playing time.'],
+      ['time', 'You win: your opponent used up the 15:00 of their game clock.', 'Your opponent wins: you used up the 15:00 of your game clock.'],
       ['abandon', 'You win: your opponent was away for more than 1:30.', 'Your opponent wins: you were away for more than 1:30.'],
       ['noreveal', 'You win: your opponent did not finish connecting.', 'Your opponent wins: this device did not finish connecting.'],
       ['noancient', 'You win: your opponent did not choose an Ancient in time.', 'Your opponent wins: you did not choose an Ancient in time.'],

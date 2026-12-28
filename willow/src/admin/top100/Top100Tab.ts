@@ -34,7 +34,8 @@ export const DEFAULT_BAN_MS = 7 * 86_400_000;
 export const HOW: Readonly<Record<HistoryWhy, string>> = {
   game: 'played out',
   concede: 'conceded',
-  afk: 'timed out',
+  afk: 'stopped playing',
+  time: 'ran out of time',
   abandon: 'left the match',
   noreveal: 'setup not finished',
   noancient: 'no Ancient picked',

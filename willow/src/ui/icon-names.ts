@@ -36,6 +36,7 @@ export const ICON_NAMES = [
   'ranks',
   'lock',
   'timer',
+  'clock',
   'damage',
   'discard',
   'draw',

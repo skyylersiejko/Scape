@@ -66,7 +66,7 @@ describe('the connection is gone', () => {
     await wait(1_000);
     expect(covered()).toBe(true);
     expect(words(TITLE)).toBe('Reconnecting… 0:01');
-    expect(words(TEXT)).toBe("Your moves wait until you're back. After about 1:30 offline your opponent can claim the win.");
+    expect(words(TEXT)).toBe("Your moves wait until you're back. After about 1:30 offline, or sooner if your game clock runs out, your opponent can claim the win.");
     await wait(11_000);
     expect(words(TITLE)).toBe('Reconnecting… 0:12');
     session.emit(); // any other news does not start the count again

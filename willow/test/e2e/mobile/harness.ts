@@ -26,9 +26,11 @@
 // window.__mobileHarness: ready, the view, and the player's WP and Ancient as the state has them.
 import '../../../src/style.css';
 import { createInitialGameState, getPlayerState } from '../../../src/game/engine';
-import { computeDeadline, isStarted } from '../../../src/game/pending';
+import { computeDeadline } from '../../../src/game/clock';
+import { isStarted } from '../../../src/game/pending';
 import { applyAction } from '../../../src/game/reducer';
 import { LocalController } from '../../../src/match/LocalController';
+import { LIMITS, onlineGameConfig } from '../../../src/net/contract';
 import { GameScreen } from '../../../src/screens/GameScreen';
 import type { CardInstance, GameState } from '../../../src/types';
 import { WILLOW, FakeOnlineController, HUMAN, SEED, withPlayer } from '../../match/local/fakes';
@@ -63,7 +65,7 @@ function put(s: GameState, uid: string, cards: Array<[string, Zone]>): GameState
 
 /** Both Ancients chosen through the reducer (online or not), from a game made now. */
 function picked(p1: string, p2: string, mine: string, theirs: string, online: boolean): GameState {
-  let s = createInitialGameState(online ? 'harness-match' : 'local_game', p1, p2, { seed: SEED, now: Date.now() });
+  let s = createInitialGameState(online ? 'harness-match' : 'local_game', p1, p2, { seed: SEED, now: Date.now(), ...(online && { cfg: onlineGameConfig(LIMITS) }) });
   for (const [by, defId] of [[p1, mine], [p2, theirs]] as const) {
     const r = applyAction(s, by, { t: 'selectAncient', defId }, { now: Date.now(), online });
     if (!r.ok) throw new Error(`harness: ${r.reason}`);
@@ -111,7 +113,7 @@ function local(state: GameState): void {
 
 function online(state: GameState, noContest?: string): void {
   // The clock runs for whom the game waits for in the position as it was set.
-  if (isStarted(state)) state = { ...state, deadline: computeDeadline(state, { now: Date.now(), online: true }) };
+  if (isStarted(state)) state = { ...state, deadline: computeDeadline({ ...state, deadline: null }, { now: Date.now(), online: true }) };
   const ctl = new FakeOnlineController(state, ANN);
   harness.acts = () => ctl.acts.map(a => a.t);
   show(new GameScreen(() => {}, { controller: ctl, opponentName: 'Bo' }), () => ctl.state, ANN);

@@ -22,7 +22,7 @@ test/e2e/
   integrate/                online, two browsers: lobby to match through the app, with the card back that one of them made
   accounts/                 accounts in real browsers, with a second tab
   autopass/                 online, two browsers: auto-pass in whole matches
-  window/                   online, two browsers: a player who stalls, and the turn window
+  clock/                    online, two browsers: a player who stalls, one who has gone, and the time that both pages show
   social/chat/              online, two browsers: the lobby chat and the chat in a match
   social/friends/          online, two browsers: friends, requests, private messages and a block; what 20 friends cost to download
   social/mod/               online, two browsers and a staff one: E8 (a guest reports, a moderator mutes), staff in the lobby chat, the staff tabs
@@ -50,7 +50,7 @@ Run from `willow/`. On the shared Mac, put `nice -n 19` in front of each.
 | `npm run test:e2e:integrate` | Online, two browsers: lobby, matchmaking and the match route through the app, a card back that the other player sees (needs the emulators) |
 | `npm run test:e2e:accounts` | Accounts: making one, signing out and in, a second tab, a forgotten password (needs the emulators) |
 | `npm run test:e2e:autopass` | Online, two browsers: auto-pass in whole matches, its switch, the clicks it saves (needs the emulators) |
-| `npm run test:e2e:window` | Online, two browsers: a player who acts just before every deadline loses the rest of the turn (needs the emulators) |
+| `npm run test:e2e:clock` | Online, two browsers: moves that lead nowhere gain no time, so the turn goes by without the player who makes them; who never answers loses; the countdown, the rope and the game clocks on both pages against the server's times (needs the emulators) |
 | `npm run test:e2e:chat` | Online, two browsers: the lobby chat and the chat in a match (needs the emulators) |
 | `npm run test:e2e:ranked` | Ranked from the lobby: two accounts made in the app get one match, each screen with its own stakes; the panel checked and photographed at 1280x800 and 390x844 (needs the emulators) |
 | `npm run test:e2e:ranked-result` | Online, two browsers on the short e2e limits: a ranked concede confirmed with the apply, the achievements it unlocks and their notice, a cheat disputed with its record and counters, a sore loser outwaited until the apply; a win while the Saturday Cup is on: its points in the result, the badges, the table, and the crown once the cup is over (needs the emulators) |
@@ -121,7 +121,7 @@ own script:
 | `npm run test:e2e:integrate` | `integrate/` | `E2E_INTEGRATE_PROJECT` (`demo-scape-integrate`) | production (`VITE_FB_LIMITS` set empty) | 5342 |
 | `npm run test:e2e:accounts` | `accounts/` | `E2E_ACCOUNTS_PROJECT` (`demo-scape-accounts-e2e`) | production (`VITE_FB_LIMITS` set empty) | 5600 |
 | `npm run test:e2e:autopass` | `autopass/` | `E2E_AUTOPASS_PROJECT` (`demo-scape-autopass-e2e`) | production (`VITE_FB_LIMITS` set empty) | 5630 |
-| `npm run test:e2e:window` | `window/` | `E2E_WINDOW_PROJECT` (`demo-scape-e2e-window`) | `VITE_FB_LIMITS=e2e`: `E2E_LIMITS`, rules built from them | 5670 |
+| `npm run test:e2e:clock` | `clock/` | `E2E_CLOCK_PROJECT` (`demo-scape-e2e-clock`) | `VITE_FB_LIMITS=e2e`: `E2E_LIMITS`, rules built from them | 5670 |
 | `npm run test:e2e:chat` | `social/chat/` | `E2E_CHAT_PROJECT` (`demo-scape-chat-e2e`) | production (`VITE_FB_LIMITS` set empty) | 5610 |
 | `npm run test:e2e:ranked` | `ranked-queue/` | `E2E_RANKED_PROJECT` (`demo-scape-ranked-e2e`) | production (`VITE_FB_LIMITS` set empty) | 5650 |
 | `npm run test:e2e:ranked-result` | `ranked-result/` | `E2E_RANKED_RESULT_PROJECT` (`demo-scape-ranked-result-e2e`) | `e2e` (short limits) | 5660 |

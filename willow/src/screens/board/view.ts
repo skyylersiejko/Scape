@@ -15,6 +15,7 @@ import { recipeCard } from '../../ui/rulesLookup';
 import type { CardInstance, GamePhase, GameState, PendingKind, PlayerGameState } from '../../types';
 import { blocksOf } from './blockers';
 import { cardHtml, kindIcon, mouseHint, type CardLook } from './cards';
+import { countdownPlace, gameClockPlace, ropePlace } from './clocks';
 import { STEPS, phaseOf, type Seat } from './words';
 
 /** What the screen knows besides the game. */
@@ -169,8 +170,10 @@ export function boardView(gs: GameState, table: Table) {
     },
     theirHand: opp.hand.map(() =>
       `<div class="card-back"><div class="card-back-inner"><img src="${table.cardBacks.theirs}" alt="?" onerror="this.outerHTML='?'" /></div></div>`).join(''),
-    /** GameScreen.updateTimerDisplay alone writes into it: a clock may start after the board was drawn. */
-    clock: `<span id="priority-timer" class="priority-timer" hidden>${icon('timer')}<span class="priority-timer-text"></span></span>`,
+    /** The places for the time (clocks.ts writes into them): the countdown, and in an online game the rope and each player's game clock. */
+    clock: countdownPlace(),
+    rope: gs.clocks ? ropePlace() : '',
+    gameClock: { mine: gs.clocks ? gameClockPlace('mine') : '', theirs: gs.clocks ? gameClockPlace('theirs') : '' },
     actionBar: buttons.bar,
     /** Pass Priority, while the game waits for it: the wide board has it at the foot of the stack, the others in the bar. Empty: there is none. */
     pass: buttons.pass,

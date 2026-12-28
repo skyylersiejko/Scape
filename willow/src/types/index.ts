@@ -106,11 +106,13 @@ export interface GameState {
   started?: boolean;
   // Who must act next, and by when (server-offset ms).
   deadline?: GameDeadline | null;
+  // Online, once both Ancients are chosen: each player's clocks (game/clock.ts).
+  clocks?: Record<string, PlayerClock>;
   // A forced discard waiting on one player.
   pendingDiscard?: { uid: string; n: number } | null;
-  // Consecutive timeouts per uid (reset by any voluntary action).
+  // Consecutive timeouts per uid (reset by any voluntary action): one of the signs that a player has gone (match/autoPassSetting.ts).
   timeouts?: Record<string, number>;
-  // Why the game ended (e.g. 'life', 'concede', 'afk', 'abandon').
+  // Why the game ended (e.g. 'life', 'concede', 'time', 'afk', 'abandon').
   endReason?: string;
   // Set when a game ends with no result (e.g. pregame timeout, desync).
   aborted?: { why: string } | null;
@@ -134,26 +136,55 @@ export type PendingKind =
 export interface GameDeadline {
   actors: string[];
   kind: PendingKind;
-  /** The earlier of "since + the kind's timer" and, with a turn window, its shown end. */
+  /** With clocks (online): when the turn clock with its extra time runs out, or the game clock if that comes first. */
   at: number;
-  /** With a turn window only: when this wait began (the last action's time). */
+  /** With clocks only: when this wait began (the last move's time), and since when the turn clock runs. */
   since?: number;
-  /** With a turn window only: when the game began to wait for this player. */
-  windowAt?: number;
-  /**
-   * With a turn window only: true once this player has acted in it (a claimed timeout
-   * is no act), absent before. False never leaves the reducer (pending.ts, timedOut).
-   */
-  acted?: boolean;
+  from?: number;
 }
 
+/** The clocks of an online game (game/clock.ts), in milliseconds where nothing else is said. */
+export interface ClockConfig {
+  /** From the moment the game asks a player until their turn clock runs. */
+  delayMs: number;
+  /** The turn clock in one's own turn, and in the other player's. */
+  turnMs: number;
+  answerMs: number;
+  /** The end of a turn clock that shows as the rope. */
+  ropeMs: number;
+  /** One extra time, how many are kept at most, and how many turns without the rope earn one. */
+  extraMs: number;
+  extraMax: number;
+  quickTurns: number;
+  /** What one second of added time is (ADDED): a second, shorter in tests. */
+  addedMs: number;
+  /** Asked for this long without an answer of their own, a player has gone. */
+  idleMs: number;
+  /** The game clock. */
+  gameMs: number;
+}
+
+/** One player's clocks as their last wait left them. */
+export interface PlayerClock {
+  /** The turn clock: what is used of it in this turn, and how long it is with the time added. */
+  used: number;
+  length: number;
+  /** In this turn of theirs the rope has shown. */
+  rope: boolean;
+  /** Turns of theirs without the rope since the last extra time, and the extra times they have. */
+  quick: number;
+  extra: number;
+  /** Used of the game clock. */
+  game: number;
+  /** How long they were asked since they last answered by themselves. */
+  idle: number;
+}
+
+/** What both peers of an online game must share. */
 export interface GameConfig {
-  afkLimit: number;
-  timers: { priority: number; blocks: number; pregame: number };
-  /** Online only, both or neither: how long a player may keep the turn (CONTRACT.md §6.8). Absent: no window. */
-  windowMs?: number;
-  /** The window as the players see it: windowMs less the rules' grace. */
-  windowShownMs?: number;
+  /** The time for the choice of the Ancients. */
+  pregameMs: number;
+  clock: ClockConfig;
 }
 
 export interface PlayerGameState {

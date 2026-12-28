@@ -8,8 +8,8 @@ import { launchChrome } from '../lib/browser.ts';
 import type { AllowRule } from '../lib/console.ts';
 
 import {
-  DB_HOST, Namespace, assertConsole, atRest, lobbyPhase, matchRoute, matchView, openLobby, pageModule, press, projectFromEnv, reopen,
-  sleep, startMatch, suiteEnabled, text, until, views, withPlayers, type Player,
+  DB_HOST, Namespace, assertConsole, atRest, lobbyPhase, matchRoute, matchView, openLobby, press, projectFromEnv, reopen,
+  sleep, stageTimeNotice, startMatch, suiteEnabled, text, until, views, withPlayers, type Player,
 } from '../mp/harness.ts';
 
 /**
@@ -22,8 +22,8 @@ import {
  * 2. The same player opens the game in a second tab: it asks first, then takes the match over,
  *    and the opponent never sees the player go, neither on the screen nor in the database.
  * 3. After a restart the start screen says that a match is waiting, and leads back to it. On an
- *    iPhone the match says once why Scape has to stay open. (And a picture of the turn window's
- *    notice in its place.)
+ *    iPhone the match says once why Scape has to stay open. (And a picture of the notice
+ *    about the player's time in its place.)
  * 4. The lobby says when the servers are out of reach, when its place on them was given back
  *    because nobody was there, and when the page is too old for them.
  * 5. A player who searches in one tab takes over in another, on the lobby or on the leaderboard:
@@ -196,7 +196,7 @@ describe.skipIf(!suiteEnabled(PROJECT, 'production'))(`reconnecting in real brow
   it('10 s offline in a match: covered at once, told how long and what it means, and free again with what was missed', () =>
     withPlayers(browser!, 'reconnect-offline', ['alice', 'bob'], async (alice, bob) => {
       await prepare(alice, bob);
-      await startMatch(ns, alice, bob, url, LIMITS);
+      const { mid } = await startMatch(ns, alice, bob, url, LIMITS);
       await bob.page.evaluate(WATCH_AWAY);
 
       await alice.ctx.context.setOffline(true); // Network.emulateNetworkConditions({offline: true}) for her pages
@@ -204,11 +204,12 @@ describe.skipIf(!suiteEnabled(PROJECT, 'production'))(`reconnecting in real brow
       await until('the cover', () => shown(alice.page, '#match-offline'), Boolean, 5_000);
       expect(Date.now() - wentAt).toBeLessThan(2_500);
       expect(await text(alice.page, '#match-offline strong')).toMatch(/^Reconnecting… 0:0[123]$/);
-      expect(await text(alice.page, '#match-offline p')).toBe("Your moves wait until you're back. After about 1:30 offline your opponent can claim the win.");
+      expect(await text(alice.page, '#match-offline p')).toBe("Your moves wait until you're back. After about 1:30 offline, or sooner if your game clock runs out, your opponent can claim the win.");
       expect(await shown(alice.page, '#btn-offline-lobby')).toBe(false);
       await shots(alice.page, 'match-offline');
       await until('bob to read that she has gone', () => shown(bob.page, '#match-opponent-away'), Boolean, 10_000);
-      expect(await text(bob.page, '#match-opponent-away')).toMatch(new RegExp(`^${alice.guest} left the match\\. You win in \\d+s unless they come back\\. Your turn clock still runs\\.$`));
+      const clock = (await ns.rest(`matches/${mid}/head/toAct`)) === bob.uid ? ' Your turn clock still runs\\.' : '';
+      expect(await text(bob.page, '#match-opponent-away')).toMatch(new RegExp(`^${alice.guest} left the match\\. You win in \\d+s unless they come back\\.${clock}$`));
       await shots(bob.page, 'opponent-away');
 
       await sleep(wentAt + 10_300 - Date.now());
@@ -313,15 +314,11 @@ describe.skipIf(!suiteEnabled(PROJECT, 'production'))(`reconnecting in real brow
       await sleep(1_000);
       expect(await shown(page, '#match-ios-note')).toBe(false); // read once on this device
 
-      // The turn window's notice where it stands, beside the auto-pass switch. In a match it comes
-      // once the game has waited 2:15 for one player, so here it is the item itself, told that the window is ending.
-      await pageModule(page, new URL(url).pathname, 'src/ui/match/TurnWindowNotice.ts', `(() => {
-        const item = m.mountTurnWindowNotice({ session: { limits: { windowMs: 180000 } }, resilience: { view: () => ({ turn: { mine: true, byWindow: true } }) } });
-        document.querySelector('.match-chrome-top').append(item.el);
-        item.update();
-      })()`);
-      expect(await text(page, '.match-chrome-top .match-window-notice:not([hidden])')).toBe("The game has waited for you for almost 3 minutes.");
-      await shots(page, 'turn-window-notice');
+      // The words about the player's time where they stand, beside the auto-pass switch.
+      const words = 'Your time is up: the game passes for you until you get more time or the turn ends.';
+      await stageTimeNotice(page, new URL(url).pathname, words);
+      expect(await text(page, '.match-chrome-top .match-time-notice:not([hidden])')).toBe(words);
+      await shots(page, 'time-notice');
       assertConsole([...alice.captures, ...bob.captures]);
     }));
 

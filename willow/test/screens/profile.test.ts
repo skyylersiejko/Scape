@@ -225,7 +225,8 @@ describe('every way a game can end has its sentence', () => {
     expect(HISTORY_WHYS.map((why) => [why, reasonText(why, true), reasonText(why, false)])).toEqual([
       ['game', 'Played to the end', 'Played to the end'],
       ['concede', 'Opponent conceded', 'Conceded'],
-      ['afk', 'Opponent ran out of time', 'Ran out of time'],
+      ['afk', 'Opponent stopped playing', 'Stopped playing'],
+      ['time', 'Opponent ran out of time', 'Ran out of time'],
       ['abandon', 'Opponent left the match', 'Left the match'],
       ['noreveal', "Opponent didn't finish connecting", "Didn't finish connecting"],
       ['noancient', "Opponent didn't pick an Ancient in time", "Didn't pick an Ancient in time"],
