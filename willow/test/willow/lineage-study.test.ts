@@ -88,7 +88,7 @@ describe('the study of a game', () => {
     const first = studyAll(input, still);
     expect(first.cut).toBe(false);
     expect(studyAll(input, still)).toEqual(first);
-  });
+  }, 20_000); // two whole studies: about 3 s on an idle machine
 
   it('where the player did as she would have, nothing is compared and nothing learned', () => {
     const { tape } = game(2, willowsMoves);
