@@ -7,6 +7,8 @@ import type { Volume } from './settings';
 /** At most so many voices at a time, those included that are still to come: more only sum up to a crackle. */
 export const MOST_VOICES = 8;
 const REST_MS = 4000;
+/** What a browser holds back for longer (Safari does, until the next press) is dropped: it would sound at the wrong moment. */
+const LATE_MS = 500;
 const LOUDNESS: Readonly<Record<Volume, number>> = { 1: 0.05, 2: 0.12, 3: 0.24, 4: 0.42 };
 
 /** Noise as the old consoles made it: a shift register of 15 bits. The same every time. */
@@ -52,10 +54,9 @@ export class Synth {
     }
   }
 
-  /** Quiet at once, until the next sound: what was still to come doesn't come any more. */
+  /** Quiet at once, until the next sound. */
   hush(): void {
-    for (const { stop } of this.voices) stop();
-    this.voices = [];
+    this.drop();
     if (this.rest !== null) clearTimeout(this.rest);
     this.rest = null;
     if (this.ctx?.state === 'running') this.ctx.suspend().catch(() => {});
@@ -68,10 +69,19 @@ export class Synth {
     this.grain = null;
   }
 
+  /** What was still to come doesn't come any more. */
+  private drop(): void {
+    for (const { stop } of this.voices) stop();
+    this.voices = [];
+  }
+
   private resume(): void {
     if (!this.ctx) return;
     // Not only 'suspended': on an iPhone a call or the locked screen leaves it 'interrupted'.
-    if (this.ctx.state !== 'running' && this.ctx.state !== 'closed') this.ctx.resume().catch(() => {});
+    if (this.ctx.state !== 'running' && this.ctx.state !== 'closed') {
+      this.ctx.resume().catch(() => {});
+      setTimeout(() => { if (this.ctx?.state !== 'running') this.drop(); }, LATE_MS);
+    }
     if (this.rest !== null) clearTimeout(this.rest);
     this.rest = setTimeout(() => this.hush(), REST_MS);
   }

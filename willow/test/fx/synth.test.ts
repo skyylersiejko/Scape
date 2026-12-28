@@ -78,6 +78,23 @@ describe('with a context', () => {
     expect(started).toHaveLength(SOUNDS.win.length + SOUNDS.ritual.length);
   });
 
+  it('what the browser holds back until the next press doesn\'t come with that press', async () => {
+    const { synth, started, stop, ctx } = awake();
+    ctx.state = 'suspended';
+    ctx.resume.mockImplementation(async () => {});
+    synth.play('opening', 2);
+    expect(started).toHaveLength(SOUNDS.opening.length);
+    stop.mockClear();
+    await vi.advanceTimersByTimeAsync(600);
+    expect(stop, 'each of them called off').toHaveBeenCalledTimes(SOUNDS.opening.length);
+    // One that has only rested is there again in a moment, and plays on.
+    ctx.resume.mockImplementation(async () => { ctx.state = 'running'; });
+    synth.play('win', 2);
+    stop.mockClear();
+    await vi.advanceTimersByTimeAsync(600);
+    expect(stop).not.toHaveBeenCalled();
+  });
+
   it('wakes again after a call or a locked iPhone', () => {
     const { synth, ctx } = awake();
     ctx.state = 'interrupted';
