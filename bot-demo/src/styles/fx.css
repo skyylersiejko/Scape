@@ -1,0 +1,18 @@
+/* The animations of the board (fx/motion.ts): a layer over the board and its windows that takes no click. */
+.fx-layer { position: fixed; inset: 0; z-index: 1100; overflow: hidden; pointer-events: none; contain: strict; }
+.fx-layer > * { position: absolute; left: 0; top: 0; will-change: transform, opacity; }
+.fx-layer > .is-late { opacity: 0; }
+.fx-card { width: 72px; height: 102px; overflow: hidden; background: var(--bg2); outline: 2px solid #000; box-shadow: 4px 4px 0 rgba(0, 0, 0, .5); }
+/* The card in the middle of its picture, without the picture's margin (style.css, .card-image img). */
+.fx-card > img { position: absolute; left: calc(-100% * 88 / 328); top: calc(-100% * 24 / 464); width: calc(100% * 512 / 328); height: calc(100% * 512 / 464); max-width: none; image-rendering: pixelated; }
+.fx-card > img.is-back { inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.fx-number { font: 20px/1 'Press Start 2P', monospace; text-shadow: 2px 0 #000, -2px 0 #000, 0 2px #000, 0 -2px #000, 3px 3px 0 #000; }
+.fx-number.is-loss { color: #ff6b6b; }
+.fx-number.is-gain { color: #6dff8a; }
+.fx-spark { width: 56px; height: 56px; background: #fff3b0; clip-path: polygon(50% 0, 60% 38%, 100% 50%, 60% 62%, 50% 100%, 40% 62%, 0 50%, 40% 38%); }
+.fx-ring { box-shadow: 0 0 0 3px var(--gold), 0 0 24px var(--gold); }
+.fx-layer > .fx-flash { inset: 0; width: 100%; height: 100%; box-shadow: inset 0 0 90px var(--gold); }
+
+/* "Animations: Off": what pulses on the board stands still, lit. */
+.game-screen.is-still *, .game-screen.is-still *::before, .game-screen.is-still *::after { animation: none !important; transition: none !important; }
+.game-screen.is-still :is(.pulse-anim, .ritual-lit, .ritual-zone-popup-forming)::after { opacity: 1; }
