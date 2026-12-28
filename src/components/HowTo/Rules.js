@@ -1,6 +1,6 @@
 import CardInfo from  '../../CardData';
 import Scape_Back from '../../res/scape_back_logo.png'
-// The rule book, word for word: one file that the game's Rules tab reads too (bot-demo/src/ui/rulesLookup.ts).
+// The rule book, word for word: one file that the game's Rules tab reads too (willow/src/ui/rulesLookup.ts).
 import rulebook from '../../rulebook.json';
 
 
@@ -60,7 +60,7 @@ export const PROXY_IMAGES = [
 ];
 
 /** The game's words and what they stand for in other card games: How to play's terminology, and the kit's rule book's
- *  (bot-demo/tools/kit). */
+ *  (willow/tools/kit). */
 export const TERMS = [
   ["Exhaust", "Tap"],
   ["Harvested", "Sac or use"],

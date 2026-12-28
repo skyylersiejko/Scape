@@ -4,10 +4,10 @@ Part of protocol version 2. Written Thu 17 Dec 2026 by the `social-contract` age
 
 | | |
 |---|---|
-| Code | `bot-demo/src/net/social-contract.ts` (paths, ring sizes, vocabularies, value shapes, update builders) |
-| Tests | `bot-demo/test/contract/social-contract.test.ts` (behaviour), `bot-demo/test/contract/social-doc-sync.test.ts` (keeps the machine-readable tables below equal to the code) |
-| Rules | `bot-demo/tools/rules/lib/{social,chat,mod}.mjs`, generated into `database.rules.json`; the shared macros are in `lib/expr.mjs` |
-| Rules evidence | The Phase 1 rules spike, `bot-demo/tools/rules/spike-p1/VERDICT-P1.md` ("VERDICT-P1"), items A4, A8, A10, A12, A13, B1 and B4 (§10) |
+| Code | `willow/src/net/social-contract.ts` (paths, ring sizes, vocabularies, value shapes, update builders) |
+| Tests | `willow/test/contract/social-contract.test.ts` (behaviour), `willow/test/contract/social-doc-sync.test.ts` (keeps the machine-readable tables below equal to the code) |
+| Rules | `willow/tools/rules/lib/{social,chat,mod}.mjs`, generated into `database.rules.json`; the shared macros are in `lib/expr.mjs` |
+| Rules evidence | The Phase 1 rules spike, `willow/tools/rules/spike-p1/VERDICT-P1.md` ("VERDICT-P1"), items A4, A8, A10, A12, A13, B1 and B4 (§10) |
 | Companion | `docs/multiplayer/CONTRACT.md` holds accounts, ranked play, matches, disputes (`mod/disputes`) and `/config`. Its §1 (how the rules language behaves) and §2 (uids, match ids, usernames) apply here too, and so do its words **root** (the database before the update) and **NR** (the database after the whole update). |
 | Precedence | For the paths below this document wins over the plan's drafts. Change it together with the code (§9). |
 
@@ -94,7 +94,7 @@ Ring sizes and query caps build slot keys and read rules, so they are compiled i
 | `REQUEST_MAX_AGE_MS` | 2592000000 | 2592000000 | ms | clients | Friend requests older than this (30 days) are hidden, and the recipient's client deletes them. |
 <!-- social-constants:end -->
 
-The tunable limits live in `/config`. Their values, for production and for tests, are in the `/config` seed of `contract` (`bot-demo/tools/config/`), which is the only place that holds them. `FEATURE_LIMITS` says which limits each feature needs, for the rules and for the client; a test compares it with what the rules read. The keys this area reads:
+The tunable limits live in `/config`. Their values, for production and for tests, are in the `/config` seed of `contract` (`willow/tools/config/`), which is the only place that holds them. `FEATURE_LIMITS` says which limits each feature needs, for the rules and for the client; a test compares it with what the rules read. The keys this area reads:
 
 <!-- social-config:begin -->
 | Key below `/config` | What it limits |
@@ -562,7 +562,7 @@ Answers of the rules spike (VERDICT-P1, database emulator v4.11.2) that this con
 | A log entry needs its act, with equal values and no other field (§4.10) | Staff can log a mute that never happened, or with another reason. |
 | `$lo < $hi` in `dm/{lo}/{hi}` (§4.5) | A modified client can open a second thread that nobody reads. |
 
-Together they cost about 8 KB of rules. The permanent tests are the rules agent's (`bot-demo/test/rules/social-*.test.ts`).
+Together they cost about 8 KB of rules. The permanent tests are the rules agent's (`willow/test/rules/social-*.test.ts`).
 
 ## 11. Changelog
 

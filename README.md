@@ -5,8 +5,8 @@ Scape is a digital card game. This repository holds three parts that ship togeth
 | Part | Where | Tech |
 |---|---|---|
 | Website | `src/`, `public/` | Create React App 3 (React 16) |
-| Browser game | `bot-demo/` (served at `/bot-demo/`) | Vite 7, TypeScript |
-| Desktop app | `bot-demo/electron/` | Electron 45, electron-builder |
+| Browser game | `willow/` (served at `/willow/`) | Vite 7, TypeScript |
+| Desktop app | `willow/electron/` | Electron 45, electron-builder |
 
 Live site: https://scape-fc6ca.web.app (Firebase Hosting, project `scape-fc6ca`).
 
@@ -18,19 +18,19 @@ Live site: https://scape-fc6ca.web.app (Firebase Hosting, project `scape-fc6ca`)
     npm run setup
 
 ## Run locally
-- Game: `cd bot-demo && npm run dev -- --strictPort`, then open http://localhost:5173/bot-demo/
-- Website: run `npm run bot-demo:build` once (the site serves the built game from `public/bot-demo/`), then `npm start` and open http://localhost:3000/. From a script or agent use `CI=true BROWSER=none npm start`.
-- Desktop app on the dev server: keep the game dev server running, then `cd bot-demo && npm run electron:dev`. It loads http://localhost:5173/bot-demo/, which is why the game server uses `--strictPort`.
-- Desktop app from the production bundle: `cd bot-demo && npm run electron:preview`
+- Game: `cd willow && npm run dev -- --strictPort`, then open http://localhost:5173/willow/
+- Website: run `npm run willow:build` once (the site serves the built game from `public/willow/`), then `npm start` and open http://localhost:3000/. From a script or agent use `CI=true BROWSER=none npm start`.
+- Desktop app on the dev server: keep the game dev server running, then `cd willow && npm run electron:dev`. It loads http://localhost:5173/willow/, which is why the game server uses `--strictPort`.
+- Desktop app from the production bundle: `cd willow && npm run electron:preview`
 
 ## Build
     npm run build:all
-Builds the game into `public/bot-demo/`, then the website into `build/`. Build output is not committed. The website's webpack file names include content hashes that depend on the folder the build runs in, so builds from different folders produce the same code under different file names.
+Builds the game into `public/willow/`, then the website into `build/`. Build output is not committed. The website's webpack file names include content hashes that depend on the folder the build runs in, so builds from different folders produce the same code under different file names.
 
 If `CI` is set (for example in GitHub Actions), run `env -u CI npm run build:all`: Create React App 3 turns the website's existing lint warnings into errors when `CI` is set.
 
 ## Deploy the website (owner only)
-`env -u CI npx --yes firebase-tools@15.38.0 deploy --only hosting --project scape-fc6ca` runs `npm run build:live` first (`predeploy` in `firebase.json`): the game with the live project's settings, then the website. `./release.sh <x.y.z> --notes <file> --deploy` does the same after a release. The settings are in `bot-demo/.env.live.local` on the release Mac, a file that git ignores (`VITE_FB_MODE=live`, `VITE_FB_PROJECT_ID=scape-fc6ca`, `VITE_FB_API_KEY`, `VITE_FB_AUTH_DOMAIN`, `VITE_FB_DATABASE_URL`, `VITE_FB_APP_ID`, from the project's web app in the Firebase console); without it a live build stops before it starts (`bot-demo/tools/live.ts`). Every other build names no real project and goes online, if at all, only against the emulators.
+`env -u CI npx --yes firebase-tools@15.38.0 deploy --only hosting --project scape-fc6ca` runs `npm run build:live` first (`predeploy` in `firebase.json`): the game with the live project's settings, then the website. `./release.sh <x.y.z> --notes <file> --deploy` does the same after a release. The settings are in `willow/.env.live.local` on the release Mac, a file that git ignores (`VITE_FB_MODE=live`, `VITE_FB_PROJECT_ID=scape-fc6ca`, `VITE_FB_API_KEY`, `VITE_FB_AUTH_DOMAIN`, `VITE_FB_DATABASE_URL`, `VITE_FB_APP_ID`, from the project's web app in the Firebase console); without it a live build stops before it starts (`willow/tools/live.ts`). Every other build names no real project and goes online, if at all, only against the emulators.
 
 **Never run a bare `firebase deploy`.** `firebase.json` also has a `database` block (`database.rules.json`, the multiplayer rules), so a deploy without `--only hosting` would replace the production database rules. Those rules go live only at launch, as a separate step the owner approves.
 
@@ -40,7 +40,7 @@ If `CI` is set (for example in GitHub Actions), run `env -u CI npm run build:all
 Keep the notes file outside the checkout: an untracked file inside it fails the script's clean-tree check. If a step fails, the script prints the commands that undo or finish the release. See the header of `release.sh`. New installers are published at https://github.com/skyylersiejko/Scape/releases. Installers up to v1.3.1 stay at https://github.com/skyylersiejko/scape_simple/releases, and the site links there until the first release from this repository.
 
 ## Tests
-From `bot-demo/`:
+From `willow/`:
 
 | Command | What it runs |
 |---|---|
@@ -49,10 +49,10 @@ From `bot-demo/`:
 | `npm run golden:check` | A whole game against Willow in Chrome, compared with the recorded one |
 | `npm run rules:check` | Whether `database.rules.json` is what its generator makes |
 
-The suites in real browsers and those on the emulators are described in `bot-demo/test/e2e/README.md` and `bot-demo/tools/rules/README.md`.
+The suites in real browsers and those on the emulators are described in `willow/test/e2e/README.md` and `willow/tools/rules/README.md`.
 
 ## Multiplayer operations (owner)
-The owner's manual is `docs/multiplayer/OPERATIONS.md`: the weekly check, pruning, the switches, the disputes. From `bot-demo/`:
+The owner's manual is `docs/multiplayer/OPERATIONS.md`: the weekly check, pruning, the switches, the disputes. From `willow/`:
 
 | Command | What it does |
 |---|---|

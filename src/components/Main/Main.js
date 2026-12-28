@@ -6,7 +6,7 @@ import "./Main.css";
 import Logo from "../../res/Scape_logo.png";
 import Mark from "../../res/Scape_logo_noText.png";
 import Dusk from "../Dusk/Dusk";
-import BotDemoPromo from "../BotDemoPromo/BotDemoPromo";
+import PlayPromo from "../PlayPromo/PlayPromo";
 import About from "../About/About";
 import Shots from "../Shots/Shots";
 import HowTo from "../HowTo/HowTo";
@@ -88,7 +88,7 @@ function Main() {
           <p className={"Hero_Tagline Starless"}>
             A new card game; Scape brings all the best aspects of interaction within current TCG(s), but with a set-deck and more complex actions.
           </p>
-          <BotDemoPromo version={VERSION} />
+          <PlayPromo version={VERSION} />
         </div>
       </header>
       <main className={"wrap"}>

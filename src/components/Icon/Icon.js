@@ -1,5 +1,5 @@
 // The game's pixel icons that this site shows, by name. Their files in res/icons are made by the game's icon tool
-// (bot-demo/tools/icons, `npm run icons` there), from the one source the game's own icons come from.
+// (willow/tools/icons, `npm run icons` there), from the one source the game's own icons come from.
 import React from "react";
 import ancient from "../../res/icons/ancient.svg";
 import arrow from "../../res/icons/arrow.svg";

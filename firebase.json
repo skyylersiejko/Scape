@@ -13,21 +13,25 @@
         "headers": [{ "key": "Cache-Control", "value": "public, max-age=31536000, immutable" }]
       },
       {
-        "source": "/bot-demo/assets/**",
+        "source": "/willow/assets/**",
         "headers": [{ "key": "Cache-Control", "value": "public, max-age=31536000, immutable" }]
       },
       {
-        "source": "/bot-demo/@(arena|cards|fonts)/**",
+        "source": "/willow/@(arena|cards|fonts)/**",
         "headers": [{ "key": "Cache-Control", "value": "public, max-age=604800" }]
       },
       {
-        "regex": "^/(bot-demo/)?(index\\.html)?$",
+        "regex": "^/(willow/)?(index\\.html)?$",
         "headers": [{ "key": "Cache-Control", "value": "no-cache" }]
       }
     ],
+    "redirects": [
+      { "source": "/bot-demo", "destination": "/willow/", "type": 301 },
+      { "source": "/bot-demo/:rest*", "destination": "/willow/:rest", "type": 301 }
+    ],
     "rewrites": [
       {
-        "source": "!/@(bot-demo|static)/**",
+        "source": "!/@(willow|static)/**",
         "destination": "/index.html"
       }
     ]
