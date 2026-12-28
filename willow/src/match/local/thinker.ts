@@ -128,17 +128,20 @@ export class Thinker {
     const next = (): void => {
       this.slice = null;
       const end = this.now() + SLICE_MS;
-      try {
-        do {
+      do {
+        let moves = this.thought?.best ?? own;
+        let done = true;
+        try {
           const step = run.next();
-          this.hear(step.value, step.done === true);
-          if (step.done) return;
-        } while (this.now() < end);
-      } catch (error) {
-        console.warn('Willow:', error);
-        this.hear(this.thought?.best ?? own, true);
-        return;
-      }
+          moves = step.value;
+          done = step.done === true;
+        } catch (error) {
+          console.warn('Willow:', error);
+        }
+        // Out here: what goes wrong in the move that follows is no failure of the thought.
+        this.hear(moves, done);
+        if (done) return;
+      } while (this.now() < end);
       this.slice = setTimeout(next, 0);
     };
     this.slice = setTimeout(next, 0);

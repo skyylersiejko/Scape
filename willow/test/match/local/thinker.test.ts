@@ -98,9 +98,9 @@ describe('where she thinks', () => {
 
 describe("her driver, while she thinks", () => {
   /** The game at S with a strong Willow. */
-  function open(level: 'strong' | 'normal' | null = 'strong') {
+  function open(level: 'strong' | 'normal' | null = 'strong', state = S) {
     vi.stubGlobal('Worker', FakeWorker);
-    const ctl = new LocalController(S, HUMAN, { now: () => Date.now(), ...(level && { level }) });
+    const ctl = new LocalController(state, HUMAN, { now: () => Date.now(), ...(level && { level }) });
     const made: Array<{ action: GameAction; at: number }> = [];
     ctl.subscribe(({ move }) => { if (move?.by === WILLOW) made.push({ action: move.action, at: Date.now() - T }); });
     const driver = ctl.startWillow(new GameClock());
@@ -160,6 +160,16 @@ describe("her driver, while she thinks", () => {
     driver.resume();
     await vi.advanceTimersByTimeAsync(3000);
     expect(made[0].action).toEqual(OTHER[0]);
+  });
+
+  it('keeps her worker through a move of several parts, and thinks once it is made', async () => {
+    let attack: GameState | null = null;
+    game(5, willowsMoves, undefined, (s, uid) => { if (!attack && uid === WILLOW && willowsMoves(s, uid).length > 1) attack = s; });
+    const { made } = open('strong', attack!);
+    last().say(willowsMoves(attack!, WILLOW), true);
+    await vi.advanceTimersByTimeAsync(1200);
+    expect(made.length).toBeGreaterThan(1);
+    expect(FakeWorker.all.length).toBe(1);
   });
 
   it('leaving the game ends the worker and every timer', () => {

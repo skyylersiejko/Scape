@@ -66,6 +66,8 @@ export class WillowDriver {
 
   private readonly lessons: WillowLessons | undefined;
   private readonly thinkerNow: () => Thinker | null;
+  /** She is making the moves she decided on: what lies between them is nothing to think about. */
+  private moving = false;
   /** The one she used last. */
   private thinker: Thinker | null = null;
   /** What she thinks about, since when, and what she would do by herself. */
@@ -162,11 +164,18 @@ export class WillowDriver {
       this.timer = this.clock.later(() => this.move(), more);
       return;
     }
-    for (const action of this.decide()) {
-      if (!getPending(this.ctl.state)?.actors.includes(WILLOW_UID) || !this.ctl.actNow(action, WILLOW_UID).ok) break;
+    const moves = this.decide();
+    this.moving = true;
+    try {
+      for (const action of moves) {
+        if (!getPending(this.ctl.state)?.actors.includes(WILLOW_UID) || !this.ctl.actNow(action, WILLOW_UID).ok) break;
+      }
+      // Nothing she wanted was allowed, or she broke off in an error: the rules' own default, so that the game goes on.
+      if (this.ctl.state === state) this.ctl.actNow({ t: 'claimTimeout' }, WILLOW_UID);
+    } finally {
+      this.moving = false;
     }
-    // Nothing she wanted was allowed, or she broke off in an error: the rules' own default, so that the game goes on.
-    if (this.ctl.state === state) this.ctl.actNow({ t: 'claimTimeout' }, WILLOW_UID);
+    if (this.wait) this.think(getPending(this.ctl.state));
   }
 
   private decide(): readonly GameAction[] {
@@ -192,6 +201,7 @@ export class WillowDriver {
 
   /** The game waits for her: she begins to think at once, in the time that she would let go by anyway. */
   private think(pending: Pending | null): void {
+    if (this.moving) return;
     this.thinking = null;
     this.thinker?.stop();
     this.thinker = this.thinkerNow();
