@@ -1,6 +1,7 @@
 // C13: the real package, made by electron-builder from the stage with the project's own build
-// settings (package.json, "build"), as a folder instead of a disk image. No download: Electron
-// comes from node_modules, and the builder runs without any network.
+// settings (package.json, "build"), as the archive that the app's updates are made of and without
+// the disk image. No download: Electron comes from node_modules, and the builder runs without any
+// network.
 import { execFileSync } from 'node:child_process';
 import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -23,13 +24,14 @@ export function builderConfig(build, { out, electronDist, electronVersion }) {
     electronDist,
     electronVersion,
     npmRebuild: false,
-    mac: { ...build.mac, target: ['dir'], identity: null },
+    mac: { ...build.mac, target: ['zip'], identity: null },
   };
 }
 
 /**
- * Makes the package. Resolves to { ok: true, bundle, executable, resources, megabytes } or
- * { ok: false, reason }.
+ * Makes the package. Resolves to { ok: true, bundle, executable, resources, megabytes, feed, wanted } or
+ * { ok: false, reason }. `feed` is where this app looks for new versions, line by line, and `wanted`
+ * what the settings say.
  */
 export function buildPackage() {
   if (process.platform !== 'darwin') return { ok: false, reason: 'This script makes the Mac package only.' };
@@ -37,13 +39,14 @@ export function buildPackage() {
   mkdirSync(OUT, { recursive: true });
   const electron = join(GAME_DIR, 'node_modules', 'electron');
   const read = (file) => JSON.parse(readFileSync(file, 'utf8'));
-  const config = builderConfig(read(join(GAME_DIR, 'package.json')).build, {
+  const { build } = read(join(GAME_DIR, 'package.json'));
+  const config = builderConfig(build, {
     out: OUT, electronDist: join(electron, 'dist'), electronVersion: read(join(electron, 'package.json')).version,
   });
   const file = join(STAGE, 'electron-builder.json');
   writeFileSync(file, `${JSON.stringify(config, null, 2)}\n`);
   const done = runTool('electron-builder', [
-    join('node_modules', 'electron-builder', 'cli.js'), '--projectDir', APP, '--config', file, '--mac', 'dir', `--${process.arch}`, '--publish', 'never',
+    join('node_modules', 'electron-builder', 'cli.js'), '--projectDir', APP, '--config', file, '--mac', 'zip', `--${process.arch}`, '--publish', 'never',
   ], {
     prefix: NO_NETWORK,
     allowFailure: true,
@@ -55,7 +58,17 @@ export function buildPackage() {
     return { ok: false, reason: `electron-builder made no package without a network: ${done.output.trim().split('\n').slice(-3).join(' ').slice(0, 600)}` };
   }
   const bytes = listFiles(bundle).reduce((sum, name) => sum + lstatSync(join(bundle, name)).size, 0);
-  return { ok: true, bundle, executable: join(contents, 'MacOS', NAME), resources: join(contents, 'Resources'), megabytes: Math.round(bytes / 1e6) };
+  const resources = join(contents, 'Resources');
+  const feedFile = join(resources, 'app-update.yml');
+  return {
+    ok: true,
+    bundle,
+    executable: join(contents, 'MacOS', NAME),
+    resources,
+    megabytes: Math.round(bytes / 1e6),
+    feed: existsSync(feedFile) ? readFileSync(feedFile, 'utf8').trim().split('\n') : [],
+    wanted: Object.entries(build.publish).map(([name, value]) => `${name}: ${value}`),
+  };
 }
 
 /** Deletes the package. macOS notes an app and its helpers when they start, so those notes go first. */

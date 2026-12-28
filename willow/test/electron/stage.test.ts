@@ -4,7 +4,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { NAME, builderConfig } from '../../tools/electron/lib/package.mjs';
-import { CannotRun, assertSafe, buildStage, pictures, plainEnv, sdkChunks, stagedPackage } from '../../tools/electron/lib/stage.mjs';
+import { CannotRun, assertSafe, buildStage, pictures, plainEnv, sdkChunks, shippedModules, stagedPackage } from '../../tools/electron/lib/stage.mjs';
 
 /** Staging the packaged app (tools/electron/lib/{stage,package}.mjs): everything short of building and starting it. */
 
@@ -67,20 +67,29 @@ describe('the staged and the packaged app never look like an installed Scape', (
   const real = [own.name, own.build.productName, own.build.appId];
 
   it('stage', () => {
-    const staged = stagedPackage() as { name: string; productName?: string };
+    const staged = stagedPackage(own) as { name: string; productName?: string };
     expect(real).not.toContain(staged.name);
     expect(staged.productName).toBeUndefined();
   });
 
-  it('package: the project\'s own settings, unsigned, as a folder', () => {
+  it('package: the project\'s own settings, unsigned, without the disk image', () => {
     const config = builderConfig(own.build, { out: '/out', electronDist: '/electron', electronVersion: '1.2.3' });
     expect(config.productName).toBe(NAME);
     expect(real).not.toContain(config.productName);
     expect(real).not.toContain(config.appId);
     expect(config.files).toEqual(own.build.files);
-    expect(config.mac).toEqual({ ...own.build.mac, target: ['dir'], identity: null });
+    expect(config.mac).toEqual({ ...own.build.mac, target: ['zip'], identity: null });
+    expect(config.publish).toEqual(own.build.publish);
     expect(config.directories).toEqual({ output: '/out' });
   });
+});
+
+it('the stage has the modules that the package ships, and none of the tools', () => {
+  const lock = JSON.parse(readFileSync(fileURLToPath(new URL('../../package-lock.json', import.meta.url)), 'utf8'));
+  const shipped = shippedModules(lock);
+  expect(shipped).toContain('node_modules/electron-updater');
+  expect(shipped.filter((folder) => /\/(electron|electron-builder|firebase|vite|vitest|typescript)$/.test(folder))).toEqual([]);
+  expect((stagedPackage(own) as { dependencies: unknown }).dependencies).toEqual(own.dependencies);
 });
 
 describe('pictures', () => {
