@@ -497,7 +497,7 @@ describe.skipIf(!suiteEnabled(PROJECT, 'production'))(`profiles and the SP pill 
       ]);
       expect(await page.locator('#cup-table .is-me').allTextContents()).toEqual(['7Rowan28']); // before Sorrel, who had 8 points later
       expect([await text(page, '#cup-count'), await text(page, '#cup-is-in')]).toEqual(['13 players signed up', "You're in"]);
-      expect(listens(frames, table, CUP_ROWS).paths.sort()).toEqual([`/cup/${cup.k}/in/${me.uid}`, `/cup/${cup.k}/n`, `/cup/${cup.k}/s`]);
+      expect(listens(frames, table, CUP_ROWS).paths).toEqual([`/cup/${cup.k}/s`]); // who has signed up is followed for the banner already
       bytes['the cup: its table with 13 players, opened'] = listens(frames, table, CUP_ROWS);
       await shots(page, 'cup', '#lobby-cup', { sizes: ALL_SIZES });
       const another = frames.length;

@@ -49,7 +49,7 @@ measured; the TLS handshake of a new connection (about 5 KB) is an estimate.
 | The own profile and another player's (20 games each) | 2.2 KB and 2.8 KB, when they are opened; within a minute nothing more |
 | Leaderboard (100 rows) | 3.6 KB |
 | The Saturday Cup's table | 1.1 KB with 13 players, about 4 KB with the 50 it shows at most; 110 bytes for each result that comes in while it is open |
-| How many have signed up for the cup | 0.15 KB for a guest and 0.35 KB for an account each time the Play tab or the Cup tab opens, then 83 bytes for each sign-up while one of them is open (worked out from the length of the messages) |
+| How many have signed up for the cup | 0.15 KB for a guest and 0.35 KB for an account when the lobby opens, on a phone each time its Play tab or its Cup tab does; then 83 bytes for each sign-up while the number is on screen (worked out from the length of the messages) |
 | Friends panel with 20 friends online; a friend's message | 5.7 KB when the lobby opens; about 200 bytes |
 | A message in a match | about 285 bytes to the opponent |
 

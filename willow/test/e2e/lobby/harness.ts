@@ -9,7 +9,7 @@
 //   &counted=1  and the lobby opens with such a game just counted
 //   &online=<n> so many players are online (default 8, the player among them)
 //   &news=<n>   so many pieces of news (0-5), the second as long as the rules allow
-//   &cup=1      the clock of the next Saturday Cup on the banner
+//   &cup=1      the clock of the next Saturday Cup on the banner, with how many have signed up
 //   &full=1     stand-ins in every place that the lobby's features fill: all tabs, chat, past games, friends
 // Times come from the page clock, which the test pauses. window.__lobbyHarness records what the
 // screen asked for: the matchmaker's calls and the routes it navigated to.
@@ -232,6 +232,7 @@ if (view === 'banner') {
     panels: full ? standIns() : [],
     news: { value: { news }, subscribe: () => () => {} },
     cup: params.get('cup') === '1' ? { now: { begun: null, next: nextCup, over: null, until: null }, subscribe: () => () => {} } : null,
+    ...(params.get('cup') === '1' ? { signUps: { cup: nextCup, count: 12_345, subscribe: () => () => {} } } : {}),
     ...(view === 'active' ? { watchActiveMatch: (listener: (mid: string | null) => void) => { listener(HARNESS_MID); return () => {}; } } : {}),
     placement,
   });

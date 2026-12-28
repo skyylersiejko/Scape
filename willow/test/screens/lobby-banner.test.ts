@@ -3,6 +3,7 @@
 // buttons, and the clock of the Saturday Cup. What counts as news at which time is in
 // test/net/news.test.ts, what the clock says in test/ui/cup.test.ts.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { Cup } from '../../src/net/config';
 import type { NewsPlace } from '../../src/net/contract';
 import { cupsAt } from '../../src/net/cup';
 import type { NewsItem } from '../../src/net/news';
@@ -73,7 +74,7 @@ describe('the clock of the Saturday Cup', () => {
   it('counts every second, says when it is, and leads to its tab', async () => {
     cup = { now: cupsAt([next], NOW), subscribe: () => () => {} };
     mount();
-    expect([button().hidden, ...lines()]).toEqual([false, 'The Saturday Cup starts in', '02:00:00', cupHours(next)]);
+    expect([button().hidden, ...lines()]).toEqual([false, 'The Saturday Cup starts in', '02:00:00', cupHours(next), '']);
     const [title, , hours] = button().children;
     await vi.advanceTimersByTimeAsync(1_000);
     expect([lines()[1], button().children[0] === title, button().children[2] === hours]).toEqual(['01:59:59', true, true]);
@@ -100,6 +101,35 @@ describe('the clock of the Saturday Cup', () => {
     expect([lines()[0], lines()[2]]).toEqual(['The last results count for', cupHours(longer)]);
     change(cupsAt([], NOW));
     expect(button().hidden).toBe(true);
+  });
+
+  it('says how many have signed up for it, as long as it is asked to', async () => {
+    const signUps = {
+      cup: next as Cup | null, count: null as number | null, listeners: new Set<() => void>(),
+      subscribe(listener: () => void) { signUps.listeners.add(listener); return () => void signUps.listeners.delete(listener); },
+      set(count: number | null, of: Cup | null = next) { Object.assign(signUps, { count, cup: of }); for (const listener of [...signUps.listeners]) listener(); },
+    };
+    const says = () => [lines()[3], button().getAttribute('aria-label')];
+    cup = { now: cupsAt([next], NOW), subscribe: () => () => {} };
+    mount();
+    banner.follow(signUps);
+    banner.follow(signUps);
+    expect([signUps.listeners.size, ...says()]).toEqual([1, '…', `Saturday Cup: ${cupHours(next)}`]); // the line keeps its place
+    signUps.set(0);
+    expect(says()).toEqual(['Nobody has signed up yet', `Saturday Cup: ${cupHours(next)}. Nobody has signed up yet`]);
+    signUps.set(14);
+    expect(says()).toEqual(['14 players signed up', `Saturday Cup: ${cupHours(next)}. 14 players signed up`]);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(says()[0]).toBe('14 players signed up');
+    // The number of another cup is not said under this one's clock.
+    signUps.set(3, { ...next, k: '2026-12-26' });
+    expect(says()).toEqual(['', `Saturday Cup: ${cupHours(next)}`]);
+    signUps.set(15);
+    banner.follow(null);
+    expect([signUps.listeners.size, ...says()]).toEqual([0, '', `Saturday Cup: ${cupHours(next)}`]);
+    banner.follow(signUps);
+    banner.dispose();
+    expect(signUps.listeners.size).toBe(0);
   });
 
   it('is not there without a cup', () => {

@@ -184,6 +184,21 @@ describe("the lobby's layout", () => {
     expect([shown(), over()]).toEqual(['chat', $('.lobby-bar-end')]);
   });
 
+  it('how many have signed up for the cup is read for the banner\'s clock, which a narrow lobby does not have', () => {
+    let live = 0;
+    const signUps = { cup: null, count: null, subscribe: () => { live += 1; return () => { live -= 1; }; } };
+    const { view, screen } = setup(PHONE, { signUps });
+    expect(live).toBe(0);
+    for (const [size, wanted] of [[DESKTOP, 1], [PHONE_SIDE, 0], [[1000, 900], 1], [[768, 1024], 0], [DESKTOP, 1]] as Array<[[number, number], number]>) {
+      view.resize(...size);
+      expect([size, live]).toEqual([size, wanted]);
+    }
+    press('profile');
+    expect(live).toBe(1);
+    screen.destroy();
+    expect(live).toBe(0);
+  });
+
   it('in every shape the number of players online stands in the bar, on every tab, from one query', () => {
     for (const size of [DESKTOP, [1000, 900], [768, 1024], PHONE, PHONE_SIDE] as Array<[number, number]>) {
       const { online, presence, screen } = setup(size);

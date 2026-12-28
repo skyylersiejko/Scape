@@ -23,8 +23,8 @@ import { Namespace, assertConsole, openLobby, press, projectFromEnv, sleep, suit
  * stays in. After its hours it is about the next cup. Guy leaves: "1 player online".
  *
  * The box and the tab are photographed in every state at eight sizes into test-results/cup/, each time after a check that
- * nothing sticks out sideways, no button is lower than 36 px, no text under 12 px, and the number of players online
- * is in sight and lies over nothing.
+ * nothing sticks out sideways, no button is lower than 36 px, no text under 12 px, the number of players online is in
+ * sight and lies over nothing, and the banner's clock, where there is one, says how many have signed up.
  *
  * It clears the database namespace of its project, demo-scape-cup-e2e unless E2E_CUP_PROJECT names another one, and
  * deletes the Auth users it made, by uid. From willow/: npm run test:e2e:cup
@@ -70,9 +70,12 @@ describe.skipIf(!suiteEnabled(PROJECT, 'production'))(`the lobby's numbers, two 
 
   const shows = (player: Player, selector: string, wanted: string) => until(`${player.name}: ${selector}: ${wanted}`, () => text(player.page, selector), (now) => now === wanted);
   const seen = (player: Player, selector: string) => player.page.locator(selector).isVisible();
-  /** In the box on Play and in the tab, as far as each is on screen. */
-  const signedUp = async (words: string, ...players: Player[]) => {
-    for (const player of players) await shows(player, (await seen(player, '#cup-count')) ? '#cup-count' : '#cup-box-count', words);
+  /** In the box on Play or in the tab, whichever is on screen, and under the banner's clock. */
+  const signedUp = async (players: readonly Player[], words: string, onClock = words) => {
+    for (const player of players) {
+      await shows(player, (await seen(player, '#cup-count')) ? '#cup-count' : '#cup-box-count', words);
+      await shows(player, '#btn-banner-cup .lobby-cup-count', onClock);
+    }
   };
 
   /** Makes the guest an account, the way a player does; ends in the lobby. */
@@ -134,7 +137,8 @@ describe.skipIf(!suiteEnabled(PROJECT, 'production'))(`the lobby's numbers, two 
 
   it('who is online and who has signed up: both see each number go up and down', () =>
     withPlayers(browser, 'cup', ['ann', 'guy'], async (ann, guy) => {
-      for (const { ctx } of [ann, guy]) {
+      const both = [ann, guy];
+      for (const { ctx } of both) {
         ctx.context.on('response', (res) => {
           if (res.url().includes('accounts:signUp')) void res.json().then(({ localId }: { localId: string }) => uids.add(localId), () => {});
         });
@@ -142,8 +146,8 @@ describe.skipIf(!suiteEnabled(PROJECT, 'production'))(`the lobby's numbers, two 
       await openLobby(ann, url);
       await shows(ann, '#lobby-online', '1 player online');
       await openLobby(guy, url);
-      for (const player of [ann, guy]) await shows(player, '#lobby-online', '2 players online');
-      await signedUp(NOBODY, ann, guy);
+      for (const player of both) await shows(player, '#lobby-online', '2 players online');
+      await signedUp(both, NOBODY);
       expect(await text(guy.page, '#btn-cup-box-gate')).toBe('Create an account to sign up for the cup');
       expect(await seen(guy, '#btn-cup-box-sign-up')).toBe(false);
       await look(guy, 'guest-play', '#lobby-cup-box', 2);
@@ -158,7 +162,7 @@ describe.skipIf(!suiteEnabled(PROJECT, 'production'))(`the lobby's numbers, two 
       await until('the button', () => ann.page.locator('#btn-cup-box-sign-up').isEnabled(), (enabled) => enabled);
       await look(ann, 'play', '#lobby-cup-box', 2);
       await press(ann.page, '#btn-cup-box-sign-up');
-      await signedUp('1 player signed up', ann, guy);
+      await signedUp(both, '1 player signed up');
       expect([await text(ann.page, '#cup-box-is-in'), await seen(ann, '#btn-cup-box-sign-up')]).toEqual(["You're in", false]);
       expect([await ns.rest(cupCountPath(NEXT.k)), await ns.rest(cupEntryPath(NEXT.k, ann.uid))]).toEqual([1, expect.any(Number)]);
       await look(ann, 'play-in', '#lobby-cup-box', 2);
@@ -166,16 +170,16 @@ describe.skipIf(!suiteEnabled(PROJECT, 'production'))(`the lobby's numbers, two 
       // She takes it back, in the tab.
       await press(guy.page, '#btn-lobby-cup');
       await press(ann.page, '#btn-lobby-cup');
-      await signedUp('1 player signed up', ann, guy);
+      await signedUp(both, '1 player signed up');
       await look(ann, 'cup-in', '#lobby-cup', 2);
       await press(ann.page, '#btn-cup-take-back');
-      await signedUp(NOBODY, ann, guy);
+      await signedUp(both, NOBODY);
       expect([await ns.rest(cupCountPath(NEXT.k)), await ns.rest(cupEntryPath(NEXT.k, ann.uid))]).toEqual([0, null]);
       await until('the button', () => ann.page.locator('#btn-cup-sign-up').isEnabled(), (enabled) => enabled);
       await look(ann, 'cup', '#lobby-cup', 2);
       await press(ann.page, '#btn-cup-sign-up');
       await shows(ann, '#cup-sign-up-note', 'You can sign up again in a minute');
-      await signedUp(NOBODY, ann, guy);
+      await signedUp(both, NOBODY);
       await look(ann, 'cup-early', '#lobby-cup', 2);
 
       // Both, one after the other. (The minute is over: the owner's hand moves her last sign-up back.)
@@ -185,16 +189,16 @@ describe.skipIf(!suiteEnabled(PROJECT, 'production'))(`the lobby's numbers, two 
       await until('the button', () => guy.page.locator('#btn-cup-box-sign-up').isEnabled(), (enabled) => enabled);
       await guy.page.locator('#lobby-first-win').waitFor(); // the box beside it, which halves the width of the cup's
       await Promise.all([press(ann.page, '#btn-cup-sign-up'), press(guy.page, '#btn-cup-box-sign-up')]);
-      await signedUp('2 players signed up', ann, guy);
+      await signedUp(both, '2 players signed up');
       await until('the button', () => ann.page.locator('#btn-cup-take-back').isEnabled(), (enabled) => enabled);
       await press(ann.page, '#btn-cup-take-back');
-      await signedUp('1 player signed up', ann, guy);
+      await signedUp(both, '1 player signed up');
 
       // The cup begins. Ann has not signed up: her first game does it, and with points she stays in.
       const begun = Date.now() - HOUR;
       await ns.rest(`config/cups/${NEXT.k}`, 'PUT', JSON.stringify({ from: begun, to: begun + 3 * HOUR, end: begun + 4 * HOUR }));
       await shows(ann, '#cup-heading', 'The Saturday Cup ends in');
-      await signedUp('1 player signed up', ann, guy);
+      await signedUp(both, '1 player signed up');
       const mid = '-Nmatch0000000000001';
       await ns.rest('', 'PATCH', JSON.stringify({
         [`${metaPath(mid)}/a`]: ann.uid, // only the two players may read it
@@ -202,7 +206,7 @@ describe.skipIf(!suiteEnabled(PROJECT, 'production'))(`the lobby's numbers, two 
         [historyRowPath(ann.uid, mid)]: { o: 'x', n: 'Rook', w: true, d: 16, r: 1216, why: 'game', at: Date.now() },
         [ratingPath(ann.uid)]: { r: 1216, g: 12, w: 7, l: 5, st: 1, bs: 3, best: 1262, dd: 0, dn: 0, at: Date.now(), m: mid },
       }));
-      await signedUp('2 players signed up', ann, guy);
+      await signedUp(both, '2 players signed up');
       await shows(ann, '#cup-is-in', "You're in");
       expect([await seen(ann, '#btn-cup-take-back'), await seen(ann, '#btn-cup-play')]).toEqual([false, true]);
       expect(await ns.rest(cupRowPath(NEXT.k, ann.uid))).toMatchObject({ n: ANN, p: 3, w: 1 });
@@ -213,7 +217,7 @@ describe.skipIf(!suiteEnabled(PROJECT, 'production'))(`the lobby's numbers, two 
 
       // Its hours are over: now it is about the next one, for which nobody has signed up.
       await ns.rest(`config/cups/${NEXT.k}`, 'PUT', JSON.stringify({ from: begun, to: Date.now() - 1_000, end: begun + 4 * HOUR }));
-      await signedUp(NOBODY, ann, guy);
+      await signedUp(both, NOBODY, ''); // the clock still counts for the last results of the cup before
       expect(await text(ann.page, '#cup-day')).toMatch(/^Next cup: /);
       await look(ann, 'cup-closing', '#lobby-cup', 2);
       await look(guy, 'play-closing', '#lobby-cup-box', 2);

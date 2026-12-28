@@ -19,6 +19,7 @@ import { ensureGuest } from '../net/auth';
 import { createOnlinePage } from '../net/budget';
 import { configOf } from '../net/config';
 import { cupOf } from '../net/cup';
+import { cupSignUpOf } from '../net/cupSignUp';
 import { getFirebase, type FirebaseClient } from '../net/firebase';
 import { onlineLimits } from '../net/limits';
 import { accountLineageOf } from '../net/lineageRows';
@@ -225,6 +226,7 @@ function createLobby(session: OnlineSession, { mm, ...ctx }: ShellContext): AppS
     panels: Object.values(lobbyPanels),
     news: configOf(session.client),
     cup: cupOf(me),
+    signUps: cupSignUpOf({ ...me, presence: session.presence, serverNow }),
     account: accountOf(me),
     placement: lobbyPlacement({ ...me, serverNow }, mm),
   });

@@ -77,6 +77,10 @@ vi.mock('../../src/net/cup', async (importOriginal) => {
     },
   };
 });
+vi.mock('../../src/net/cupSignUp', async (importOriginal) => {
+  const { noSignUps } = await import('../screens/lobby-fakes');
+  return { ...(await importOriginal<typeof import('../../src/net/cupSignUp')>()), cupSignUpOf: noSignUps };
+});
 vi.mock('../../src/match/online/resolver', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../src/match/online/resolver')>()),
   resolvePending: (client: unknown, options: Record<string, unknown>) => {

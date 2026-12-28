@@ -68,7 +68,7 @@ import { picture, pictureOf, portrait } from '../ui/portrait';
 import { TabBar } from '../ui/TabBar';
 import { playCard } from './lobby/boxes';
 import { LOW_QUERY, NARROW_QUERY, SIDEWAYS_QUERY, WIDE_QUERY, onScreen, type LobbyLayout, type LobbyTabOrPeople } from './lobby/layout';
-import { LobbyBanner, type LobbyBannerOptions, type NewsSource } from './lobby/LobbyBanner';
+import { LobbyBanner, type LobbyBannerOptions, type NewsSource, type SignUps } from './lobby/LobbyBanner';
 import { LOBBY_SIDES, LOBBY_TABS, LobbyPanels, type LobbyPanel, type LobbySection, type LobbySide, type LobbyTab } from './lobby/panels';
 
 /** subscribeOnline of net/presence, or a stand-in (tests, the visual harness). */
@@ -103,6 +103,8 @@ export interface LobbyScreenOptions {
   readonly news?: NewsSource;
   /** The banner's clock. Default: none (the router passes net/cup.ts). */
   readonly cup?: LobbyBannerOptions['cup'];
+  /** How many have signed up for the cup, under that clock. Default: not said (the router passes net/cupSignUp.ts). */
+  readonly signUps?: SignUps;
   /**
    * The player's account, for the name and the picture in the bar: both can change while the lobby is
    * open. Default: none, the bar then shows what the page started with (the router passes net/account.ts).
@@ -201,6 +203,7 @@ export class LobbyScreen implements AppScreen {
   private readonly willowRecordEl = el('span', { class: 'lobby-willow-record', attrs: { id: 'lobby-willow-record' } });
   private readonly columnsEl = el('div', { class: 'lobby-columns' });
   private readonly banner: LobbyBanner;
+  private readonly signUps: SignUps | null;
   private readonly panels: LobbyPanels;
   private readonly tabs: TabBar<LobbyTabOrPeople>;
   private readonly sideTabs: TabBar<LobbySide>;
@@ -258,6 +261,7 @@ export class LobbyScreen implements AppScreen {
   ) {
     this.pairedDelayMs = options.pairedDelayMs ?? PAIRED_DELAY_MS;
     this.placement = options.placement ?? null;
+    this.signUps = options.signUps ?? null;
     const media = options.matchMedia ?? windowMatchMedia;
 
     // Back from "Willow while you wait": the router has just set presence to 'lobby' and
@@ -865,6 +869,7 @@ export class LobbyScreen implements AppScreen {
     }
     this.panels.show(sections);
     this.showList(sections.has('players'));
+    this.banner.follow(narrow ? null : this.signUps); // a narrow lobby has no clock there (lobby.css)
     this.banner.update();
   }
 

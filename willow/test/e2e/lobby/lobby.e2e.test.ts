@@ -228,7 +228,10 @@ async function checkBanner(page: Page, news: boolean, cup: boolean): Promise<voi
   const hasRoom = seen.layout !== 'narrow';
   if (!plate || hasRoom) expect(Math.abs((logo.left + logo.right) / 2 - seen.width / 2), 'the logo in the middle').toBeLessThan(2);
   expect([plate !== null, clock !== null]).toEqual([news, cup && hasRoom]);
-  if (clock) expect(clock.right <= logo.left, 'the clock beside the logo').toBe(true);
+  if (clock) {
+    expect(clock.right <= logo.left, 'the clock beside the logo').toBe(true);
+    expect(await text(page, '#btn-banner-cup .lobby-cup-count')).toBe('12345 players signed up');
+  }
   for (const [name, part, inside] of [['logo', logo, banner], ['clock', clock, banner], ['plate', plate, banner], ['title', title, plate], ['button', button, plate], ['dots', dots, plate]] as const) {
     if (!part || !inside) continue;
     expect(part.left >= inside.left - 1 && part.right <= inside.right + 1 && part.top >= inside.top - 1 && part.bottom <= inside.bottom + 1, `the ${name} is inside`).toBe(true);

@@ -5,6 +5,7 @@
 import { vi, type Mock } from 'vitest';
 import type { Navigate, OnlineContext } from '../../src/main';
 import type { PageCup } from '../../src/net/cup';
+import type { CupSignUp } from '../../src/net/cupSignUp';
 import type { FirebaseClient } from '../../src/net/firebase';
 import type { Matchmaker, MatchmakingState } from '../../src/net/matchmaking';
 import type {
@@ -247,6 +248,17 @@ export const noCup = (): PageCup => ({
   mine: undefined,
   winner: null,
   subscribe: () => () => {},
+  stop: () => {},
+});
+
+/** The same page: nothing to sign up for. */
+export const noSignUps = (): CupSignUp => ({
+  cup: null,
+  count: null,
+  isIn: null,
+  busy: false,
+  subscribe: () => () => {},
+  change: async () => null,
   stop: () => {},
 });
 
