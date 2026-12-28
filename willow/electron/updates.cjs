@@ -1,8 +1,8 @@
 // The installed app updates itself. electron-updater finds the newest version among the releases on
 // GitHub, downloads it, and has it installed when the app closes. This module decides when it looks,
-// tells the page how it stands, and restarts the app when the player asks for that. Whatever goes
-// wrong is written into a log and nothing is shown: only the cover of a page that is too old for the
-// servers speaks of it (src/net/budget.ts).
+// tells the page how it stands, and restarts the app when the page asks for that. It never does so of
+// its own accord: only the page knows whether the player is in the middle of something
+// (src/ui/UpdateBar.ts). Whatever goes wrong is written into a log.
 //
 // Everything it works with is handed in, so that test/electron/updates.test.ts needs neither Electron
 // nor a network.
@@ -15,7 +15,7 @@ const MINUTE = 60_000;
 
 const TIMES = {
   /** From the start to the first look: the game comes first. */
-  first: 5_000,
+  first: 1_500,
   /** From one look to the next. */
   every: 4 * 60 * MINUTE,
   /** The same while a page that is too old waits for the new version. */
@@ -29,8 +29,8 @@ const TIMES = {
  *   rest there. It is called at the first look, so that nothing about updates can hold up the start.
  *   Null means no updates at all.
  * - `canReplace()`: whether the app can be replaced where it is.
- * - `tell(state)` passes a new state on to the page: `none`, `looking`, `loading` (with `percent`),
- *   `ready` (with `version`) or `failed`.
+ * - `tell(state)` passes a new state on to the page: `none`, `looking`, `loading` (with `percent` and
+ *   `version`), `ready` (with `version`) or `failed`.
  * - `quit()` closes the app.
  */
 function createUpdates({ load, canReplace, tell, quit, log, times = TIMES, timers = globalThis }) {
@@ -78,7 +78,7 @@ function createUpdates({ load, canReplace, tell, quit, log, times = TIMES, timer
     loaded.disableWebInstaller = true;
     // Every request would carry a number that belongs to this one installation. Nobody needs it.
     loaded.requestHeaders = { 'x-user-staging-id': 'scape' };
-    loaded.on('download-progress', ({ percent }) => set({ state: 'loading', percent: Math.floor(percent) }));
+    loaded.on('download-progress', ({ percent }) => set({ state: 'loading', percent: Math.floor(percent), version }));
     loaded.on('error', fail);
     // On a Mac electron-updater calls it downloaded before Squirrel has looked at its signature.
     (squirrel ?? loaded).on('update-downloaded', () => set({ state: 'ready', version }));
@@ -95,7 +95,7 @@ function createUpdates({ load, canReplace, tell, quit, log, times = TIMES, timer
     }
     version = found.updateInfo.version;
     token = found.cancellationToken;
-    set({ state: 'loading', percent: 0 });
+    set({ state: 'loading', percent: 0, version });
     await updater.downloadUpdate(token);
   }
 

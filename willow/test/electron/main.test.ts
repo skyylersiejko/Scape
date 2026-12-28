@@ -74,16 +74,16 @@ async function start({ installed = true, on = 'darwin' }: { installed?: boolean;
     'electron-updater': { autoUpdater: updater },
   };
   run('../../electron/main.cjs');
-  await vi.advanceTimersByTimeAsync(5_000);
+  await vi.advanceTimersByTimeAsync(1_500);
   return { app, sent, updater, squirrel, ask: (channel: string, url = 'app://scape/index.html') => handlers.get(channel)!({ senderFrame: { url } }) };
 }
 
 describe('the installed app', () => {
-  it('looks some seconds after it has opened, and tells its window how that goes', async () => {
+  it('looks a moment after it has opened, and tells its window how that goes', async () => {
     const { updater, squirrel, sent } = await start();
     expect(updater.checkForUpdates).toHaveBeenCalledTimes(1);
     squirrel.emit('update-downloaded');
-    expect(sent).toEqual([{ state: 'looking' }, { state: 'loading', percent: 0 }, { state: 'ready', version: '1.6.1' }].map((state) => ['update:changed', state]));
+    expect(sent).toEqual([{ state: 'looking' }, { state: 'loading', percent: 0, version: '1.6.1' }, { state: 'ready', version: '1.6.1' }].map((state) => ['update:changed', state]));
     expect(readFileSync(join(dir, 'updates.log'), 'utf8')).toContain('Update: ready 1.6.1');
   });
 

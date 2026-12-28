@@ -1,0 +1,58 @@
+/* The installed app's own update (ui/UpdateBar.ts): what goes on, a bar of twenty blocks under it, two buttons at its
+   end. Drawn as the rest of the game: black frames, hard edges, light above and shade below. It stands where nothing
+   else does, down to the app's smallest window (960 x 600, electron/main.cjs), and nothing in it is animated. */
+
+.update-box { display: flex; align-items: center; gap: 10px 12px; }
+.update-box[hidden], .update-buttons[hidden], .update-buttons > [hidden] { display: none; }
+.update-main { flex: 1; min-width: 0; container-type: inline-size; }
+/* As wide as twenty blocks of whole pixels, with 2 px between them and 4 px of frame at both ends (46 px in all; one
+   less is asked for, or a rounding error could cost every block a pixel). */
+.update-main > * { --block: round(down, (100cqi - 45px) / 20, 1px); width: calc(20 * var(--block) + 46px); }
+.update-line { display: flex; align-items: baseline; justify-content: space-between; gap: 4px 12px; font-size: 14px; line-height: 18px; text-align: left; color: var(--text); }
+.update-line p { font-size: inherit; line-height: inherit; }
+.update-line p > span { display: inline-block; }
+.update-percent { font: 400 11px/1 'Press Start 2P', monospace; color: var(--gold); }
+.update-blocks { display: flex; gap: 2px; margin-top: 3px; padding: 2px; background: var(--ink); border: 2px solid #000; }
+.update-blocks > i { flex: none; width: var(--block); height: 11px; background: var(--panel-2); }
+.update-blocks > .is-full { background: var(--sage); box-shadow: inset 1px 1px 0 var(--sage-l), inset -1px -1px 0 var(--sage-d); }
+.is-ready .update-blocks > .is-full { background: var(--gold); box-shadow: inset 1px 1px 0 var(--gold-l), inset -1px -1px 0 var(--gold-d); }
+.update-buttons { display: flex; flex: none; flex-wrap: wrap; justify-content: center; gap: 8px; }
+.update-buttons button { white-space: nowrap; }
+.update-buttons .update-later { box-shadow: var(--key-dark); }
+@media (pointer: coarse) { .update-buttons button { min-height: 44px; } }
+.update-spoken { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+
+/* The start screen: a box in its free corner; in a window high enough for it under the line about Willow, larger and
+   at the foot. */
+.start-screen > .update-bar { position: absolute; left: 12px; top: 12px; }
+.start-screen .update-box { flex-direction: column; width: 318px; padding: 10px 14px 12px; background: var(--panel); border: 2px solid #000; box-shadow: inset 0 0 0 2px var(--bevel); }
+@supports (corner-shape: notch) { .start-screen .update-box { border-radius: 4px; corner-shape: notch; } } /* as every pixel box (style.css) */
+.start-screen .update-main { flex: none; width: 100%; }
+@media (min-height: 840px) {
+  .start-screen > .update-bar { top: auto; bottom: 40px; left: calc(50% - 239px); }
+  .start-screen .update-box { width: 478px; padding: 12px 14px 14px; }
+  .start-screen .update-line { font-size: 16px; line-height: 22px; }
+  .start-screen .update-percent { font-size: 12px; }
+  .start-screen .update-blocks > i { height: 16px; }
+}
+
+/* The lobby: in its bar, on every tab. In a smaller window the download still finds room there; the words and buttons
+   of what is ready are a second row. */
+.lobby-navbar .update-main { flex: none; width: 406px; }
+@media (max-width: 1239.98px) {
+  .lobby-navbar .update-main { width: 286px; }
+  .lobby-online .lobby-navbar:has(.is-ready:not([hidden])) { flex-wrap: wrap; }
+  .lobby-navbar > .update-bar:has(> .is-ready:not([hidden])) { order: 1; flex: 1 0 100%; }
+  .lobby-navbar .is-ready .update-main { flex: 0 1 686px; width: auto; }
+}
+
+/* The cover of a page that is too old: as wide as its words, and higher. */
+.update-bar.is-on-cover { width: 100%; }
+.update-bar.is-on-cover:has(> .update-box[hidden]) { position: absolute; }
+.is-on-cover .update-box { flex-direction: column; gap: 16px; }
+.is-on-cover .update-main { flex: none; width: 100%; }
+.is-on-cover .update-percent { font-size: 13px; }
+.is-on-cover .update-blocks { margin-top: 6px; }
+.is-on-cover .update-blocks > i { height: 22px; }
+/* Where the box is in the middle of the page, so are its words once there is no number beside them. */
+:is(.start-screen, .is-on-cover) .is-ready .update-line { justify-content: center; text-align: center; }

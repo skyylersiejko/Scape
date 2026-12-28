@@ -2,8 +2,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { PROTOCOL_VERSION } from '../../src/net/contract';
 import {
-  DOWNLOAD_PAGE, FILES_TRIED_KEY, FILES_TRY_AGAIN_MS, appUpdates, isDesktopApp, isOutdated, reloadForFiles, reloadToUpdate, takeUpdate, updateHelp,
-  type AppUpdate,
+  DOWNLOAD_PAGE, FILES_TRIED_KEY, FILES_TRY_AGAIN_MS, UPDATE_RESTARTED_KEY, appUpdates, isDesktopApp, isOutdated, reloadForFiles, reloadToUpdate, takeUpdate,
+  updateHelp, type AppUpdate,
 } from '../../src/net/version';
 import { fakeApp } from './app-fake';
 import { memoryStore } from './fakes';
@@ -49,11 +49,12 @@ describe('what the player can do about it', () => {
 
   it.each<[string, AppUpdate, string, string | null]>([
     ['looks for it', { state: 'looking' }, 'looking for the new one', null],
-    ['fetches it', { state: 'loading', percent: 37 }, 'downloading the new one: 37%', null],
-    ['has it', { state: 'ready', version: '1.6.1' }, 'The new one is here', 'Restart to update'],
-    ['could not get it', { state: 'failed' }, 'Get it from scapecg.com', 'Open scapecg.com'],
-    ['found none', { state: 'none' }, 'Get it from scapecg.com', 'Open scapecg.com'],
-  ])('the desktop app %s: it says so, with a button only for what can be done now', (_what, app, words, button) => {
+    ['fetches it', { state: 'loading', percent: 37, version: '1.6.1' }, 'downloading the new one', null],
+    ['has it', { state: 'ready', version: '1.6.1' }, 'Once Scape has restarted, you can play online again', null],
+    ['could not get it', { state: 'failed' }, 'could not download the new one itself. Get it from scapecg.com', 'Open scapecg.com'],
+    ['found none', { state: 'none' }, 'could not download the new one itself. Get it from scapecg.com', 'Open scapecg.com'],
+    ['could not install it', { state: 'stuck' }, 'could not install the new one itself. Get it from scapecg.com', 'Open scapecg.com'],
+  ])('the desktop app %s: it says so, and has a button only where the player must do it', (_what, app, words, button) => {
     const help = updateHelp(NEXT, app);
     expect(help.text).toContain(words);
     expect(help.button).toBe(button);
@@ -86,13 +87,6 @@ describe('the button does what it says', () => {
     expect([reload.mock.calls.length, open.mock.calls.length]).toEqual([1, 0]);
   });
 
-  it('in the app it restarts once the new version is there', async () => {
-    const app = fakeApp({ state: 'ready', version: '1.6.1' });
-    const { reload, open } = await pressed(app.electronAPI);
-    expect(app.update.restart).toHaveBeenCalledTimes(1);
-    expect([reload.mock.calls.length, open.mock.calls.length]).toEqual([0, 0]);
-  });
-
   it.each([
     ['could not get it', fakeApp({ state: 'failed' }).electronAPI],
     ['has no updater', {}],
@@ -111,14 +105,14 @@ describe('the app\'s update, as the page follows it', () => {
   });
 
   it('begins with how it stands, and hears of every change; one follower for the whole page', async () => {
-    const app = fakeApp({ state: 'loading', percent: 12 });
+    const app = fakeApp({ state: 'loading', percent: 12, version: '1.6.1' });
     const updates = appUpdates(app)!;
     expect(updates.now).toEqual({ state: 'none' });
     const [first, second] = [vi.fn(), vi.fn()];
     updates.subscribe(first);
     const stop = appUpdates(app)!.subscribe(second);
     await Promise.resolve();
-    expect(updates.now).toEqual({ state: 'loading', percent: 12 });
+    expect(updates.now).toEqual({ state: 'loading', percent: 12, version: '1.6.1' });
     stop();
     app.says({ state: 'ready', version: '1.6.1' });
     expect(updates.now).toEqual({ state: 'ready', version: '1.6.1' });
@@ -141,20 +135,79 @@ describe('the app\'s update, as the page follows it', () => {
     await Promise.resolve();
     updates.look();
     expect(updates.now).toEqual({ state: 'looking' }); // before the app has answered
-    app.says({ state: 'loading', percent: 40 });
+    const loading = { state: 'loading', percent: 40, version: '1.6.1' } as const;
+    app.says(loading);
     updates.look();
-    expect(updates.now).toEqual({ state: 'loading', percent: 40 });
+    expect(updates.now).toEqual(loading);
     await Promise.resolve();
-    expect(updates.now).toEqual({ state: 'loading', percent: 40 });
+    expect(updates.now).toEqual(loading);
     expect(app.update.look).toHaveBeenCalledTimes(2);
   });
 
   it('an app that does not answer counts as one that could not get it', async () => {
     const app = fakeApp();
     app.update.look.mockRejectedValue(new Error('No handler registered'));
-    app.update.restart.mockRejectedValue(new Error('No handler registered'));
     const updates = appUpdates(app)!;
     updates.look();
+    await vi.waitFor(() => expect(updates.now).toEqual({ state: 'failed' }));
+  });
+});
+
+describe('the restart', () => {
+  const READY: AppUpdate = { state: 'ready', version: '1.6.1' };
+  afterEach(() => { vi.unstubAllGlobals(); });
+
+  it('is asked of the app once the new version is there, and noted before that', async () => {
+    const store = memoryStore();
+    vi.stubGlobal('localStorage', store);
+    const app = fakeApp();
+    const updates = appUpdates(app)!;
+    expect(updates.restart()).toBe(false);
+    app.says({ state: 'loading', percent: 40, version: '1.6.1' });
+    expect(updates.restart()).toBe(false);
+    expect([app.update.restart.mock.calls.length, store.getItem(UPDATE_RESTARTED_KEY)]).toEqual([0, null]);
+    app.says(READY);
+    app.update.restart.mockImplementation(async () => {
+      expect(store.getItem(UPDATE_RESTARTED_KEY)).toBe('1.6.1');
+      return true;
+    });
+    expect(updates.restart()).toBe(true);
+    await Promise.resolve();
+    expect([app.update.restart.mock.calls.length, updates.now]).toEqual([1, READY]);
+  });
+
+  it('is asked once for each version: one that was not installed by it would restart the app for ever', () => {
+    vi.stubGlobal('localStorage', memoryStore({ [UPDATE_RESTARTED_KEY]: '1.6.1' }));
+    const app = fakeApp();
+    const updates = appUpdates(app)!;
+    for (const state of [{ state: 'loading', percent: 40, version: '1.6.1' }, READY] as const) {
+      app.says(state);
+      expect(updates.now).toEqual({ state: 'stuck' });
+    }
+    expect(updates.restart()).toBe(false);
+    app.says({ state: 'ready', version: '1.6.2' });
+    expect(updates.restart()).toBe(true);
+    expect(app.update.restart).toHaveBeenCalledTimes(1);
+  });
+
+  it('is not asked where that could not be noted', () => {
+    vi.stubGlobal('localStorage', { getItem: () => { throw new Error('denied'); }, setItem: () => { throw new Error('denied'); } });
+    const app = fakeApp();
+    const updates = appUpdates(app)!;
+    app.says(READY);
+    expect(updates.restart()).toBe(false);
+    expect(app.update.restart).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['refuses', (app: ReturnType<typeof fakeApp>) => app.update.restart.mockResolvedValue(false)],
+    ['does not answer', (app: ReturnType<typeof fakeApp>) => app.update.restart.mockRejectedValue(new Error('No handler registered'))],
+  ])('an app that %s has failed: the page does not promise a restart for ever', async (_what, answers) => {
+    vi.stubGlobal('localStorage', memoryStore());
+    const app = fakeApp();
+    answers(app);
+    const updates = appUpdates(app)!;
+    app.says(READY);
     updates.restart();
     await vi.waitFor(() => expect(updates.now).toEqual({ state: 'failed' }));
   });

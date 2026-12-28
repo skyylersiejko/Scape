@@ -34,18 +34,20 @@ export function updateHelp(engine: number, app = appUpdate(), store = tabStore()
   };
 }
 
-function appHelp(app: AppUpdate): UpdateHelp {
-  switch (app.state) {
+/** How far it is, and the restart, are the bar's business (ui/UpdateBar.ts), which stands below these words. */
+function appHelp({ state }: AppUpdate): UpdateHelp {
+  switch (state) {
     case 'looking':
       return { text: "This one can't play online any more. Scape is looking for the new one. You can play Willow meanwhile.", button: null };
     case 'loading':
-      return { text: `This one can't play online any more. Scape is downloading the new one: ${app.percent}%. You can play Willow meanwhile.`, button: null };
+      return { text: "This one can't play online any more. Scape is downloading the new one. You can play Willow meanwhile.", button: null };
     case 'ready':
-      return { text: 'The new one is here. Scape closes, and opens again with it in a moment.', button: 'Restart to update' };
+      return { text: 'Once Scape has restarted, you can play online again.', button: null };
     case 'none': // it has looked, and found none
     case 'failed':
+    case 'stuck':
       return {
-        text: "This one can't play online any more, and Scape could not download the new one itself. Get it from scapecg.com and open that. Willow still plays here.",
+        text: `This one can't play online any more, and Scape could not ${state === 'stuck' ? 'install' : 'download'} the new one itself. Get it from scapecg.com and open that. Willow still plays here.`,
         button: 'Open scapecg.com',
       };
   }
@@ -53,10 +55,8 @@ function appHelp(app: AppUpdate): UpdateHelp {
 
 /** What the button of updateHelp() does. */
 export function takeUpdate(engine: number, reload: () => void): void {
-  const app = appUpdate();
-  if (!app) reloadToUpdate(engine, reload);
-  else if (app.state === 'ready') appUpdates()?.restart();
-  else window.open(DOWNLOAD_PAGE); // in the browser, as every link out of the app (electron/main.cjs)
+  if (isDesktopApp()) window.open(DOWNLOAD_PAGE); // in the browser, as every link out of the app (electron/main.cjs)
+  else reloadToUpdate(engine, reload);
 }
 
 /** Loads the page again, and remembers for which version. */
@@ -110,11 +110,18 @@ export function isDesktopApp(page: object = globalThis): boolean {
 /** Where the installers are. */
 export const DOWNLOAD_PAGE = 'https://scapecg.com';
 
-/** How it stands. `failed` is no news for the player as long as this version still plays online. */
+/**
+ * How it stands. `stuck`: the app has restarted for this version already and is still the old one, so
+ * installing it doesn't work here. Neither that nor `failed` is news for the player as long as this
+ * version still plays online.
+ */
 export type AppUpdate =
-  | { readonly state: 'none' | 'looking' | 'failed' }
-  | { readonly state: 'loading'; readonly percent: number }
+  | { readonly state: 'none' | 'looking' | 'failed' | 'stuck' }
+  | { readonly state: 'loading'; readonly percent: number; readonly version: string }
   | { readonly state: 'ready'; readonly version: string };
+
+/** In localStorage: the version that the app has restarted for. Without it, one that can't be installed would restart the app for ever. */
+export const UPDATE_RESTARTED_KEY = 'scape.update-restarted';
 
 /** What electron/preload.cjs gives the page. An answer is null when the page isn't the app's own. */
 export interface UpdateBridge {
@@ -129,8 +136,8 @@ export interface AppUpdates {
   subscribe(listener: () => void): () => void;
   /** This page is too old for the servers: the app looks for a new version at once, and goes on looking. */
   look(): void;
-  /** Closes the app and opens it again as the new version. Only for what the player has pressed. */
-  restart(): void;
+  /** Closes the app and opens it again as the new version. When to do that is decided in ui/UpdateBar.ts alone. False: it won't. */
+  restart(): boolean;
 }
 
 /** One for each bridge, which means one for the page. */
@@ -154,9 +161,11 @@ function follow(bridge: UpdateBridge): AppUpdates {
   let now: AppUpdate = { state: 'none' };
   let heard = false;
   const listeners = new Set<() => void>();
+  const restarted = restartedFor();
   const hear = (next: AppUpdate | null): void => {
     heard = true;
     now = next ?? { state: 'failed' };
+    if ('version' in now && now.version === restarted) now = { state: 'stuck' };
     for (const listener of [...listeners]) listener();
   };
   const fails = () => hear(null);
@@ -175,9 +184,24 @@ function follow(bridge: UpdateBridge): AppUpdates {
       bridge.look().then(hear, fails);
     },
     restart() {
-      void bridge.restart().catch(() => {});
+      if (now.state !== 'ready') return false;
+      try {
+        localStorage.setItem(UPDATE_RESTARTED_KEY, now.version);
+      } catch {
+        return false; // not noted, it could go on for ever
+      }
+      bridge.restart().then((goes) => { if (!goes) fails(); }, fails);
+      return true;
     },
   };
+}
+
+function restartedFor(): string | null {
+  try {
+    return localStorage.getItem(UPDATE_RESTARTED_KEY);
+  } catch {
+    return null;
+  }
 }
 
 function tabStore(): Pick<Storage, 'getItem' | 'setItem'> | null {

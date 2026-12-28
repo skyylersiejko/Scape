@@ -16,6 +16,7 @@
 import type { Navigate } from '../main';
 import '../styles/match-status.css';
 import { el } from '../ui/dom';
+import { updateBar, type UpdateBar } from '../ui/UpdateBar';
 import { beforePlayerReload, endPlayer, playerChanged } from './auth';
 import { configOf } from './config';
 import { isConnectionReleased, onlineHolds, retainOnline, type FirebaseClient } from './firebase';
@@ -135,7 +136,7 @@ export function createOnlinePage(options: OnlinePageOptions): OnlinePage {
       else if (shown === 'unreachable') void retry();
     },
   });
-  // The desktop app's own update: the cover says how far it is, at once, so its button always does what it says.
+  // The desktop app's own update: the cover's words follow it at once.
   appUpdates()?.subscribe(() => { if (cover.kind === 'outdated') draw(Date.now()); });
 
   // ── The connection ──
@@ -422,19 +423,22 @@ export function wordsOf(kind: CoverKind, engine: number | null = null, retrying 
 
 /**
  * One cover over the whole page, under which nothing can be pressed or reached with a key. The
- * first button has the focus.
+ * first button has the focus. In the desktop app the one of a page that is too old has the bar of
+ * the app's update, which restarts it, and goes with the cover.
  */
 function createCover({ act, willow }: { readonly act: () => void; readonly willow: () => void }) {
   const title = el('h1', { attrs: { id: 'online-cover-title' } });
   const text = el('p', { attrs: { id: 'online-cover-text' } });
   const button = el('button', { class: 'btn-green', attrs: { id: 'btn-online-cover', type: 'button' }, on: { click: act } });
   const toWillow = el('button', { attrs: { id: 'btn-online-cover-willow', type: 'button' }, on: { click: willow } }, 'Play Willow');
+  const actions = el('div', { class: 'online-cover-actions' }, button, toWillow);
   const root = el('div', {
     class: 'online-cover',
     attrs: { id: 'online-cover', role: 'alertdialog', 'aria-modal': 'true', 'aria-labelledby': 'online-cover-title', 'aria-describedby': 'online-cover-text' },
-  }, el('div', { class: 'pixel-box online-cover-box' }, title, text, el('div', { class: 'online-cover-actions' }, button, toWillow)));
+  }, el('div', { class: 'pixel-box online-cover-box' }, title, text, actions));
   const below = () => document.getElementById('app');
   let kind: CoverKind | null = null;
+  let update: UpdateBar | null = null;
 
   return {
     get kind() {
@@ -454,6 +458,10 @@ function createCover({ act, willow }: { readonly act: () => void; readonly willo
       kind = next;
       root.dataset.cover = next ?? '';
       below()?.toggleAttribute('inert', next !== null);
+      update?.dispose();
+      update?.el.remove();
+      update = next === 'outdated' ? updateBar({ onCover: true }) : null;
+      if (update) actions.before(update.el);
       if (next === null) {
         root.remove();
         return;

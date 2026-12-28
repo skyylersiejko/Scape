@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 /**
  * The installed app's updates (electron/updates.cjs), with a stand-in for electron-updater. What the
- * real one does with a real package was tried by hand (README.md, "Updates of the desktop app").
+ * real one does with a real package: .github/workflows/windows-update-check.yml, and on a Mac by hand.
  */
 
 type State = { state: string; percent?: number; version?: string };
@@ -89,8 +89,9 @@ async function ready(options: Parameters<typeof setup>[0] = {}) {
 }
 
 describe('when it looks', () => {
-  it('some seconds after the start, then every four hours', async () => {
+  it('a moment after the start, then every four hours', async () => {
     const { updater, updates, load, wait } = setup();
+    expect(TIMES.first).toBe(1_500);
     updates.start();
     await wait(TIMES.first - 1);
     expect(load).not.toHaveBeenCalled(); // nothing of it holds up the start
@@ -130,7 +131,7 @@ describe('when it looks', () => {
     expect(updater.checks).toBe(1);
     answer(newer(updater)());
     await wait(0);
-    expect(updates.lookNow()).toEqual({ state: 'loading', percent: 0 });
+    expect(updates.lookNow()).toEqual({ state: 'loading', percent: 0, version: '1.6.1' });
     await wait(0);
     expect([updater.checks, updater.downloads]).toEqual([1, 1]);
   });
@@ -154,7 +155,7 @@ describe('what the page hears', () => {
     expect(told).toEqual([{ state: 'looking' }, { state: 'none' }]);
   });
 
-  it('a newer one: how much of it is there, each per cent once, then its version', async () => {
+  it('a newer one: which, how much of it is there, each per cent once, and that it is ready', async () => {
     const { updater, updates, told, wait } = setup();
     updater.found = newer(updater);
     updates.start();
@@ -162,7 +163,7 @@ describe('what the page hears', () => {
     for (const percent of [0.4, 36.2, 36.9, 37, 100]) updater.emit('download-progress', { percent });
     updater.emit('update-downloaded');
     expect(told).toEqual([
-      { state: 'looking' }, ...[0, 36, 37, 100].map((percent) => ({ state: 'loading', percent })), { state: 'ready', version: '1.6.1' },
+      { state: 'looking' }, ...[0, 36, 37, 100].map((percent) => ({ state: 'loading', percent, version: '1.6.1' })), { state: 'ready', version: '1.6.1' },
     ]);
   });
 
@@ -175,7 +176,7 @@ describe('what the page hears', () => {
     updater.emit('download-progress', { percent: 100 });
     updater.emit('update-downloaded');
     await wait(1_000);
-    expect(updates.state()).toEqual({ state: 'loading', percent: 100 });
+    expect(updates.state()).toEqual({ state: 'loading', percent: 100, version: '1.6.1' });
     expect(updates.restart()).toBe(false);
     squirrel!.emit('update-downloaded');
     expect(updates.state()).toEqual({ state: 'ready', version: '1.6.1' });
@@ -250,7 +251,7 @@ describe('when it goes wrong', () => {
       await wait(TIMES.silent - 1);
       updater.emit('download-progress', { percent });
     }
-    expect(updates.state()).toEqual({ state: 'loading', percent: 20 });
+    expect(updates.state()).toEqual({ state: 'loading', percent: 20, version: '1.6.1' });
     expect(updater.cancel).not.toHaveBeenCalled();
     await wait(TIMES.silent);
     expect(updater.cancel).toHaveBeenCalledTimes(1);
@@ -265,7 +266,7 @@ describe('when it goes wrong', () => {
 });
 
 describe('the restart', () => {
-  it('comes from the player alone, however long the new version is ready', async () => {
+  it('comes from the page alone, however long the new version is ready: a page that hangs ends no game', async () => {
     const { updater, quit, wait } = await ready();
     await wait(7 * 24 * 60 * 60_000);
     expect(updater.quitAndInstall).not.toHaveBeenCalled();
