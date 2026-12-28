@@ -22,7 +22,8 @@ import { configOf } from './config';
 import { isConnectionReleased, onlineHolds, retainOnline, type FirebaseClient } from './firebase';
 import { ownPresence } from './presence';
 import { createTabGuard, type TabGuard } from './tabLock';
-import { appUpdates, isOutdated, pageIsThere, takeUpdate, updateHelp } from './version';
+import { appUpdates, isDesktopApp, isOutdated, pageIsThere, takeUpdate, updateHelp } from './version';
+import { waitingMatch } from './waitingMatch';
 
 /** With nothing pressed for this long, the connection is given back. */
 export const IDLE_MS = 10 * 60_000;
@@ -131,7 +132,9 @@ export function createOnlinePage(options: OnlinePageOptions): OnlinePage {
     willow: () => navigate({ name: 'willow' }),
     act: () => {
       const shown = cover.kind;
+      const mid = matchBelow();
       if (shown === 'elsewhere' || shown === 'left') guard?.useHere();
+      else if (shown === 'outdated' && mid !== null) navigate({ name: 'match', mid });
       else if (shown === 'outdated' && engine !== null) takeUpdate(engine, reload);
       else if (shown === 'unreachable') void retry();
     },
@@ -241,7 +244,7 @@ export function createOnlinePage(options: OnlinePageOptions): OnlinePage {
       void session?.cancelSearch(); // it must not open a match under this
       appUpdates()?.look();
     }
-    cover.show(kind, kind === null ? null : wordsOf(kind, engine, retrying));
+    cover.show(kind, kind === null ? null : wordsOf(kind, engine, retrying, matchBelow() !== null));
   }
 
   /** What stands in the way now, the most important first. */
@@ -356,6 +359,12 @@ export function createOnlinePage(options: OnlinePageOptions): OnlinePage {
   };
 }
 
+/**
+ * The player's match that still goes on under the cover of an app that is too old: that version plays it to its end, so
+ * the way back comes first and no restart by itself. In a browser "Reload to update" leads back into it.
+ */
+const matchBelow = () => (isDesktopApp() ? waitingMatch() : null);
+
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
 // ── The cover ─────────────────────────────────────────────────────────────────
@@ -381,7 +390,7 @@ export interface CoverWords {
   readonly busy?: boolean;
 }
 
-export function wordsOf(kind: CoverKind, engine: number | null = null, retrying = false): CoverWords {
+export function wordsOf(kind: CoverKind, engine: number | null = null, retrying = false, inMatch = false): CoverWords {
   switch (kind) {
     case 'elsewhere':
       return {
@@ -398,7 +407,13 @@ export function wordsOf(kind: CoverKind, engine: number | null = null, retrying 
         willow: true,
       };
     case 'outdated':
-      return { title: 'There is a new version of Scape', willow: true, ...updateHelp(engine ?? 0) };
+      return {
+        title: 'There is a new version of Scape',
+        willow: true,
+        ...(inMatch
+          ? { text: 'Your match still goes on with this one. After it you need the new one to play online.', button: 'Return to match' }
+          : updateHelp(engine ?? 0)),
+      };
     case 'resting':
       return {
         title: 'Offline to save server slots',
@@ -428,7 +443,7 @@ export function wordsOf(kind: CoverKind, engine: number | null = null, retrying 
  */
 function createCover({ act, willow }: { readonly act: () => void; readonly willow: () => void }) {
   const title = el('h1', { attrs: { id: 'online-cover-title' } });
-  const text = el('p', { attrs: { id: 'online-cover-text' } });
+  const text = el('p', { attrs: { id: 'online-cover-text', role: 'status' } }); // it changes while it is read
   const button = el('button', { class: 'btn-green', attrs: { id: 'btn-online-cover', type: 'button' }, on: { click: act } });
   const toWillow = el('button', { attrs: { id: 'btn-online-cover-willow', type: 'button' }, on: { click: willow } }, 'Play Willow');
   const actions = el('div', { class: 'online-cover-actions' }, button, toWillow);
@@ -460,7 +475,7 @@ function createCover({ act, willow }: { readonly act: () => void; readonly willo
       below()?.toggleAttribute('inert', next !== null);
       update?.dispose();
       update?.el.remove();
-      update = next === 'outdated' ? updateBar({ onCover: true }) : null;
+      update = next === 'outdated' ? updateBar({ onCover: true, isBusy: () => matchBelow() !== null }) : null;
       if (update) actions.before(update.el);
       if (next === null) {
         root.remove();

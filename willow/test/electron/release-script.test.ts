@@ -43,9 +43,11 @@ function repository(before: number | null, now: number | null, tag = true): void
   git('commit', '--quiet', '--allow-empty', '-m', 'Something new');
   git('push', '--quiet', 'origin', 'master', '--tags');
 }
-/** What it says, and its exit code. `gh` says yes to everything. */
+/** The latest release on GitHub. */
+let latest = 'v1.5.0';
+/** What it says, and its exit code. `gh` says yes to everything, and names the latest release. */
 function release(...args: string[]): { code: number | null; said: string } {
-  put('bin/gh', '#!/bin/sh\nexit 0\n', 0o755);
+  put('bin/gh', `#!/bin/sh\n[ "$1 $2" = "release view" ] && echo '${latest}'\nexit 0\n`, 0o755);
   put('notes.md', '- new\n');
   const { status, stdout, stderr } = spawnSync(join(checkout, 'release.sh'), args, { cwd: checkout, encoding: 'utf8', input: '', env: { ...process.env, PATH: `${join(dir, 'bin')}:${process.env.PATH}` } });
   return { code: status, said: `${stdout}${stderr}` };
@@ -55,6 +57,7 @@ const untouched = () => expect([git('status', '--porcelain').toString(), git('lo
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), 'scape-release-script-'));
   checkout = join(dir, 'copy');
+  latest = 'v1.5.0';
 });
 afterEach(() => { rmSync(dir, { recursive: true, force: true }); });
 
@@ -80,6 +83,29 @@ describe.runIf(process.platform === 'darwin')('release.sh and the protocol versi
     expect(deployed.code).toBe(1);
     expect(deployed.said).toContain(`protocol version ${change}: no --deploy. The website goes live last, by hand: ${runbook}`);
     untouched();
+  });
+
+  it('compares with what the players have: the last version can be one that has a tag and was never published', () => {
+    repository(9, 9);
+    contract(8);
+    git('add', '-A');
+    git('commit', '--quiet', '-m', 'as v1.4.2 was');
+    git('tag', '-a', 'v1.4.2', '-m', 'Scape v1.4.2');
+    git('push', '--quiet', 'origin', 'v1.4.2');
+    git('reset', '--quiet', '--hard', 'HEAD~1');
+    latest = 'v1.4.2';
+    const { code, said } = release('--check', '1.5.1');
+    expect(code).toBe(0);
+    expect(said).toContain('v1.5.0 was never published: the players have v1.4.2');
+    expect(said).toContain('Protocol version 8 -> 9: follow');
+    expect(release('1.5.1', '--notes', join(dir, 'notes.md'), '--deploy').said).toContain('protocol version 8 -> 9: no --deploy.');
+    untouched();
+  });
+
+  it('stops when GitHub does not name its latest release', () => {
+    repository(9, 9);
+    latest = '';
+    expect(release('--check', '1.6.0')).toEqual({ code: 1, said: expect.stringContaining('GitHub does not say which release of skyylersiejko/Scape is its latest') });
   });
 
   it('stops when it finds no protocol version', () => {

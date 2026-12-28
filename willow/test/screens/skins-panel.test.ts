@@ -183,6 +183,25 @@ describe('Use this card back', () => {
     expect([server.value('profiles/me1/s'), note()]).toEqual([null, 'This is your card back now.']);
   });
 
+  it('one that is not kept yet says so on the page: no update restarts the app over it (ui/UpdateBar.ts)', async () => {
+    const isUnfinished = () => $('#lobby-skins')!.hasAttribute('data-unfinished');
+    await maker(poster(server, 'me1', 'Fox'));
+    expect(isUnfinished()).toBe(false);
+    press('Ember');
+    expect(isUnfinished()).toBe(true);
+    press('Original'); // as it is kept
+    expect(isUnfinished()).toBe(false);
+    press('Ember');
+    server.rule = () => false;
+    $('#btn-skin-use')!.click();
+    await settle();
+    expect(isUnfinished()).toBe(true);
+    server.rule = () => true;
+    $('#btn-skin-use')!.click();
+    await settle();
+    expect([isUnfinished(), server.value('profiles/me1/s')]).toEqual([false, '2cbe6']);
+  });
+
   it('refused: the player is told, and can try again with what they made', async () => {
     await maker(poster(server, 'me1', 'Fox'));
     press('Ember');

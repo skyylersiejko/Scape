@@ -1,11 +1,11 @@
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { appendFileSync, cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { release, tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { asksForTeam, fileProblems, fitsSignature, runsWhere } from '../../tools/electron/check-update.mjs';
+import { asksForTeam, coreOf, fileProblems, fitsSignature, keepsOlderAway, runsWhere, sameId } from '../../tools/electron/check-update.mjs';
 
 /** What release.sh asks before a release leaves the Mac (tools/electron/check-update.mjs), and the settings behind it. */
 
@@ -66,6 +66,10 @@ describe('the build settings', () => {
     expect(releaseScript).toContain(`REPO="${own.build.publish.owner}/${own.build.publish.repo}"`);
   });
 
+  it('keep the id that the installed apps have, old name and all: they look in the update for an app of their own', () => {
+    expect(own.build.appId).toBe('com.scape.botdemo');
+  });
+
   it('make what each system updates itself with: the zip on a Mac, the installer on Windows, which never asks for an administrator', () => {
     expect(own.build.mac.target).toEqual(['dmg', 'zip']);
     expect(own.build.win.target.map(({ target }: { target: string }) => target)).toEqual(['nsis']);
@@ -120,12 +124,40 @@ describe.runIf(process.platform === 'darwin')('signatures', () => {
   });
 });
 
-it.runIf(process.platform === 'darwin').each([
-  ['13.0', '13.0', true], ['13.0', '12.0', true], ['13.0', '14.0', false], ['10.15', '11.0', false],
-])('an app for macOS %s takes one that needs %s: %s', (before, now, takes) => {
-  const app = (needs: string) => {
-    put(`${needs}.app/Contents/Info.plist`, `<?xml version="1.0"?><plist version="1.0"><dict><key>LSMinimumSystemVersion</key><string>${needs}</string></dict></plist>`);
-    return join(dir, `${needs}.app`);
+describe.runIf(process.platform === 'darwin')('what the new Mac app is', () => {
+  const app = (key: string, value: string) => {
+    put(`${value}.app/Contents/Info.plist`, `<?xml version="1.0"?><plist version="1.0"><dict><key>${key}</key><string>${value}</string></dict></plist>`);
+    return join(dir, `${value}.app`);
   };
-  expect(runsWhere(app(before), app(now))).toBe(takes);
+  const needs = (macOS: string) => app('LSMinimumSystemVersion', macOS);
+
+  it.each([
+    ['13.0', '13.0', true], ['13.0', '12.0', true], ['13.0', '14.0', false], ['10.15', '11.0', false],
+  ])('for macOS %s, the next one for %s: it can be opened wherever the last one can: %s', (before, now, takes) => {
+    expect(runsWhere(needs(before), needs(now))).toBe(takes);
+  });
+
+  it('under another id no installed app would find it', () => {
+    const [one, other] = [app('CFBundleIdentifier', 'com.example.one'), app('CFBundleIdentifier', 'com.example.other')];
+    expect([sameId(one, one), sameId(one, other)]).toEqual([true, false]);
+  });
+
+  it.each<[string, string, boolean]>([
+    ['minimumSystemVersion: 23.0.0', 'as electron-updater counts', true],
+    ['minimumSystemVersion: 24.1.0', 'more than it needs', true],
+    ['minimumSystemVersion: 22.6.0', 'less than it needs', false],
+    ['minimumSystemVersion: 14.0.0', 'the number of macOS: every Mac has more', false],
+    ['minimumSystemVersion: "14.0"', 'which can not even be compared', false],
+    ['minimumSystemVersion: 23.0', 'a number, and not three parts', false],
+    ['', 'nothing said', false],
+  ])('one for macOS 14 keeps the older Macs away with "%s" (%s): %s', (line, _what, keeps) => {
+    put('latest-mac.yml', `version: 1.7.0\n${line}\n`);
+    expect(keepsOlderAway(dir, needs('14.0'))).toBe(keeps);
+  });
+
+  it('that count of its own is the one of this Mac', () => {
+    expect([coreOf('12.0'), coreOf('14.0'), coreOf('15.4'), coreOf('26.1'), coreOf('27.0')]).toEqual(['21.0.0', '23.0.0', '24.0.0', '25.0.0', '27.0.0']);
+    const here = execFileSync('/usr/bin/sw_vers', ['-productVersion'], { encoding: 'utf8' });
+    expect(coreOf(here).split('.')[0]).toBe(release().split('.')[0]);
+  });
 });

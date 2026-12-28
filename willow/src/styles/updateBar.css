@@ -3,7 +3,7 @@
    else does, down to the app's smallest window (960 x 600, electron/main.cjs), and nothing in it is animated. */
 
 .update-box { display: flex; align-items: center; gap: 10px 12px; }
-.update-box[hidden], .update-buttons[hidden], .update-buttons > [hidden] { display: none; }
+.update-box[hidden], .update-blocks[hidden], .update-buttons[hidden], .update-buttons > [hidden] { display: none; }
 .update-main { flex: 1; min-width: 0; container-type: inline-size; }
 /* As wide as twenty blocks of whole pixels, with 2 px between them and 4 px of frame at both ends (46 px in all; one
    less is asked for, or a rounding error could cost every block a pixel). */
@@ -12,7 +12,7 @@
 .update-line p { font-size: inherit; line-height: inherit; }
 .update-line p > span { display: inline-block; }
 .update-percent { font: 400 11px/1 'Press Start 2P', monospace; color: var(--gold); }
-.update-blocks { display: flex; gap: 2px; margin-top: 3px; padding: 2px; background: var(--ink); border: 2px solid #000; }
+.update-blocks { display: flex; gap: 2px; margin-top: 3px; padding: 2px; background: var(--ink); border: 2px solid #000; forced-color-adjust: none; }
 .update-blocks > i { flex: none; width: var(--block); height: 11px; background: var(--panel-2); }
 .update-blocks > .is-full { background: var(--sage); box-shadow: inset 1px 1px 0 var(--sage-l), inset -1px -1px 0 var(--sage-d); }
 .is-ready .update-blocks > .is-full { background: var(--gold); box-shadow: inset 1px 1px 0 var(--gold-l), inset -1px -1px 0 var(--gold-d); }
@@ -28,26 +28,32 @@
 .start-screen .update-box { flex-direction: column; width: 318px; padding: 10px 14px 12px; background: var(--panel); border: 2px solid #000; box-shadow: inset 0 0 0 2px var(--bevel); }
 @supports (corner-shape: notch) { .start-screen .update-box { border-radius: 4px; corner-shape: notch; } } /* as every pixel box (style.css) */
 .start-screen .update-main { flex: none; width: 100%; }
-@media (min-height: 840px) {
-  .start-screen > .update-bar { top: auto; bottom: 40px; left: calc(50% - 239px); }
+@media (min-height: 860px) {
+  .start-screen > .update-bar { top: auto; bottom: 78px; left: calc(50% - 239px); } /* clear of what Willow learned, two lines (willowNotice.css) */
   .start-screen .update-box { width: 478px; padding: 12px 14px 14px; }
   .start-screen .update-line { font-size: 16px; line-height: 22px; }
   .start-screen .update-percent { font-size: 12px; }
   .start-screen .update-blocks > i { height: 16px; }
 }
 
-/* The lobby: in its bar, on every tab. Beside the longest name and the largest numbers there is room for it from 1420 px
-   on. In a narrower window it is a row of its own, as low as can be: one line, with the blocks first, so that they stay
-   where they are while the words count down. */
+/* The lobby: in its bar, on every tab. With its two buttons there is room for it beside the longest name and the largest
+   numbers from 1560 px on. In a narrower window, and that is the app as it opens (1440 px), it is a row of its own: one
+   line, with the blocks first, so that they stay where they are while the words count down, and as high from the first
+   block to the last word, so that the lobby moves once. */
 .lobby-navbar .update-main { flex: none; width: 406px; }
-@media (max-width: 1419.98px) {
+.lobby-navbar .update-buttons { flex-wrap: nowrap; }
+@media (min-width: 1560px) {
+  .lobby-navbar > .update-bar { order: 1; }
+  .lobby-navbar > .lobby-bar-end { order: 2; }
+}
+@media (max-width: 1559.98px) {
   .lobby-online .lobby-navbar:has(.update-box:not([hidden])) { flex-wrap: wrap; row-gap: 6px; }
-  .lobby-navbar > .update-bar:has(> .update-box:not([hidden])) { order: 1; flex: 1 0 100%; }
+  .lobby-navbar > .update-bar:has(> .update-box:not([hidden])) { flex: 1 0 100%; }
+  .lobby-navbar .update-box { min-height: 32px; }
   .lobby-navbar .update-main { display: flex; flex: 1; flex-wrap: wrap; align-items: center; gap: 4px 12px; }
   .lobby-navbar .update-main > * { --block: min(28px, round(down, (100vw - 695px) / 20, 1px)); } /* 695 px: the words, the buttons, the gaps and the frame */
   .lobby-navbar .update-line { width: auto; }
   .lobby-navbar .update-blocks { order: -1; margin-top: 0; }
-  .lobby-navbar .is-ready { min-height: 32px; } /* as high without its buttons, while it waits */
   .lobby-navbar .update-buttons button { min-height: 32px; padding-block: 4px; }
 }
 

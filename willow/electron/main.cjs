@@ -2,7 +2,7 @@ const { app, BrowserWindow, ipcMain, Menu, net, protocol, shell } = require('ele
 const fs = require('fs');
 const path = require('path');
 const { pathToFileURL } = require('url');
-const { answerPage, canReplaceBundle, createLog, createUpdates } = require('./updates.cjs');
+const { answerPage, createLog, createUpdates, placeOfBundle } = require('./updates.cjs');
 
 const isDev = process.env.ELECTRON_DEV === 'true';
 const VITE_DEV_URL = 'http://localhost:5173/willow/';
@@ -118,7 +118,7 @@ function makeUpdates() {
     load: isInstalled
       ? () => ({ updater: require('electron-updater').autoUpdater, squirrel: isMac ? require('electron').autoUpdater : null })
       : null,
-    canReplace: () => !isMac || canReplaceBundle(path.join(process.execPath, '..', '..', '..')),
+    place: () => (isMac ? placeOfBundle(path.join(process.execPath, '..', '..', '..')) : 'here'),
     tell: (state) => BrowserWindow.getAllWindows().forEach((win) => win.webContents.send('update:changed', state)),
     quit: () => app.quit(),
     log: createLog(path.join(app.getPath('userData'), 'updates.log')),

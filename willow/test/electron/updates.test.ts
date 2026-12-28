@@ -1,7 +1,7 @@
 import { EventEmitter } from 'node:events';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import { tmpdir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -12,32 +12,41 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 type State = { state: string; percent?: number; version?: string };
 interface Updates { start(): void; state(): State; lookNow(): State; restart(): boolean; isRestarting(): boolean }
-const { TIMES, answerPage, canReplaceBundle, createLog, createUpdates } = createRequire(import.meta.url)('../../electron/updates.cjs') as {
-  TIMES: Record<'first' | 'every' | 'waiting' | 'silent', number>;
+const { TIMES, answerPage, createLog, createUpdates, placeOfBundle } = createRequire(import.meta.url)('../../electron/updates.cjs') as {
+  TIMES: Record<'first' | 'every' | 'soon' | 'silent', number>;
   answerPage(ipcMain: unknown, updates: Updates, isOwn: (url: string) => boolean): void;
-  canReplaceBundle(bundle: string): boolean;
   createLog(file: string, most?: number): Record<'info' | 'warn' | 'error', (message: unknown) => void>;
   createUpdates(options: Record<string, unknown>): Updates;
+  placeOfBundle(bundle: string): 'here' | 'misplaced' | 'locked';
 };
 
-/** electron-updater, as far as the module uses it: a failure is thrown and also told as an event, as there. */
+/**
+ * electron-updater, as far as the module uses it: a failure is thrown and also told as an event, and whoever asks while
+ * a look or a download is under way gets that one, as there.
+ */
 class FakeUpdater extends EventEmitter {
   checks = 0;
   downloads = 0;
+  checkForUpdatesPromise: Promise<unknown> | null = null;
+  downloadPromise: Promise<unknown> | null = null;
+  disableDifferentialDownload = false;
   readonly quitAndInstall = vi.fn();
   readonly cancel = vi.fn();
   found: (() => unknown) | null = null;
   download: () => unknown = () => new Promise(() => {});
 
-  checkForUpdates = () => {
+  checkForUpdates = () => this.checkForUpdatesPromise ??= this.look().finally(() => { this.checkForUpdatesPromise = null; });
+  downloadUpdate = () => this.downloadPromise ??= this.load().finally(() => { this.downloadPromise = null; });
+
+  private look(): Promise<unknown> {
     this.checks += 1;
     return this.answer(() => (this.found ? this.found() : { isUpdateAvailable: false, updateInfo: { version: '1.6.0' } }));
-  };
+  }
 
-  downloadUpdate = () => {
+  private load(): Promise<unknown> {
     this.downloads += 1;
     return this.answer(this.download);
-  };
+  }
 
   private async answer(what: () => unknown): Promise<unknown> {
     try {
@@ -73,7 +82,7 @@ function setup({ mac = false, ...options }: { mac?: boolean } & Record<string, u
   const lines: string[] = [];
   const log = { info: (line: string) => lines.push(line), warn: (line: string) => lines.push(line), error: (line: string) => lines.push(line) };
   const load = vi.fn(() => ({ updater, squirrel }));
-  const updates = createUpdates({ load, canReplace: () => true, tell: (state: State) => told.push(state), quit, log, ...options });
+  const updates = createUpdates({ load, place: () => 'here', tell: (state: State) => told.push(state), quit, log, ...options });
   return { updater, squirrel, told, quit, lines, load, updates, wait: (ms: number) => vi.advanceTimersByTimeAsync(ms) };
 }
 
@@ -112,12 +121,12 @@ describe('when it looks', () => {
     expect(updates.lookNow()).toEqual({ state: 'looking' }); // the page has its answer right away
     await wait(0);
     expect(updater.checks).toBe(1);
-    await wait(TIMES.waiting);
+    await wait(TIMES.soon);
     expect(updater.checks).toBe(2);
     updater.found = newer(updater);
-    await wait(TIMES.waiting);
+    await wait(TIMES.soon);
     updater.emit('update-downloaded');
-    await wait(10 * TIMES.waiting);
+    await wait(10 * TIMES.soon);
     expect(updater.checks).toBe(3);
   });
 
@@ -197,7 +206,7 @@ describe('when it goes wrong', () => {
   it.each([
     ['there is no network', (updater: FakeUpdater) => { updater.found = fails('net::ERR_INTERNET_DISCONNECTED'); }],
     ['the download breaks off', (updater: FakeUpdater) => { updater.found = newer(updater); updater.download = fails('sha512 checksum mismatch'); }],
-  ])('%s: it says so to the page alone, and tries again later', async (_what, breaks) => {
+  ])('%s: it says so to the page alone, and tries again soon', async (_what, breaks) => {
     const { updater, updates, told, quit, wait } = setup();
     breaks(updater);
     updates.start();
@@ -205,19 +214,61 @@ describe('when it goes wrong', () => {
     expect(told.at(-1)).toEqual({ state: 'failed' });
     updater.found = newer(updater);
     updater.download = () => new Promise(() => {});
-    await wait(TIMES.every);
+    await wait(TIMES.soon);
     updater.emit('update-downloaded');
     expect(updates.state()).toEqual({ state: 'ready', version: '1.6.1' });
     expect(quit).not.toHaveBeenCalled();
   });
 
-  it('the app can not be replaced where it is (its disk image): it does not even look', async () => {
-    const { updates, load, lines, wait } = setup({ canReplace: () => false });
+  it('what goes on failing is tried three times soon, then as rarely as if nothing had happened, and after a look that worked it starts over', async () => {
+    const { updater, updates, wait } = setup();
+    updater.found = fails('net::ERR_INTERNET_DISCONNECTED'); // the lid was just opened: no Wi-Fi yet
+    updates.start();
+    await wait(TIMES.first);
+    for (const looks of [2, 3, 4]) {
+      await wait(TIMES.soon);
+      expect(updater.checks).toBe(looks);
+    }
+    await wait(TIMES.every - 1);
+    expect(updater.checks).toBe(4);
+    updater.found = null;
+    await wait(1);
+    expect([updater.checks, updates.state()]).toEqual([5, { state: 'none' }]);
+    updater.found = fails('net::ERR_INTERNET_DISCONNECTED');
+    await wait(TIMES.every + TIMES.soon);
+    expect(updater.checks).toBe(7);
+  });
+
+  it('the app can not be replaced where it is (its disk image): the page hears that alone, and it never asks the network', async () => {
+    const { updates, load, told, wait } = setup({ place: () => 'misplaced' });
+    updates.start();
+    await wait(TIMES.first + 3 * TIMES.every);
+    expect(new Set(told.map(({ state }) => state))).toEqual(new Set(['looking', 'misplaced']));
+    expect(updates.state()).toEqual({ state: 'misplaced' });
+    expect(updates.lookNow()).toEqual({ state: 'misplaced' }); // for a page that is too old, too
+    expect(updates.restart()).toBe(false);
+    expect(load).not.toHaveBeenCalled();
+  });
+
+  it('it is moved while it runs: the next look finds that', async () => {
+    let place = 'misplaced';
+    const { updater, updates, wait } = setup({ place: () => place });
+    updates.start();
+    await wait(TIMES.first);
+    expect(updates.state()).toEqual({ state: 'misplaced' });
+    place = 'here';
+    updater.found = newer(updater);
+    await wait(TIMES.every);
+    expect(updates.state()).toEqual({ state: 'loading', percent: 0, version: '1.6.1' });
+  });
+
+  it('this user may not replace it, in an Applications folder of somebody else: it does not even look', async () => {
+    const { updates, load, lines, wait } = setup({ place: () => 'locked' });
     updates.start();
     await wait(TIMES.first);
     expect(updates.state()).toEqual({ state: 'failed' });
     expect(load).not.toHaveBeenCalled();
-    expect(lines.join('\n')).toContain('can not be replaced');
+    expect(lines.join('\n')).toContain('may not replace');
   });
 
   it('electron-updater itself can not be loaded', async () => {
@@ -235,11 +286,30 @@ describe('when it goes wrong', () => {
     expect(updates.state()).toEqual({ state: 'looking' });
     await wait(1);
     expect(updates.state()).toEqual({ state: 'failed' });
-    await wait(TIMES.waiting - 1);
+    await wait(TIMES.soon - 1);
     expect(updates.state()).toEqual({ state: 'failed' }); // long enough to be read
     await wait(1);
     expect(updates.state()).toEqual({ state: 'looking' });
     expect(updater.checks).toBe(2);
+  });
+
+  it('a download that hangs where nothing stops it, in the parts that have changed: the next look begins anew, with the whole file', async () => {
+    const { updater, updates, wait } = setup();
+    updater.found = newer(updater);
+    updates.start();
+    await wait(TIMES.first);
+    expect([updater.downloads, updater.disableDifferentialDownload]).toEqual([1, false]);
+    await wait(TIMES.silent);
+    expect(updates.state()).toEqual({ state: 'failed' });
+    await wait(TIMES.soon);
+    expect([updater.checks, updater.downloads, updater.disableDifferentialDownload]).toEqual([2, 2, true]);
+    updater.emit('update-downloaded');
+    expect(updates.state()).toEqual({ state: 'ready', version: '1.6.1' });
+  });
+
+  it('what it makes electron-updater forget is what that one keeps, in the version that the app has', () => {
+    const itself = readFileSync(createRequire(import.meta.url).resolve('electron-updater/out/AppUpdater.js'), 'utf8');
+    for (const line of ['if (checkForUpdatesPromise != null)', 'let checkForUpdatesPromise = this.checkForUpdatesPromise;', 'if (this.downloadPromise != null)', 'disableDifferentialDownload: this.disableDifferentialDownload,']) expect(itself).toContain(line);
   });
 
   it('a download that hangs is stopped; one that goes on is not, however long it takes', async () => {
@@ -349,19 +419,29 @@ describe('files', () => {
     rmSync(dir, { recursive: true, force: true });
   });
 
-  it('a Mac app can be replaced where it and its folder can be written', () => {
+  it('a Mac app can be replaced where it and its folder can be written; elsewhere it is for the player to move it', () => {
     const app = join(dir, 'Scape.app');
-    expect(canReplaceBundle(app)).toBe(false);
+    expect(placeOfBundle(app)).toBe('misplaced');
     mkdirSync(app);
-    expect(canReplaceBundle(app)).toBe(true);
+    expect(placeOfBundle(app)).toBe('here');
     chmodSync(app, 0o555);
-    expect(canReplaceBundle(app)).toBe(false);
+    expect(placeOfBundle(app)).toBe('misplaced');
     chmodSync(app, 0o755);
     symlinkSync(app, join(tmpdir(), `${dir.split('/').pop()}.app`));
-    chmodSync(dir, 0o555); // as /Applications is for a player who isn't an administrator
-    expect(canReplaceBundle(app)).toBe(false);
-    expect(canReplaceBundle(join(tmpdir(), `${dir.split('/').pop()}.app`))).toBe(false); // it is the real place that counts
+    chmodSync(dir, 0o555); // as a disk image is
+    expect(placeOfBundle(app)).toBe('misplaced');
+    expect(placeOfBundle(join(tmpdir(), `${dir.split('/').pop()}.app`))).toBe('misplaced'); // it is the real place that counts
     rmSync(join(tmpdir(), `${dir.split('/').pop()}.app`));
+  });
+
+  it('in an Applications folder it is where it belongs: a player who may not write there has nothing to put right', () => {
+    const applications = join(dir, 'Applications');
+    const app = join(applications, 'Scape.app');
+    mkdirSync(app, { recursive: true });
+    expect(placeOfBundle(app)).toBe('here');
+    chmodSync(applications, 0o555); // as /Applications is for a player who isn't an administrator
+    expect(placeOfBundle(app)).toBe('locked');
+    chmodSync(applications, 0o755);
   });
 
   it('the log has one short line for each thing, and begins anew when it is long', () => {
@@ -377,6 +457,14 @@ describe('files', () => {
     expect(readFileSync(file, 'utf8').trimEnd().split('\n')).toHaveLength(4);
     createLog(file, 100).info('anew');
     expect(readFileSync(file, 'utf8').trimEnd().split('\n')).toHaveLength(1);
+  });
+
+  it('the log says nothing of who the player is: they may pass it on', () => {
+    const file = join(dir, 'updates.log');
+    const log = createLog(file);
+    log.info('Generated new staging user ID: 0af000fc-0000-5000-8000-000000000000');
+    log.info(`New version 1.6.1 has been downloaded to ${homedir()}/Library/Caches/scape-willow-updater/pending/Scape.zip`);
+    expect(readFileSync(file, 'utf8').replace(/^\S+ /, '')).toBe('New version 1.6.1 has been downloaded to ~/Library/Caches/scape-willow-updater/pending/Scape.zip\n');
   });
 
   it('a log that can not be written stops nothing', () => {

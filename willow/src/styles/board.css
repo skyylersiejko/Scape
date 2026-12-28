@@ -209,13 +209,14 @@
 }
 /* The rope: the last seconds of the time that runs, a fuse along the line between the two sides, at the edge of whoever
    has to act. It burns from its right end: the cord moves out at the left (clocks.ts), so nothing but a layer moves. */
-.rope { position: absolute; right: 0; left: 0; z-index: 1; height: 6px; clip-path: inset(-8px 0); pointer-events: none; }
+.rope { position: absolute; right: 0; left: 0; z-index: 1; height: 6px; clip-path: inset(-8px 0); pointer-events: none; forced-color-adjust: none; }
 .rope[hidden] { display: none; }
 .rope[data-side='mine'] { bottom: -4px; }
 .rope[data-side='theirs'] { top: -4px; }
 .rope > i { position: absolute; inset: 0; background: repeating-linear-gradient(115deg, #d9a066 0 6px, #8f563b 6px 9px); border-block: 1px solid #000; transition: transform .25s linear; will-change: transform; }
-.rope > i::after { content: ''; position: absolute; top: -5px; right: -2px; width: 14px; height: 14px; background: conic-gradient(#fff 0 25%, var(--gold) 0 50%, #ff7a3c 0 75%, var(--gold) 0) 50% / 100% no-repeat; clip-path: polygon(50% 0, 62% 34%, 100% 50%, 62% 66%, 50% 100%, 38% 66%, 0 50%, 38% 34%); animation: rope-spark .3s steps(2) infinite; }
-@keyframes rope-spark { to { transform: rotate(90deg) scale(1.25); } }
+/* The spark: two pictures of 7 x 7 pixels in one, upright and slanted. */
+.rope > i::after { content: ''; position: absolute; top: -5px; right: -2px; width: 14px; height: 14px; background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 14 7' shape-rendering='crispEdges'%3E%3Cpath fill='%23ff7a3c' d='M3 0h1v1H3zM0 3h1v1H0zM6 3h1v1H6zM3 6h1v1H3zM8 1h1v1H8zM12 1h1v1h-1zM8 5h1v1H8zM12 5h1v1h-1z'/%3E%3Cpath fill='%23e8c547' d='M3 1h1v1H3zM2 2h3v3H2zM1 3h5v1H1zM3 5h1v1H3zM10 1h1v1h-1zM9 2h3v3H9zM8 3h5v1H8zM10 5h1v1h-1z'/%3E%3Cpath fill='%23fff' d='M3 2h1v3H3zM2 3h3v1H2zM10 2h1v3h-1zM9 3h3v1H9z'/%3E%3C/svg%3E") 0 0 / 28px 14px; animation: rope-spark .3s steps(2) infinite; }
+@keyframes rope-spark { to { background-position: -28px 0; } }
 @media (prefers-reduced-motion: reduce) {
   .rope > i { transition: none; }
   .rope > i::after { animation: none; }
@@ -368,8 +369,10 @@
 .wide .attack-zone {
   --a: clamp(var(--attacker-w), (100cqw - 8px * (var(--up) + var(--tap) - 1)) / (var(--up) * 5 / 7 + var(--tap) * 7 / 5), var(--between) - 16px);
   --w: calc(var(--a) * 5 / 7); --h: var(--a); --long: calc(var(--a) * 7 / 5); --standing: 25; --lying: 49; flex: 1 1 0; justify-content: center; min-width: min(300px, 30vw); min-height: 0; height: calc(var(--attacker-w) + 18px); margin: 6px 0; padding: 4px 8px;
-  z-index: 2; /* over the rope */
 }
+/* The rope burns over its ground and under its cards, also with the pointer in it. */
+.wide .attack-zone.fan { z-index: auto; }
+:where(.wide .attack-zone) > .card { z-index: 2; }
 /* Its dark ground on the bar's red, so that its cards stand out, grows with them. Where a being is dragged in, it shows. */
 .wide .attack-zone, .wide .attack-zone.drag-over { background: none !important; border-color: transparent !important; box-shadow: none !important; outline: 0; }
 .wide .attack-zone::before { content: ''; position: absolute; inset: 50% 0 auto; height: calc(var(--a) + 14px); translate: 0 -50%; background: rgba(27, 20, 38, .8); border: 2px solid #000; box-shadow: var(--frame); pointer-events: none; }
@@ -413,7 +416,9 @@
 .wide .my-life-words b { font-weight: normal; color: var(--gold); }
 /* The stack's column covers the end of the line. */
 .wide .game-area:has(> .stack-col) .rope { right: calc(var(--stack-w) + 24px); }
-.wide .my-life > .game-clock { position: absolute; top: -16px; left: calc(var(--life) / 2 + 10px); }
+.wide .my-life > .game-clock { position: absolute; top: -17px; left: calc(var(--life) / 2 + 7px); padding: 0 3px; background: var(--ink); } /* its red on the green of the player's side can't be read */
+/* The player's side is drawn over the line's lower edge. */
+.wide .rope[data-side='mine'] { bottom: -1px; }
 
 /* Pass Priority at the right of the hand, by the cards the player plays, over the log: wherever the player has priority. */
 /* It never makes the foot higher than the hand needs: what it holds stands at the foot of it. */

@@ -114,11 +114,12 @@ describe('the installed app', () => {
     expect(app.quit).toHaveBeenCalledTimes(1);
   });
 
-  it('on its disk image, which nobody can write to, it does not look', async () => {
+  it('on its disk image, which nobody can write to, it does not look, and says that it is in the wrong place', async () => {
     rmSync(join(dir, 'Scape.app'), { recursive: true });
-    const { updater, ask } = await start();
+    const { updater, ask, sent } = await start();
     expect(updater.checkForUpdates).not.toHaveBeenCalled();
-    expect(ask('update:state')).toEqual({ state: 'failed' });
+    expect(ask('update:state')).toEqual({ state: 'misplaced' });
+    expect(sent.at(-1)).toEqual(['update:changed', { state: 'misplaced' }]);
   });
 });
 

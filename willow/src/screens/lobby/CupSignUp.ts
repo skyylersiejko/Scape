@@ -5,6 +5,7 @@
 
 import { LOADING, watchMissing, type Missing } from '../../net/account';
 import { cupOf } from '../../net/cup';
+import { CUP_SIGN_UP_GAP_MS } from '../../net/contract';
 import { cupSignUpOf, type SignUpProblem } from '../../net/cupSignUp';
 import { cupClock, cupDay } from '../../ui/cup';
 import { el } from '../../ui/dom';
@@ -41,6 +42,9 @@ export function cupSignUp(ctx: LobbyPanelContext, id: string): MountedItem {
   const signUp = cupSignUpOf(ctx);
   let missing: Missing | null = LOADING;
   let problem: SignUpProblem | null = null;
+  /** What it was about: the cup, and whether the player was in. */
+  let problemOf = '';
+  let forget: ReturnType<typeof setTimeout> | undefined;
   let off: (() => void) | null = null;
 
   const day = el('p', { attrs: { id: `${id}-day` } });
@@ -59,18 +63,29 @@ export function cupSignUp(ctx: LobbyPanelContext, id: string): MountedItem {
   const row = el('div', { class: 'cup-sign-up', attrs: { id: `${id}-sign-up` } },
     day, count, join, inRow, gate.el, note);
 
+  const about = () => `${signUp.cup?.k} ${signUp.isIn}`;
+
   async function change(to: boolean, byKeyboard: boolean): Promise<void> {
-    problem = null;
-    problem = await signUp.change(to);
+    say(null);
+    say(await signUp.change(to));
     draw();
-    // The button that was pressed is gone: whoever uses the keyboard goes on with the other one.
-    if (byKeyboard && problem === null) (to ? back : join).focus();
+    // While it was on its way the button could not be pressed, and lost the focus. Once it is done the other one is in its place.
+    if (byKeyboard) ((problem === null) === to ? back : join).focus();
+  }
+
+  function say(next: SignUpProblem | null): void {
+    clearTimeout(forget);
+    problem = next;
+    problemOf = about();
+    if (next === 'early') forget = setTimeout(() => { say(null); draw(); }, CUP_SIGN_UP_GAP_MS);
   }
 
   function draw(): void {
     if (!ctx.visible) return;
+    row.toggleAttribute('data-unfinished', signUp.unanswered); // no restart for an update (ui/UpdateBar.ts)
     row.hidden = signUp.cup === null;
     if (signUp.cup === null) return;
+    if ((problem === 'offline' && ctx.presence.isConnected()) || problemOf !== about()) say(null); // no longer true
     const { k } = signUp.cup;
     const hasPoints = cup.now.begun?.k === k && Boolean(cup.mine);
     line(day, cupClock(cup.now, ctx.serverNow())?.state === 'closing' ? SIGN_UP_TEXT.next(cupDay(signUp.cup)) : '');
@@ -91,7 +106,7 @@ export function cupSignUp(ctx: LobbyPanelContext, id: string): MountedItem {
     else {
       off?.();
       off = null;
-      problem = null;
+      say(null);
     }
     draw();
   }
@@ -109,6 +124,7 @@ export function cupSignUp(ctx: LobbyPanelContext, id: string): MountedItem {
     dispose() {
       for (const stop of offs) stop();
       off?.();
+      clearTimeout(forget);
     },
   };
 }

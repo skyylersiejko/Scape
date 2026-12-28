@@ -386,6 +386,7 @@ export function mountChatDock(ctx: ShellContext, deps: ChatDockDeps): ChatDock {
   function setFolded(win: DockWindow, folded: boolean): void {
     win.state.folded = folded;
     win.el.classList.toggle('is-folded', folded);
+    win.el.toggleAttribute('data-unfinished', !folded); // a conversation: no update restarts the app by itself (UpdateBar.ts)
     win.thread.el.hidden = folded;
     win.foldButton.replaceChildren(iconEl(folded ? 'caret-up' : 'caret-down'));
     win.foldButton.setAttribute('aria-label', `${folded ? DOCK_TEXT.unfold : DOCK_TEXT.fold}`);

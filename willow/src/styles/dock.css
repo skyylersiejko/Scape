@@ -11,6 +11,10 @@
 .chat-dock[hidden], :is(.chat-dock, .chats-panel) [hidden] { display: none !important; }
 .chat-dock > * { pointer-events: auto; }
 @media (max-width: 599.98px), (max-height: 500px) { .chat-dock { display: none !important; } }
+/* Where the lobby's chat goes down to the foot of the page (lobby.css), the line to write in ends above the bar. */
+@media (min-width: 600px) and (min-height: 500.02px) {
+  body:has(.chat-dock:not([hidden])) [data-chat='shared'] #lobby-section-chat { margin-bottom: 32px; }
+}
 
 :is(.chat-dock, .chats-panel) .dock-badge {
   flex: none; min-width: 20px; padding: 1px 6px; font-size: 12px; line-height: 1.4; text-align: center;

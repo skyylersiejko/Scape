@@ -13,7 +13,7 @@ export const opponentStatus: MatchChromeItem = { id: 'opponent-status', slot: 't
 
 /** The away banner's text: `secondsLeft` until this client claims the win by abandon. `asked`: the game waits for this player. */
 export function awayText(opponentName: string | null, secondsLeft: number, asked: boolean): string {
-  return `${opponentName ?? 'Your opponent'} left the match. You win in ${secondsLeft}s unless they come back.${asked ? ' Your turn clock still runs.' : ''}`;
+  return `${opponentName ?? 'Your opponent'} left the match. You win in ${secondsLeft}s unless they come back.${asked ? ' Your time for the turn still runs.' : ''}`;
 }
 
 export function mountOpponentStatus(ctx: Pick<MatchChromeContext, 'session' | 'resilience'>): MountedItem {

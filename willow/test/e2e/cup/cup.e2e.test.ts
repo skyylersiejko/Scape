@@ -13,7 +13,7 @@ import { liesOver } from '../lib/liesOver.ts';
 import { Namespace, assertConsole, openLobby, press, projectFromEnv, sleep, suiteEnabled, text, until, withPlayers, type Player } from '../mp/harness.ts';
 
 /**
- * How many players are online and how many have signed up for the Saturday Cup (N27), in two real browsers, on
+ * How many players are online and how many have signed up for the Saturday Cup, in two real browsers, on
  * the production rules and /config.
  *
  * Ann makes an account, Guy stays a guest at first. Each sees the other come: "2 players online". Nobody has

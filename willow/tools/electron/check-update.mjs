@@ -13,8 +13,10 @@
 //   other, and its player would have to download the new one by hand. Names of certificates are never printed.
 // - The new Mac app itself asks for the team. One that asked for the name of its certificate would refuse
 //   everything that is signed with the next one.
-// - The new Mac app runs on every macOS that the last one runs on. After a step to a newer Electron it may not,
-//   and an app on an older Mac would replace itself with one that can't be opened there.
+// - The new Mac app has the id of the last one ("appId" in package.json, which players never see). An installed app
+//   looks in the update for an app of its own id, and finds none under another.
+// - The new Mac app runs on every macOS that the last one runs on, or latest-mac.yml says which it needs. After a
+//   step to a newer Electron an app on an older Mac would otherwise replace itself with one that can't be opened.
 //
 // It exits with an error and says what is wrong. Nothing is changed.
 import { execFileSync, spawnSync } from 'node:child_process';
@@ -76,8 +78,23 @@ export const asksForTeam = (app) => /^anchor apple generic and certificate leaf\
 const infoOf = (app, key) => spawnSync('/usr/libexec/PlistBuddy', ['-c', `Print :${key}`, join(app, 'Contents', 'Info.plist')], { encoding: 'utf8' }).stdout.trim();
 const versionOf = (app) => infoOf(app, 'CFBundleShortVersionString');
 
+/** Whether `last` finds `next` in its update (Squirrel.Mac, SQRLInstaller): it looks for an app of its own id. */
+export const sameId = (last, next) => infoOf(next, 'CFBundleIdentifier') === infoOf(last, 'CFBundleIdentifier');
+
 /** Whether `next` can be opened on every macOS on which `last` can. */
 export const runsWhere = (last, next) => Number.parseFloat(infoOf(next, 'LSMinimumSystemVersion')) <= Number.parseFloat(infoOf(last, 'LSMinimumSystemVersion'));
+
+/** The number that electron-updater compares, which is not macOS's own but that of its core, in three parts (`uname -r`). */
+export function coreOf(macOS) {
+  const major = Number.parseInt(macOS, 10);
+  return `${major <= 15 ? major + 9 : major === 26 ? 25 : major}.0.0`;
+}
+
+/** Whether latest-mac.yml in `dir` keeps every Mac away on which `app` can't be opened. */
+export function keepsOlderAway(dir, app) {
+  const { minimumSystemVersion: said } = readYaml(join(dir, 'latest-mac.yml'));
+  return typeof said === 'string' && /^\d+\.\d+\.\d+$/.test(said) && Number.parseInt(said, 10) >= Number.parseInt(coreOf(infoOf(app, 'LSMinimumSystemVersion')), 10);
+}
 
 /** Calls `look` with the last released app: the one installed on this Mac, or else the one in that release's disk image. */
 async function withLastApp(version, { owner, repo }, look) {
@@ -107,7 +124,11 @@ async function main([version, last]) {
   await withLastApp(last, publish, (lastApp, which) => {
     if (fitsSignature(lastApp, app)) console.log(`The Mac app fits the signature of ${which}.`);
     else problems.push(`The Mac app does not fit the signature of ${which}: no installed app would take it. It must be signed with a certificate of the same Apple team; CSC_NAME in the environment says which one electron-builder takes.`);
-    if (!runsWhere(lastApp, app)) problems.push(`The Mac app needs macOS ${infoOf(app, 'LSMinimumSystemVersion')}, ${which} only ${infoOf(lastApp, 'LSMinimumSystemVersion')}: on an older Mac it would replace itself with an app that can't be opened there. Those apps have to be told to stay as they are (minimumSystemVersion in latest-mac.yml) before this can be released.`);
+    if (!sameId(lastApp, app)) problems.push(`The Mac app has another id than ${which} ("appId" in package.json): no installed app would find it in the update.`);
+    if (!runsWhere(lastApp, app) && !keepsOlderAway(dir, app)) {
+      const needs = infoOf(app, 'LSMinimumSystemVersion');
+      problems.push(`The Mac app needs macOS ${needs}, ${which} only ${infoOf(lastApp, 'LSMinimumSystemVersion')}: on an older Mac it would replace itself with an app that can't be opened there. Those apps stay as they are when latest-mac.yml has the line "minimumSystemVersion: ${coreOf(needs)}", which is how that macOS counts there.`);
+    }
   });
   if (problems.length > 0) throw new Error(problems.join('\n'));
   console.log(`latest-mac.yml and latest.yml fit the files of ${version}.`);

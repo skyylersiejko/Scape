@@ -38,16 +38,29 @@ export function timeNotice(state: GameState | null, viewer: Uid, now: number): s
   return view.game < GAME_CLOCK_LOW_MS ? 'Less than a minute is left on your game clock: at 0:00 you lose.' : null;
 }
 
+/** Whether `viewer`'s own rope burns; null while the game waits for the other player, for it is the same rope that goes on afterwards. */
+export function ropeBurns(state: GameState | null, viewer: Uid, now: number): boolean | null {
+  const view = state && getPending(state) && clockView(state, viewer, now);
+  if (!view) return false;
+  return view.asked ? view.rope !== null && view.rope > 0 : null;
+}
+
 export function mountTimeNotice(ctx: { readonly session: Pick<MatchChromeContext['session'], 'state' | 'serverNow' | 'viewerUid' | 'phase'> }): MountedItem {
   const { session } = ctx;
   const box = el('div', { class: 'match-time-notice', attrs: { id: 'time-notice', hidden: true } });
+  /** The rope is a picture and a sound: these are its words, for a screen reader alone. */
+  const rope = el('p', { class: 'match-time-rope', attrs: { id: 'time-rope' } });
   const update = (): void => {
     // A match without a winner has ended too: its state still names a player to act.
-    const text = session.phase === 'playing' ? timeNotice(session.state(), session.viewerUid, session.serverNow()) : null;
+    const state = session.phase === 'playing' ? session.state() : null;
+    const text = timeNotice(state, session.viewerUid, session.serverNow());
     box.hidden = text === null;
     say(box, text ?? '');
+    const burns = ropeBurns(state, session.viewerUid, session.serverNow());
+    const ropeMs = state?.cfg?.clock?.ropeMs;
+    if (burns !== null) say(rope, burns && ropeMs !== undefined ? `${seconds(ropeMs)} left.` : '');
   };
   const tick = setInterval(update, TICK_MS);
   // The place that is read aloud is there before its words, or a screen reader says nothing.
-  return { el: el('div', { class: 'match-time', attrs: { role: 'status' } }, box), update, dispose: () => clearInterval(tick) };
+  return { el: el('div', { class: 'match-time', attrs: { role: 'status' } }, box, rope), update, dispose: () => clearInterval(tick) };
 }

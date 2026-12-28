@@ -20,6 +20,8 @@
 # while the certificate is of the same Apple team (willow/tools/electron/check-update.mjs).
 # With a new PROTOCOL_VERSION the servers have to be switched before the release is published and the
 # website after it (docs/multiplayer/OPERATIONS.md): the script says so, and takes no --deploy then.
+# What it compares with is the latest release on GitHub, which is what the players have. The last tag
+# can be one that was never published.
 set -euo pipefail
 
 REPO="skyylersiejko/Scape"
@@ -42,6 +44,10 @@ replace_once() {
   sed -i '' -E "s|$pattern|$replacement|" "$file"
 }
 
+# Set when the protocol version is new: where it says what to do then.
+SWITCH=""
+say_switch() { [[ -z "$SWITCH" ]] || print -- "$1 switch the servers to protocol version $PROTOCOL, steps 3 to 5 of\n$SWITCH.${2:-}"; }
+
 # On a failure, print how to undo or finish the release from the stage it reached.
 STAGE=preflight
 on_exit() {
@@ -60,11 +66,14 @@ on_exit() {
       print -u2 -- "\nv$VERSION is pushed, and its tag cannot be moved. Finish the release by hand:"
       print -u2 -- "  gh release view v$VERSION --repo $REPO >/dev/null 2>&1 || gh release create v$VERSION --repo $REPO --verify-tag --draft --title \"Scape v$VERSION\" --notes-file \"$NOTES\""
       print -u2 -r -- "  gh release upload v$VERSION ${(@qq)FILES} --repo $REPO --clobber"
+      say_switch "But then, before the last command:" >&2
       print -u2 -- "  gh release edit v$VERSION --repo $REPO --draft=false"
       print -u2 -- "All ${#FILES} files belong to it: without them the installed apps find no update."
       print -u2 -- "Deploy the website only after the release is published and both downloads work." ;;
     drafted)
-      print -u2 -- "\nv$VERSION is a draft release with all its files. Publish it with:"
+      print -u2 -- "\nv$VERSION is a draft release with all its files."
+      say_switch "Before you publish it:" >&2
+      print -u2 -- "Publish it with:"
       print -u2 -- "  gh release edit v$VERSION --repo $REPO --draft=false"
       print -u2 -- "Deploy the website only after the release is published and both downloads work." ;;
     published)
@@ -119,8 +128,10 @@ done
 protocol_of() { git show "$1:willow/src/net/contract.ts" 2>/dev/null | sed -nE 's/^export const PROTOCOL_VERSION = ([0-9]+);.*/\1/p'; }
 PROTOCOL="$(protocol_of HEAD)"
 [[ -n "$PROTOCOL" ]] || die "willow/src/net/contract.ts: PROTOCOL_VERSION not found"
-LAST_PROTOCOL="$(protocol_of "refs/tags/v$CURRENT" || true)"
-SWITCH=""
+LAST="$(gh release view --repo "$REPO" --json tagName --jq .tagName || true)"
+print -r -- "$LAST" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$' || die "GitHub does not say which release of $REPO is its latest"
+[[ "$LAST" == "v$CURRENT" ]] || print "v$CURRENT was never published: the players have $LAST"
+LAST_PROTOCOL="$(protocol_of "refs/tags/$LAST" || true)"
 if [[ "$PROTOCOL" != "$LAST_PROTOCOL" ]]; then
   SWITCH="\"A release with a new protocol version\" in docs/multiplayer/OPERATIONS.md"
   (( ! DEPLOY )) || die "protocol version ${LAST_PROTOCOL:-unknown} -> $PROTOCOL: no --deploy. The website goes live last, by hand: $SWITCH"
@@ -159,7 +170,7 @@ for f in "${FILES[@]}"; do [[ -f "$f" ]] || die "missing $f"; done
 shasum -a 256 "$MAC_DMG" "$WIN_EXE" "$MAC_ZIP"
 
 step "Check that the installed apps will take this as their update"
-node "$GAME_DIR/tools/electron/check-update.mjs" "$VERSION" "$CURRENT" || die "the installed apps would not update to this build"
+node "$GAME_DIR/tools/electron/check-update.mjs" "$VERSION" "${LAST#v}" || die "the installed apps would not update to this build"
 
 step "Commit the version bump, tag and push"
 git add -- "${VERSION_FILES[@]}"
@@ -178,8 +189,8 @@ for f in "${FILES[@]}"; do
   [[ "$remote_size" == "$(stat -f %z "$f")" ]] || die "uploaded size differs for ${f:t}"
 done
 STAGE=drafted
-if [[ -n "$SWITCH" ]]; then print -- "\nBefore you publish: switch the servers to protocol version $PROTOCOL, steps 3 to 5 of\n$SWITCH. This question waits."; fi
-print -n "Publish release v$VERSION now? Every installed app takes it by itself within hours. [y/N] "
+say_switch "\nBefore you publish:" " This question waits."
+print -n "Publish release v$VERSION now? Every installed app from v1.6.0 on takes it by itself within hours. [y/N] "
 read -r answer || answer=""
 [[ "$answer" == y ]] || die "left as a draft"
 gh release edit "v$VERSION" --repo "$REPO" --draft=false

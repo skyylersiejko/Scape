@@ -50,6 +50,7 @@ export function mountWillowNotice(listen: (hear: (news: LearningNews) => void) =
   };
   const off = listen((news) => {
     hide();
+    root.toggleAttribute('data-unfinished', news.phase === 'studying'); // a restart for an update would end it (UpdateBar.ts)
     const text = textOf(news);
     if (text === null || gameInPlay(doc)) return;
     root.append(el('div', { class: 'willow-notice-box' }, el('p', null, text)));

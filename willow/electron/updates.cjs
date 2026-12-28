@@ -9,17 +9,20 @@
 'use strict';
 
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 
 const MINUTE = 60_000;
+/** So many looks in a row that failed are repeated soon: the network may not have been there yet. After more of them it is as if none had failed. */
+const TRIES = 3;
 
 const TIMES = {
   /** From the start to the first look: the game comes first. */
   first: 1_500,
   /** From one look to the next. */
   every: 4 * 60 * MINUTE,
-  /** The same while a page that is too old waits for the new version. */
-  waiting: 5 * MINUTE,
+  /** The same while a page that is too old waits for the new version, and after a look that failed. */
+  soon: 5 * MINUTE,
   /** Nothing heard for this long: the look or the download hangs. Neither has a time limit of its own. */
   silent: 2 * MINUTE,
 };
@@ -28,12 +31,13 @@ const TIMES = {
  * - `load()` gives electron-updater, and on a Mac Electron's own updater (Squirrel), which does the
  *   rest there. It is called at the first look, so that nothing about updates can hold up the start.
  *   Null means no updates at all.
- * - `canReplace()`: whether the app can be replaced where it is.
- * - `tell(state)` passes a new state on to the page: `none`, `looking`, `loading` (with `percent` and
- *   `version`), `ready` (with `version`) or `failed`.
+ * - `place()`: `here` when the app can be replaced where it is, `misplaced` when it could if the player
+ *   moved it, else `locked`.
+ * - `tell(state)` passes a new state on to the page: `none`, `looking`, `misplaced`, `loading` (with
+ *   `percent` and `version`), `ready` (with `version`) or `failed`.
  * - `quit()` closes the app.
  */
-function createUpdates({ load, canReplace, tell, quit, log, times = TIMES, timers = globalThis }) {
+function createUpdates({ load, place, tell, quit, log, times = TIMES, timers = globalThis }) {
   let now = { state: 'none' };
   /** electron-updater, set up, from the first look on. */
   let updater = null;
@@ -42,14 +46,21 @@ function createUpdates({ load, canReplace, tell, quit, log, times = TIMES, timer
   let token = null;
   /** A page that is too old waits for the new version. */
   let waiting = false;
+  /** So many looks in a row have failed. */
+  let failed = 0;
   let restarting = false;
   /** The next look or, while one is under way, the moment from which it counts as hanging. */
   let timer;
 
   function set(next) {
     timers.clearTimeout(timer);
-    if (next.state === 'looking' || next.state === 'loading') timer = timers.setTimeout(hangs, times.silent);
-    else if (next.state !== 'ready') timer = timers.setTimeout(look, waiting ? times.waiting : times.every);
+    if (next.state === 'looking' || next.state === 'loading') {
+      timer = timers.setTimeout(hangs, times.silent);
+    } else if (next.state !== 'ready') {
+      if (next.state !== 'failed') failed = 0;
+      else if (now.state !== 'failed') failed += 1; // one failure can be told twice (prepare(), look())
+      timer = timers.setTimeout(look, waiting || (failed > 0 && failed <= TRIES) ? times.soon : times.every);
+    }
     if (next.state === now.state && next.percent === now.percent) return;
     if (next.state !== now.state) log.info(`Update: ${next.state} ${next.version ?? ''}`);
     now = next;
@@ -62,9 +73,18 @@ function createUpdates({ load, canReplace, tell, quit, log, times = TIMES, timer
     else if (now.state !== 'ready') set({ state: 'failed' });
   }
 
+  /**
+   * electron-updater would hand out what hangs at every later look, until the app closes: it has to forget it. The next
+   * one takes the whole file, because that can be stopped, and the parts that have changed can't.
+   */
   function hangs() {
     log.warn(`Update: nothing heard for ${times.silent / MINUTE} minutes`);
     token?.cancel();
+    if (updater) {
+      updater.checkForUpdatesPromise = null;
+      updater.downloadPromise = null;
+      updater.disableDifferentialDownload = true;
+    }
     fail();
   }
 
@@ -86,7 +106,12 @@ function createUpdates({ load, canReplace, tell, quit, log, times = TIMES, timer
   }
 
   async function find() {
-    if (!canReplace()) throw new Error('the app can not be replaced where it is');
+    const where = place();
+    if (where === 'misplaced') {
+      set({ state: 'misplaced' });
+      return;
+    }
+    if (where !== 'here') throw new Error('this user may not replace the app');
     updater ??= prepare();
     const found = await updater.checkForUpdates();
     if (!found?.isUpdateAvailable) {
@@ -101,7 +126,7 @@ function createUpdates({ load, canReplace, tell, quit, log, times = TIMES, timer
 
   /** Once at a time. And not any more when a version is ready: the one after that is found after the restart. */
   function look() {
-    if (now.state !== 'none' && now.state !== 'failed') return;
+    if (now.state === 'looking' || now.state === 'loading' || now.state === 'ready') return;
     token = null;
     set({ state: 'looking' });
     find().catch((error) => {
@@ -141,23 +166,26 @@ function answerPage(ipcMain, updates, isOwn) {
 }
 
 /**
- * Whether the Mac app at `bundle` (…/Scape.app) can be replaced. On its disk image it can't, and in a
+ * Where the Mac app at `bundle` (…/Scape.app) is. On its disk image it can't be replaced, and neither
+ * where macOS runs an app that was never moved from the folder it was downloaded to. In an Applications
  * folder of somebody else's Squirrel would ask for an administrator's password.
  */
-function canReplaceBundle(bundle) {
+function placeOfBundle(bundle) {
   try {
     const place = fs.realpathSync(bundle);
     fs.accessSync(place, fs.constants.W_OK);
     fs.accessSync(path.dirname(place), fs.constants.W_OK);
-    return true;
+    return 'here';
   } catch {
-    return false;
+    return path.basename(path.dirname(bundle)) === 'Applications' ? 'locked' : 'misplaced';
   }
 }
 
 /**
  * What the updater does, one line each: the only place that says why an update doesn't come. It goes on
- * over the starts of the app and begins anew when it is longer than `most` bytes.
+ * over the starts of the app and begins anew when it is longer than `most` bytes. A player may pass it on, so
+ * it leaves out who they are: the name of their account in a path, and the number that electron-updater
+ * makes for each installation and that no request has (prepare()).
  */
 function createLog(file, most = 200_000) {
   try {
@@ -165,9 +193,12 @@ function createLog(file, most = 200_000) {
   } catch {
     // there is none yet
   }
+  const home = os.homedir();
   const line = (message) => {
+    const text = String(message?.message ?? message).split('\n')[0].replaceAll(home, '~');
+    if (/staging (user id|percentage)/i.test(text)) return;
     try {
-      fs.appendFileSync(file, `${new Date().toISOString()} ${String(message?.message ?? message).split('\n')[0].slice(0, 500)}\n`);
+      fs.appendFileSync(file, `${new Date().toISOString()} ${text.slice(0, 500)}\n`);
     } catch {
       // then it isn't written
     }
@@ -175,4 +206,4 @@ function createLog(file, most = 200_000) {
   return { info: line, warn: line, error: line };
 }
 
-module.exports = { TIMES, answerPage, canReplaceBundle, createLog, createUpdates };
+module.exports = { TIMES, answerPage, createLog, createUpdates, placeOfBundle };

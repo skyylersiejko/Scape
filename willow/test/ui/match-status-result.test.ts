@@ -433,6 +433,11 @@ it('has a reason for everything that can end a match', () => {
   for (const why of [...VOID_WHYS, 'dispute'] as const) expect(noContestReason(why), why).toMatch(/^(a|an|the) .+[^.]$/);
 });
 
+it('a reason that a later version has written is none that can be read out: never "undefined"', () => {
+  for (const won of [true, false]) expect(claimReason('sleepwalking' as ClaimWhy, won, LIMITS)).toBe('');
+  expect(noContestReason('sleepwalking' as (typeof VOID_WHYS)[number])).toBe('a newer version of the game ended the match');
+});
+
 it('is an item over the dialogs of the match screen', () => {
   expect(Object.values(chromeItems)).toContain(resultStatus);
   expect(resultStatus.slot).toBe('result');

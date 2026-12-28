@@ -20,7 +20,9 @@ import { FakeMatchmaker, MID, fakeContext, fakeOnline, paired, searching } from 
 const READY = { state: 'ready', version: '1.7.0' } as const;
 const loading = (percent: number): AppUpdate => ({ state: 'loading', percent, version: '1.7.0' });
 const IS_READY = 'Scape 1.7.0 is ready.';
+/** While a restart would end a game or a search there is no button for one either. What only the player can finish, they may give up. */
 const WAITS = { text: `${IS_READY} It waits until you are done.`, buttons: [] };
+const WAITS_FOR_THEM = { ...WAITS, buttons: ['Restart now'] };
 const counts = (seconds: number) => ({ text: `${IS_READY} It restarts in ${seconds} ${seconds === 1 ? 'second' : 'seconds'}.`, buttons: ['Restart now', 'Later'] });
 
 let hidden = false;
@@ -80,7 +82,7 @@ function bar(): { text: string; buttons: string[] } | null {
     buttons: buttons.hidden ? [] : [...buttons.querySelectorAll('button')].filter((b) => !b.hidden).map((b) => b.textContent!),
   };
 }
-const progress = () => box().querySelector('[role="progressbar"]')!;
+const progress = () => box().querySelector<HTMLElement>('[role="progressbar"]')!;
 const spoken = () => document.querySelector('.update-spoken[role="status"]')?.textContent;
 const press = (name: 'restart' | 'later') => document.querySelector<HTMLElement>(`.update-${name}`)!.click();
 const restarts = () => app.update.restart.mock.calls.length;
@@ -192,11 +194,11 @@ describe('when it is ready', () => {
 
 describe('nothing counts down while the player is in the middle of something', () => {
   /** It waits as long as `goes on`, and gives the whole notice after it. */
-  async function waitsFor(ends: () => void): Promise<void> {
+  async function waitsFor(ends: () => void, waits: { text: string; buttons: string[] } = WAITS): Promise<void> {
     await seconds(1); // the bar looks once a second at what nobody tells it
-    expect(bar()).toEqual(WAITS);
+    expect(bar()).toEqual(waits);
     await seconds(600);
-    expect(bar()).toEqual(WAITS);
+    expect(bar()).toEqual(waits);
     expect(restarts()).toBe(0);
     ends();
     await seconds(1);
@@ -247,24 +249,56 @@ describe('nothing counts down while the player is in the middle of something', (
     ['a message that is not sent yet', () => put('input', { type: 'text' }, 'gg')],
     ['a form with something in it', () => put('input', { type: 'password' }, 'x')],
     ['a longer text', () => put('textarea', {}, 'He left the game')],
+    ['a part of the page that says it is not finished', () => put('div', { 'data-unfinished': '' })],
     ['a window of the app that nobody sees', () => { hidden = true; return () => { hidden = false; }; }],
   ])('on both: %s', async (_what, open) => {
     lobby();
     app.says(READY);
-    await waitsFor(open());
+    await waitsFor(open(), WAITS_FOR_THEM);
     startApp(READY);
     localStorage.clear();
     start();
     await seconds(0);
-    await waitsFor(open());
+    await waitsFor(open(), WAITS_FOR_THEM);
   });
 
-  it('a field with nothing typed in it, a box to tick or a closed window is nothing', async () => {
+  it('a search in the lobby with a window open: no button, as with the search alone', async () => {
+    const { mm } = lobby();
+    app.says(READY);
+    put('div', { role: 'dialog' });
+    mm.set(searching(0));
+    expect(bar()).toEqual(WAITS);
+    mm.set({ phase: 'idle' });
+    expect(bar()).toEqual(WAITS_FOR_THEM);
+  });
+
+  it('whoever does not want to finish it presses "Restart now"', async () => {
     lobby();
+    put('div', { 'data-unfinished': '' }); // a chat window that stays open all day
+    app.says(READY);
+    await seconds(60);
+    press('restart');
+    expect(restarts()).toBe(1);
+    expect(bar()).toEqual({ text: `${IS_READY} It restarts now.`, buttons: [] });
+  });
+
+  it('a field with nothing typed in it, a box to tick or a closed window is nothing, nor is what is out of sight: a word in a list that is closed, an unfinished part of another tab', async () => {
+    lobby();
+    const outOfSight = { style: 'display: none' };
+    put('div', { 'data-unfinished': '', ...outOfSight }); // it may have been finished meanwhile, and is not drawn
+    put('input', { type: 'text', ...outOfSight }, 'bobb');
     put('input', { type: 'text' });
     put('input', { type: 'checkbox' }, 'on');
     put('dialog');
     document.querySelector<HTMLElement>('input[type="text"]')!.focus();
+    app.says(READY);
+    await seconds(10);
+    expect(restarts()).toBe(1);
+  });
+
+  it('the page that has given its connection back because nobody uses it: there is no better moment', async () => {
+    lobby();
+    put('div', { role: 'alertdialog', 'data-cover': 'resting' }); // net/budget.ts
     app.says(READY);
     await seconds(10);
     expect(restarts()).toBe(1);
@@ -310,6 +344,39 @@ describe('"Later"', () => {
     start();
     await seconds(0);
     expect(bar()).toEqual(counts(10));
+  });
+});
+
+it.each([['the start screen', () => void start()], ['the lobby', () => void lobby()]])('"Later" with the keys, on %s: they go on with a button beside the bar, not from the top of the page', (_where, open) => {
+  open();
+  app.says(READY);
+  const later = document.querySelector<HTMLElement>('.update-later')!;
+  later.focus();
+  later.click();
+  const now = document.activeElement!;
+  expect([now.tagName, now.closest('.update-bar'), now.closest('[hidden]')]).toEqual(['BUTTON', null, null]);
+  expect(document.querySelector('.update-bar')!.parentElement!.contains(now)).toBe(true);
+});
+
+describe('an app that can not be replaced where it is: opened from its disk image, or never moved from its downloads', () => {
+  it('the start screen says so, and what to do: no blocks, nothing to press, nothing that counts down', async () => {
+    start();
+    app.says({ state: 'looking' });
+    app.says({ state: 'misplaced' });
+    expect(bar()).toEqual({ text: "Scape can't update itself from here. Move it to your Applications folder.", buttons: [] });
+    expect([progress().hidden, box().querySelector<HTMLElement>('.update-percent')!.hidden]).toEqual([true, true]);
+    await seconds(1);
+    expect(spoken()).toBe("Scape can't update itself from here. Move it to your Applications folder.");
+    await seconds(600);
+    expect(restarts()).toBe(0);
+    app.says(loading(10)); // it was moved
+    expect([bar()?.text, progress().hidden]).toEqual(['Updating Scape to 1.7.0 10%', false]);
+  });
+
+  it('the lobby keeps quiet: it is no news there', () => {
+    lobby();
+    app.says({ state: 'misplaced' });
+    expect(bar()).toBeNull();
   });
 });
 

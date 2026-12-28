@@ -103,7 +103,7 @@ async function checkPlayers(page: Page, many: boolean): Promise<void> {
   if (many) expect(await text(page, '#lobby-capped-note')).toBe('Showing the first 50 players online.');
 }
 
-/** How many are online (N27): the whole sentence for a screen reader; in sight, not cut off, over nothing and with nothing over it. */
+/** How many are online: the whole sentence for a screen reader; in sight, not cut off, over nothing and with nothing over it. */
 async function checkNumber(page: Page, many: boolean): Promise<void> {
   expect(await text(page, '#lobby-online')).toBe(many ? '100+ players online' : '8 players online');
   expect(await onScreen(page, '#lobby-online'), 'the number of players online is in sight').toBe(true);

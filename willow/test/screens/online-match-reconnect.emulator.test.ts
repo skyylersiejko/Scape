@@ -19,7 +19,7 @@ import type { OnlineMatchSession } from '../../src/match/online/session';
 import { LIMITS, SECRET_STORAGE_PREFIX, historyRowPath, utcDay, walletPath } from '../../src/net/contract';
 import { browserStore } from '../../src/net/store';
 import { OnlineMatchScreen } from '../../src/screens/OnlineMatchScreen';
-import { waitingMatch } from '../../src/screens/StartScreen';
+import { waitingMatch } from '../../src/net/waitingMatch';
 import * as chromeItems from '../../src/screens/match/chrome-items';
 import {
   DB_HOST, NS, PROJECT_ID, createPlayer, emulatorConfig, pair, rest, sessionFor, until, type Player,
@@ -158,7 +158,7 @@ function spaceReachesBoard(): boolean {
     // The opponent is away, and comes back.
     opponent.goOffline();
     await until('the opponent to be away', () => shown('#match-opponent-away'));
-    const clock = toActOf(session.state()!) === me.uid ? ' Your turn clock still runs\\.' : '';
+    const clock = toActOf(session.state()!) === me.uid ? ' Your time for the turn still runs\\.' : '';
     expect(text('#match-opponent-away')).toMatch(new RegExp(`^Guest-\\d{4} left the match\\. You win in (90|91|89)s unless they come back\\.${clock}$`));
     opponent.goOnline();
     await until('the opponent to be back', () => shown('#match-opponent-back'));

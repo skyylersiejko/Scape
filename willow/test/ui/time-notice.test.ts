@@ -8,7 +8,7 @@ import { LIMITS, onlineGameConfig } from '../../src/net/contract';
 import type { SessionPhase } from '../../src/match/online/types';
 import * as chromeItems from '../../src/screens/match/chrome-items';
 import type { GameState } from '../../src/types';
-import { mountTimeNotice, timeNotice, timeNoticeItem } from '../../src/ui/match/TimeNotice';
+import { mountTimeNotice, ropeBurns, timeNotice, timeNoticeItem } from '../../src/ui/match/TimeNotice';
 import { timed, type Stand } from '../lib/timed';
 import { SEED, T } from '../match/local/fakes';
 
@@ -104,6 +104,23 @@ describe('what the player is told about their time', () => {
   });
 });
 
+describe('the rope, for who can not see it', () => {
+  const burns = (s: GameState | null, after: number) => ropeBurns(s, ME, T + after * 1_000);
+
+  it('burns with thirty seconds left of whichever clock ends first, and not before the game asks this player', () => {
+    const s = state(ME, { turn: 48, game: 702, extra: 1 });
+    expect([burns(s, 0), burns(s, 19.9), burns(s, 20.1), burns(s, 49.9)]).toEqual([false, false, true, true]);
+    expect([burns(state(ME, { turn: 48, game: 40 }), 9.9), burns(state(ME, { turn: 48, game: 40 }), 10.1)]).toEqual([false, true]);
+  });
+
+  it('while the other player is asked it is not known; there is none in a game against Willow, nor after the end', () => {
+    expect(burns(state(OPP, PLENTY, { turn: 3, game: 500 }), 1)).toBeNull();
+    expect(burns(null, 0)).toBe(false);
+    expect(burns(begun(ME, false), 1_000)).toBe(false);
+    expect(burns({ ...state(ME, { turn: 5, game: 5 }), winner: OPP }, 4)).toBe(false);
+  });
+});
+
 describe('the notice', () => {
   beforeEach(() => void vi.useFakeTimers({ now: T }));
   afterEach(() => void vi.useRealTimers());
@@ -133,6 +150,31 @@ describe('the notice', () => {
     expect(shown()).toBeNull();
     item.dispose();
     expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('says once that the rope burns, for a screen reader alone; the same rope after an answer of the other player is no news', async () => {
+    let current: GameState | null = state(ME, { turn: 48, game: 702 });
+    const session = { viewerUid: ME, phase: 'playing' as SessionPhase, state: () => current, serverNow: () => Date.now() };
+    const item = mountTimeNotice({ session });
+    const rope = item.el!.querySelector('#time-rope')!;
+    const heard: string[] = [];
+    new MutationObserver(() => heard.push(rope.textContent)).observe(rope, { childList: true, characterData: true, subtree: true });
+    const later = async (s: number, next?: GameState): Promise<string> => {
+      if (next) current = next;
+      item.update!();
+      await vi.advanceTimersByTimeAsync(s * 1_000);
+      return rope.textContent;
+    };
+    expect([rope.className, await later(19)]).toEqual(['match-time-rope', '']); // seen by nobody (match-status.css)
+    expect(await later(5)).toBe('30 seconds left.');
+    expect(item.el!.querySelector<HTMLElement>('#time-notice')!.hidden).toBe(true);
+    expect(await later(4, timed(begun(OPP), Date.now(), { [ME]: { turn: 26, game: 680 }, [OPP]: PLENTY }))).toBe('30 seconds left.');
+    expect(await later(4, timed(begun(ME), Date.now(), { [ME]: { turn: 26, game: 680 }, [OPP]: PLENTY }))).toBe('30 seconds left.');
+    expect(heard).toEqual(['30 seconds left.']);
+    expect(await later(4, timed(begun(ME), Date.now(), { [ME]: { turn: 61, game: 670 }, [OPP]: PLENTY }))).toBe(''); // a turn of their own
+    session.phase = 'ended';
+    expect(await later(60)).toBe('');
+    item.dispose();
   });
 
   it("is one of the match screen's items, under the opponent's status at the top, and is read aloud", () => {

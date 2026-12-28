@@ -102,11 +102,33 @@ function WaitForQuietUpdate([int]$seconds) {
   "the installer was at work for about $([int]((Get-Date) - $begun).TotalSeconds) s"
 }
 
-# Presses Escape in every window of the installer, until it is gone.
+# Closes every window of a program that can be closed, as its X does: a question counts that as "Cancel". A key would go
+# to whatever has the keyboard, and on a new Windows that can be a page of its own over everything.
+Add-Type @'
+using System;
+using System.Runtime.InteropServices;
+public static class WindowCloser {
+  delegate bool Each(IntPtr window, IntPtr data);
+  [DllImport("user32.dll")] static extern bool EnumWindows(Each each, IntPtr data);
+  [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr window, out uint process);
+  [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr window);
+  [DllImport("user32.dll")] static extern bool IsWindowEnabled(IntPtr window);
+  [DllImport("user32.dll")] static extern bool PostMessage(IntPtr window, uint message, IntPtr w, IntPtr l);
+  const uint Close = 0x0010;
+  public static void CloseAll(int of) {
+    EnumWindows((window, data) => {
+      uint process;
+      GetWindowThreadProcessId(window, out process);
+      if (process == of && IsWindowVisible(window) && IsWindowEnabled(window)) PostMessage(window, Close, IntPtr.Zero, IntPtr.Zero);
+      return true;
+    }, IntPtr.Zero);
+  }
+}
+'@
+# Cancels whatever the installer asks, until it is gone.
 function CancelInstaller([int]$seconds) {
-  $shell = New-Object -ComObject WScript.Shell
   WaitFor 'the installer to give up' $seconds {
-    foreach ($one in Installers) { if ($shell.AppActivate($one.Id)) { $shell.SendKeys('{ESC}') } }
+    foreach ($one in Installers) { [WindowCloser]::CloseAll($one.Id) }
     (Installers).Count -eq 0
   } | Out-Null
 }

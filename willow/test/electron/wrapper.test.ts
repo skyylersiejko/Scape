@@ -40,7 +40,7 @@ afterAll(() => {
 
 function run(env: Record<string, string>): Result {
   const done = spawnSync(process.execPath, ['--require', here('./electron-stand-in.cjs'), join(dir, 'electron', 'wrapper.cjs')], {
-    encoding: 'utf8', env: { PATH: process.env.PATH ?? '', ...env },
+    encoding: 'utf8', env: { PATH: process.env.PATH ?? '', ...env }, timeout: 20_000, // it would run on if it looked for updates, for one
   });
   expect(done.status, done.stderr).toBe(0);
   return JSON.parse(done.stdout) as Result;

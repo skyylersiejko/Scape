@@ -9,11 +9,11 @@
 
 import { readRecord, willowLine } from '../net/achievementRecord';
 import { learnedHere } from '../net/lineageRecord';
-import { LIMITS, SECRET_STORAGE_PREFIX, isMatchId, type MatchId } from '../net/contract';
+import type { MatchId } from '../net/contract';
 import { onlineAvailable, onlineHolds } from '../net/firebase';
 import { onlineLimits } from '../net/limits';
-import { pushIdTime } from '../net/pushId';
-import { browserStore, type KeyValueStore } from '../net/store';
+import { browserStore } from '../net/store';
+import { waitingMatch } from '../net/waitingMatch';
 import '../styles/match-waiting.css';
 import { clockText } from '../ui/clockText';
 import { el } from '../ui/dom';
@@ -22,20 +22,7 @@ import { updateBar } from '../ui/UpdateBar';
 
 const LOGO_URL = `${import.meta.env.BASE_URL}cards/Scape_logo.png`;
 
-// ── A match that is waiting ───────────────────────────────────────────────────
-
-/**
- * The match that this browser has started and not yet seen the result of, or null. Its secret is
- * stored at the start and deleted with the result (match/online/storage.ts), so this is known
- * without going online. A match older than a day is over in any case. Ids sort by time.
- */
-export function waitingMatch(store: Pick<KeyValueStore, 'keys'> | null = browserStore(), now = Date.now()): MatchId | null {
-  const mids = (store?.keys() ?? [])
-    .filter((key) => key.startsWith(SECRET_STORAGE_PREFIX))
-    .map((key) => key.slice(SECRET_STORAGE_PREFIX.length))
-    .filter((mid) => isMatchId(mid) && now - pushIdTime(mid) < LIMITS.staleMatchMs);
-  return mids.sort().at(-1) ?? null;
-}
+// ── A match that is waiting (net/waitingMatch.ts) ─────────────────────────────
 
 function buildWaitingNote(mid: MatchId): HTMLElement {
   return el('div', { class: 'match-waiting', attrs: { id: 'match-waiting', role: 'status' } },
@@ -73,7 +60,7 @@ export class StartScreen {
   /** The line in #start-willow. */
   private willow: string | null = null;
   /** No restart while a match waits, or while the player is still in the queue (Willow while they wait). */
-  private readonly updateBar = updateBar({ isBusy: () => this.waiting !== null || onlineHolds() > 0 });
+  private readonly updateBar = updateBar({ isBusy: () => this.waiting !== null || onlineHolds() > 0, saysWhere: true });
 
   constructor(private readonly actions: StartScreenActions) {
     this.root = this.build();

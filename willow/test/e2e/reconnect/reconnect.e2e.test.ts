@@ -208,7 +208,7 @@ describe.skipIf(!suiteEnabled(PROJECT, 'production'))(`reconnecting in real brow
       expect(await shown(alice.page, '#btn-offline-lobby')).toBe(false);
       await shots(alice.page, 'match-offline');
       await until('bob to read that she has gone', () => shown(bob.page, '#match-opponent-away'), Boolean, 10_000);
-      const clock = (await ns.rest(`matches/${mid}/head/toAct`)) === bob.uid ? ' Your turn clock still runs\\.' : '';
+      const clock = (await ns.rest(`matches/${mid}/head/toAct`)) === bob.uid ? ' Your time for the turn still runs\\.' : '';
       expect(await text(bob.page, '#match-opponent-away')).toMatch(new RegExp(`^${alice.guest} left the match\\. You win in \\d+s unless they come back\\.${clock}$`));
       await shots(bob.page, 'opponent-away');
 

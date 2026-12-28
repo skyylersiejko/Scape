@@ -58,11 +58,11 @@ describe('while the opponent is away', () => {
     expect(session.callsOf('claimAbandon')).toHaveLength(1); // the countdown is true
   });
 
-  it('speaks of the turn clock only while the game waits for this player', () => {
+  it('speaks of the time for the turn only while the game waits for this player', () => {
     const { session } = mount();
     session.setPresence(OFF);
     const s = session.state()!;
-    for (const [asked, says] of [[ME, ' Your turn clock still runs.'], [OPP, '']]) {
+    for (const [asked, says] of [[ME, ' Your time for the turn still runs.'], [OPP, '']]) {
       session.tip({ ...s, currentTurn: asked, priorityPlayer: asked }, 1, headOf(s, 1, T0, asked));
       expect(words(AWAY)).toBe(`Guest-2042 left the match. You win in 90s unless they come back.${says}`);
     }
@@ -74,7 +74,7 @@ describe('while the opponent is away', () => {
     session.setPresence(OFF);
     expect(words(AWAY)).toContain(`${HOSTILE} left the match.`);
     expect(document.querySelector('img')).toBeNull();
-    expect(awayText(null, 0, true)).toBe('Your opponent left the match. You win in 0s unless they come back. Your turn clock still runs.');
+    expect(awayText(null, 0, true)).toBe('Your opponent left the match. You win in 0s unless they come back. Your time for the turn still runs.');
   });
 
   it('is silent without a claim to count down to: this player is offline, or the match is over', async () => {

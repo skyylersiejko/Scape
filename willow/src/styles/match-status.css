@@ -96,6 +96,7 @@
   border: 1px solid var(--gold);
 }
 .match-time-notice[hidden] { display: none; }
+.match-time-rope { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 /* Small screens: the bar has two or three rows there, and the auto-pass switch hangs below it on
    the right (autopass.css: 52px from the top, 25px high, 44px for a finger). Below the switch,
    near the countdown, over the opponent's card backs. */

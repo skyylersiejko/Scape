@@ -5,7 +5,7 @@
 // what signing up reads and sends: test/net/cup-sign-up.test.ts.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { accountOf } from '../../src/net/account';
-import { CUP_QUERY_MAX, cupCountPath, cupEntryPath, cupRowsPath, cupStampPath, type CupRow } from '../../src/net/contract';
+import { CUP_QUERY_MAX, CUP_SIGN_UP_GAP_MS, cupCountPath, cupEntryPath, cupRowsPath, cupStampPath, type CupRow } from '../../src/net/contract';
 import { cupOf } from '../../src/net/cup';
 import { cupSignUpOf } from '../../src/net/cupSignUp';
 import { ENDS_SEARCH } from '../../src/net/matchmaking';
@@ -349,6 +349,30 @@ describe('signing up', () => {
     expect(await press()).toEqual(['1 player signed up', "You're in", 'Take it back']);
   });
 
+  it('what is no longer true goes by itself: the connection is back, the minute is over, or the number and the row have changed', async () => {
+    const page = await lobby(poster(server, 'me1', 'Fox'));
+    const press = async () => { $('#btn-cup-box-sign-up')!.click(); await settle(1_000); return signUp('cup-box').at(-1); };
+    page.setConnected(false);
+    expect(await press()).toBe(SIGN_UP_TEXT.problem.offline);
+    page.setConnected(true);
+    await settle();
+    expect(signUp('cup-box').at(-1)).toBe(SIGN_UP_TEXT.why);
+    server.put({ [cupStampPath('me1')]: { at: server.now() } });
+    expect(await press()).toBe(SIGN_UP_TEXT.problem.early);
+    await vi.advanceTimersByTimeAsync(CUP_SIGN_UP_GAP_MS - 2_000);
+    expect(signUp('cup-box').at(-1)).toBe(SIGN_UP_TEXT.problem.early);
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(signUp('cup-box').at(-1)).toBe(SIGN_UP_TEXT.why);
+    server.put({ [cupStampPath('me1')]: null });
+    server.rule = () => false;
+    expect(await press()).toBe(SIGN_UP_TEXT.problem.refused);
+    server.put({ [ENTRY]: server.now(), [COUNT]: 1 }); // they did it in another tab
+    await settle();
+    server.put({ [ENTRY]: null, [COUNT]: 0 }); // and took it back there
+    await settle();
+    expect(signUp('cup-box')).toEqual(['Nobody has signed up yet', 'Sign up', SIGN_UP_TEXT.why]);
+  });
+
   it('no answer: it says so until there is one, and nothing can be pressed', async () => {
     vi.mocked(console.warn).mockImplementation(() => {});
     const page = await lobby(poster(server, 'me1', 'Fox'));
@@ -359,8 +383,10 @@ describe('signing up', () => {
     expect(signUp('cup-box').slice(1)).toEqual(["You're in", 'Take it back', 'No answer yet. Keep the game open until the connection is back']);
     await openTab();
     expect([signUp('cup').at(-1), $('#btn-cup-take-back')]).toEqual([SIGN_UP_TEXT.unanswered, expect.objectContaining({ disabled: true })]);
+    expect($('#cup-sign-up')!.hasAttribute('data-unfinished')).toBe(true); // no update restarts the app now (ui/UpdateBar.ts): the answer would be lost
     page.setConnected(true);
     await settle();
+    expect($('#cup-sign-up')!.hasAttribute('data-unfinished')).toBe(false);
     expect([signUp('cup'), $('#btn-cup-take-back')]).toEqual([['1 player signed up', "You're in", 'Take it back'], expect.objectContaining({ disabled: false })]);
   });
 
@@ -403,6 +429,18 @@ describe('signing up', () => {
       await settle(1_000);
       expect(document.activeElement?.id).toBe(`btn-cup-box-${next}`);
     }
+  });
+
+  it('and with the same one when nothing came of it: a browser takes the focus from a button that can not be pressed', async () => {
+    await lobby(poster(server, 'me1', 'Fox'));
+    server.rule = () => false;
+    const pressed = $('#btn-cup-box-sign-up')!;
+    pressed.focus();
+    pressed.dispatchEvent(new MouseEvent('click', { detail: 0 }));
+    expect(pressed).toMatchObject({ disabled: true });
+    pressed.blur();
+    await settle(1_000);
+    expect([document.activeElement?.id, signUp('cup-box').at(-1)]).toEqual(['btn-cup-box-sign-up', SIGN_UP_TEXT.problem.refused]);
   });
 
   it('is read only where it shows: one number, and for an account its own row', async () => {

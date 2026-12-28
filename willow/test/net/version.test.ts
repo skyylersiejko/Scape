@@ -1,10 +1,11 @@
 // A page that is too old for the servers (src/net/version.ts). When it says so: budget.test.ts.
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { PROTOCOL_VERSION } from '../../src/net/contract';
 import {
-  DOWNLOAD_PAGE, FILES_TRIED_KEY, FILES_TRY_AGAIN_MS, UPDATE_RESTARTED_KEY, appUpdates, isDesktopApp, isOutdated, reloadForFiles, reloadToUpdate, takeUpdate,
-  updateHelp, type AppUpdate,
+  DOWNLOAD_PAGE, FILES_TRIED_KEY, FILES_TRY_AGAIN_MS, UPDATE_LOBBY_KEY, UPDATE_LOBBY_MS, UPDATE_RESTARTED_KEY, appUpdates, isDesktopApp, isOutdated,
+  reloadForFiles, reloadToUpdate, takeUpdate, updateHelp, wasInLobby, type AppUpdate,
 } from '../../src/net/version';
+import { memoryStore as fullStore } from '../../src/net/store';
 import { fakeApp } from './app-fake';
 import { memoryStore } from './fakes';
 
@@ -53,11 +54,13 @@ describe('what the player can do about it', () => {
     ['has it', { state: 'ready', version: '1.6.1' }, 'Once Scape has restarted, you can play online again', null],
     ['could not get it', { state: 'failed' }, 'could not download the new one itself. Get it from scapecg.com', 'Open scapecg.com'],
     ['found none', { state: 'none' }, "the new one isn't out yet. Scape gets it by itself as soon as it is", null],
-    ['could not install it', { state: 'stuck' }, 'could not install the new one itself. Get it from scapecg.com', 'Open scapecg.com'],
+    ['has not installed it', { state: 'stuck' }, 'Close Scape, wait a few seconds and open it again. If it is still the old one, get the new one from scapecg.com', 'Open scapecg.com'],
+    ['can not be replaced where it is', { state: 'misplaced' }, 'Get the new one from scapecg.com and move it to your Applications folder', 'Open scapecg.com'],
   ])('the desktop app %s: it says so, and has a button only where the player must do it', (_what, app, words, button) => {
     const help = updateHelp(NEXT, app);
     expect(help.text).toContain(words);
     expect(help.button).toBe(button);
+    expect(help.title).toBe(app.state === 'none' ? 'Scape is being updated' : undefined); // "There is a new version" would not be true yet
   });
 
   it('knows the desktop app by what its preload script sets', () => {
@@ -144,6 +147,18 @@ describe('the app\'s update, as the page follows it', () => {
     expect(app.update.look).toHaveBeenCalledTimes(2);
   });
 
+  it('an answer that a change has overtaken is dropped: the look had failed at once, and the page would wait for it', async () => {
+    const app = fakeApp({ state: 'failed' });
+    const updates = appUpdates(app)!;
+    await Promise.resolve();
+    app.update.look.mockImplementation(async () => ({ state: 'looking' }));
+    updates.look();
+    app.says({ state: 'looking' });
+    app.says({ state: 'failed' }); // this user may not replace the app
+    await new Promise((resolve) => setTimeout(resolve));
+    expect(updates.now).toEqual({ state: 'failed' });
+  });
+
   it('an app that does not answer counts as one that could not get it', async () => {
     const app = fakeApp();
     app.update.look.mockRejectedValue(new Error('No handler registered'));
@@ -210,6 +225,54 @@ describe('the restart', () => {
     app.says(READY);
     updates.restart();
     await vi.waitFor(() => expect(updates.now).toEqual({ state: 'failed' }));
+  });
+});
+
+describe('the lobby after a restart', () => {
+  const NOW = Date.UTC(2026, 11, 28, 12);
+  beforeEach(() => { vi.useFakeTimers({ now: NOW }); });
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+
+  /** The app restarts for a new version while the page shows `hash`. What it has kept afterwards. */
+  function restartsAt(hash: string) {
+    const store = fullStore();
+    vi.stubGlobal('localStorage', store);
+    vi.stubGlobal('location', { hash });
+    const app = fakeApp();
+    appUpdates(app);
+    app.says({ state: 'ready', version: '1.6.1' });
+    expect(appUpdates(app)!.restart()).toBe(true);
+    return store;
+  }
+
+  it('whoever was in it is there again, once', () => {
+    const store = restartsAt('#/lobby');
+    expect(store.getItem(UPDATE_LOBBY_KEY)).toBe(String(NOW));
+    expect(wasInLobby(NOW + 20_000)).toBe(true);
+    expect(store.getItem(UPDATE_LOBBY_KEY)).toBeNull();
+    expect(wasInLobby(NOW + 20_000)).toBe(false);
+  });
+
+  it.each(['', '#/', '#/willow', '#/account'])('from "%s" the app opens as ever', (hash) => {
+    expect(restartsAt(hash).getItem(UPDATE_LOBBY_KEY)).toBeNull();
+    expect(wasInLobby()).toBe(false);
+  });
+
+  it('an app that is opened much later begins with its start screen: the update was not what closed it', () => {
+    restartsAt('#/lobby');
+    expect(wasInLobby(NOW + UPDATE_LOBBY_MS)).toBe(false);
+    restartsAt('#/lobby');
+    expect(wasInLobby(NOW - UPDATE_LOBBY_MS)).toBe(false); // the clock was set back
+  });
+
+  it('what somebody else has written there, or a browser that keeps nothing, is nothing', () => {
+    vi.stubGlobal('localStorage', fullStore({ [UPDATE_LOBBY_KEY]: 'soon' }));
+    expect(wasInLobby()).toBe(false);
+    vi.stubGlobal('localStorage', { getItem: () => { throw new Error('denied'); } });
+    expect(wasInLobby()).toBe(false);
   });
 });
 

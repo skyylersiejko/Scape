@@ -341,7 +341,6 @@ export class LobbyScreen implements AppScreen {
         }, iconEl('ranks'), el('span', { class: 'lobby-bar-word' }, 'Leaderboard')),
         this.numberEl,
         el('h1', { class: 'lobby-unseen', attrs: { id: 'lobby-title' } }, 'Online Lobby'),
-        this.updateBar?.el,
         el('div', { class: 'lobby-bar-end' },
           this.panels.mount('bar'),
           el('button', {
@@ -353,6 +352,7 @@ export class LobbyScreen implements AppScreen {
           el('span', { class: 'lobby-me-text' },
             el('span', { class: 'lobby-you', attrs: { id: 'lobby-you' } }, el('span', { class: 'lobby-unseen' }, 'You are '), this.nameEl),
             el('span', { class: 'lobby-link-line' }, this.dotEl, this.connectionEl)))),
+        this.updateBar?.el, // a row of its own under the others, but in the widest windows (updateBar.css)
       ),
       this.banner.el,
       this.unreachableEl,

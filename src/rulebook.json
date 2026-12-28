@@ -90,7 +90,7 @@
     "Each player has a game clock: 15 minutes for the whole game. It runs only while the game waits for you. At zero you lose.",
     "You also have about a minute for each turn of yours, and 45 seconds in the other player's turn. The cards you play give you more time, and so does combat.",
     "In the last 30 seconds you see the rope.",
-    "Three turns of yours that end before the rope shows give you 30 seconds of extra time. You can keep up to four of these, and one is used by itself when your time for the turn runs out.",
+    "Three turns of yours that end before the rope shows give you 30 seconds of extra time. You can keep up to four of these: the hourglasses beside your game clock show how many you have. One is used by itself when your time for the turn runs out.",
     "When your time for the turn is up and you have no extra time left, the game passes for you.",
     "If the game has waited 150 seconds for you and you have not answered at all, you lose when your time for the turn runs out.",
     "Against Willow there is no game clock: you have 30 seconds for each decision, and you can pause."

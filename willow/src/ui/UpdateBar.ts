@@ -19,10 +19,19 @@ export const BLOCKS = 20;
 export const UPDATE_LATER_KEY = 'scape.update-later';
 
 export interface UpdateBarOptions {
-  /** Something goes on that a restart would end, such as a search. Open windows and typed words are seen here. */
+  /**
+   * Something goes on that a restart would end, such as a search or a match: then there is no way to restart either.
+   * Open windows, typed words and whatever says of itself that it is not finished (`data-unfinished`) are seen here.
+   * They hold up only the restart by itself: the player may still press the button.
+   */
   readonly isBusy?: () => boolean;
-  /** On the cover nothing goes on any more, and after "Later" the way to restart stays: without it no online play. */
+  /**
+   * On the cover only `isBusy` counts: whatever lies under it can't be gone on with. And the way to restart is always
+   * there, after "Later" and during a match too, because without a restart there is no online play.
+   */
   readonly onCover?: boolean;
+  /** Says it too when the app can't update itself because of where it is: that is for the player to put right, once. */
+  readonly saysWhere?: boolean;
 }
 
 export interface UpdateBar {
@@ -33,12 +42,12 @@ export interface UpdateBar {
 }
 
 /** One for each place. Null in a browser. */
-export function updateBar({ isBusy = () => false, onCover = false }: UpdateBarOptions = {}): UpdateBar | null {
+export function updateBar(options: UpdateBarOptions = {}): UpdateBar | null {
   const updates = appUpdates();
-  return updates && buildBar(updates, isBusy, onCover);
+  return updates && buildBar(updates, options);
 }
 
-function buildBar(updates: NonNullable<ReturnType<typeof appUpdates>>, isBusy: () => boolean, onCover: boolean): UpdateBar {
+function buildBar(updates: NonNullable<ReturnType<typeof appUpdates>>, { isBusy = () => false, onCover = false, saysWhere = false }: UpdateBarOptions): UpdateBar {
   /** Seconds until the restart; null while nothing counts down. */
   let left: number | null = null;
   let ticker: ReturnType<typeof setInterval> | undefined;
@@ -62,7 +71,7 @@ function buildBar(updates: NonNullable<ReturnType<typeof appUpdates>>, isBusy: (
   const spoken = el('p', { class: 'update-spoken', attrs: { role: 'status' } });
   const root = el('div', { class: ['update-bar', onCover && 'is-on-cover'] }, box, spoken);
 
-  const isFree = () => !document.hidden && (onCover || (!isBusy() && !isInTheMiddle()));
+  const isFree = () => !document.hidden && !isBusy() && (onCover || !isInTheMiddle());
 
   /** Begins the notice, always with the full ten seconds, or stops it. */
   function check(): void {
@@ -101,19 +110,33 @@ function buildBar(updates: NonNullable<ReturnType<typeof appUpdates>>, isBusy: (
   }
 
   function later(): void {
+    const hadFocus = root.contains(document.activeElement);
     away = true;
     try {
       sessionStorage.setItem(UPDATE_LATER_KEY, 'later');
     } catch {
       // Not remembered: it comes back with the next screen.
     }
-    if (onCover) restartButton.focus(); // this button goes, and the keys would lead nowhere
     check();
+    if (!hadFocus) return;
+    // The button is gone, and the keys would lead nowhere: they go on with the one beside it.
+    const others = [...root.parentElement?.querySelectorAll<HTMLElement>('button:not([disabled])') ?? []].filter((button) => !root.contains(button));
+    (onCover ? restartButton : others.at(-1))?.focus();
   }
 
   function draw(): void {
     const now = updates.now;
-    box.hidden = !(now.state === 'loading' || (now.state === 'ready' && (!away || onCover)));
+    const misplaced = now.state === 'misplaced' && saysWhere;
+    box.hidden = !(misplaced || now.state === 'loading' || (now.state === 'ready' && (!away || onCover)));
+    bar.hidden = percent.hidden = misplaced;
+    if (misplaced) {
+      what.textContent = "Scape can't update itself from here.";
+      when.textContent = 'Move it to your Applications folder.';
+      box.classList.remove('is-ready');
+      buttons.hidden = true;
+      say(`${what.textContent} ${when.textContent}`);
+      return;
+    }
     if (now.state !== 'loading' && now.state !== 'ready') {
       if (said !== '') say(now.state === 'looking' ? '' : 'The update did not work. Scape tries again later.');
       return;
@@ -131,8 +154,8 @@ function buildBar(updates: NonNullable<ReturnType<typeof appUpdates>>, isBusy: (
     bar.setAttribute('aria-label', what.textContent);
     blocks.forEach((block, i) => block.classList.toggle('is-full', i < Math.floor((full * BLOCKS) / 100)));
     box.classList.toggle('is-ready', ready);
-    buttons.hidden = restarting || (left === null && !away) || !ready;
-    laterButton.hidden = away;
+    buttons.hidden = restarting || !ready || (left === null && !onCover && isBusy());
+    laterButton.hidden = left === null;
     if (!ready || left === null || left === NOTICE_S) say(`${what.textContent} ${when.textContent}`.trim());
   }
 
@@ -157,11 +180,16 @@ function buildBar(updates: NonNullable<ReturnType<typeof appUpdates>>, isBusy: (
 /** What was said last, by whichever bar: on another screen it is no news. */
 let said = '';
 
-/** A window is open, or something is typed and not sent yet. */
+/**
+ * A window is open, or in what the player sees something is typed or a part says that it is not finished
+ * (`data-unfinished`, which the whole page has for a message that was not sent: ui/chat-parts.ts). The cover of a page
+ * that nobody uses is no window (net/budget.ts): there is no better moment.
+ */
 function isInTheMiddle(): boolean {
-  return document.querySelector('dialog[open], [role="dialog"], [role="alertdialog"]') !== null
+  return document.querySelector('dialog[open], [role="dialog"], [role="alertdialog"]:not([data-cover="resting"])') !== null
+    || [...document.querySelectorAll<HTMLElement>('[data-unfinished]')].some((part) => part.checkVisibility())
     || [...document.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>('input, textarea')]
-      .some(({ type, value }) => value !== '' && /^(text|textarea|search|email|password|tel|url|number)$/.test(type));
+      .some((box) => box.value !== '' && /^(text|textarea|search|email|password|tel|url|number)$/.test(box.type) && box.checkVisibility());
 }
 
 function isPutAway(): boolean {

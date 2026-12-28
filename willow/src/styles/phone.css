@@ -261,6 +261,13 @@
 .phone .game-clock .ico { width: 11px; height: 11px; }
 .phone .game-clock > .ico { display: none; }
 .phone > .game-clock { grid-area: steps; align-self: end; justify-self: start; z-index: 22; margin-left: calc(var(--edge) + var(--life) / 2); padding: 0 3px; background: var(--ink); border: 1px solid currentColor; transform: translateX(-50%); }
+/* On the smallest phones there is no room for the other player's name, only for the half of a letter, and their clock is
+   a tag at the foot of their circle too. */
+@media (max-width: 350px) {
+  .phone .game-info-bar { position: relative; }
+  .phone .opp-words:has(> .game-clock:not([hidden])) > .wp-label-opp { display: none; }
+  .phone .opp-words > .game-clock { position: absolute; bottom: 0; left: calc(var(--edge) + 19px); z-index: 6; padding: 0 3px; background: var(--ink); border: 1px solid currentColor; transform: translateX(-50%); }
+}
 .phone .hand-area { grid-area: hand; align-self: end; z-index: 30; display: block; height: var(--peek); padding: 6px var(--edge) 0; overflow: hidden; background: var(--bg2); border-top: 2px solid #000; box-shadow: none; transform: none; transition: height .15s ease-out; }
 .phone .hand-cards { --w: var(--hand-w); --h: var(--hand-h); --gap: 6px; justify-content: center; height: var(--hand-h); padding: 0; overflow: visible; }
 /* (While the mouse drags a card, it leaves the player's side free for it.) */
@@ -437,6 +444,8 @@
   #online-match:has(> .phone) #match-stakes { right: 0; left: auto !important; }
   #online-match:has(> .phone) > .match-chrome-corner { top: env(safe-area-inset-top) !important; right: calc(var(--taken) - 72px) !important; }
   #online-match:has(> .phone) > .match-chrome-top { top: env(safe-area-inset-top) !important; right: calc(var(--taken) + 4px) !important; left: calc(env(safe-area-inset-left) + var(--edge) + 42px) !important; align-items: flex-start; height: var(--bar); }
+  /* One that is higher than the bar begins at its top and reaches out of its foot. */
+  #online-match:has(> .phone) > .match-chrome-top { justify-content: safe center; }
   #online-match:has(> .phone) .match-chrome-top :is(.match-notices, .match-notice, .match-time-notice) { align-self: flex-start; align-items: flex-start; }
   #online-match:has(> .phone) .match-chrome-top :is(.match-notice, .match-time-notice) { padding: 0 8px; text-align: left; }
   #online-match:has(> .phone) .match-chrome-side .matchchat-bubble { top: calc(env(safe-area-inset-top) + 3px); right: auto; left: calc(env(safe-area-inset-left) + var(--edge) + 42px); max-width: calc(100vw - env(safe-area-inset-left) - var(--edge) - 46px - var(--taken)); padding: 0 8px; line-height: 18px; -webkit-line-clamp: 2; line-clamp: 2; }

@@ -5,7 +5,8 @@
 // browser's lock and the clock are stand-ins. In real browsers: test/e2e/reconnect.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Route } from '../../src/main';
-import { PROTOCOL_VERSION, configPath, presencePath } from '../../src/net/contract';
+import { PROTOCOL_VERSION, SECRET_STORAGE_PREFIX, configPath, presencePath } from '../../src/net/contract';
+import { pushIdTime } from '../../src/net/pushId';
 import { KEEP_KEY, USE_HERE_KEY, type TabGuard } from '../../src/net/tabLock';
 import type { AppUpdate } from '../../src/net/version';
 import { fakeApp } from './app-fake';
@@ -545,13 +546,60 @@ describe('a page that is too old', () => {
     expect(bar()).toBe('Scape 1.7.0 is ready. It restarts in 10 seconds.');
   });
 
+  it('a match of theirs that still goes on: the app plays it to its end, so the way back comes first, and no restart by itself', async () => {
+    const { server, app, shell, went } = await inApp(READY);
+    vi.setSystemTime(pushIdTime(MID) + 60_000); // it began a minute ago
+    localStorage.setItem(SECRET_STORAGE_PREFIX + MID, 'a'.repeat(64)); // kept until its result is seen
+    tooOld(server);
+    expect(text()).toBe('Your match still goes on with this one. After it you need the new one to play online.');
+    expect([bar(), buttons()]).toEqual(['Scape 1.7.0 is ready. It waits until you are done.', ['Restart now', 'Return to match', 'Play Willow']]);
+    await wait(60_000);
+    expect(app.update.restart).not.toHaveBeenCalled();
+    $('#btn-online-cover')!.click();
+    expect(went).toEqual([{ name: 'match', mid: MID }]);
+
+    localStorage.removeItem(SECRET_STORAGE_PREFIX + MID); // its result was seen
+    await wait(1_000);
+    await shell.open();
+    expect([bar(), buttons()]).toEqual(['Scape 1.7.0 is ready. It restarts in 10 seconds.', ['Restart now', 'Later', 'Play Willow']]);
+    await wait(10_000);
+    expect(app.update.restart).toHaveBeenCalledTimes(1);
+  });
+
+  it('in a browser "Reload to update" leads back into the match: nothing else is said there', async () => {
+    const { shell, server } = await browser();
+    vi.setSystemTime(pushIdTime(MID) + 60_000);
+    localStorage.setItem(SECRET_STORAGE_PREFIX + MID, 'a'.repeat(64));
+    await shell.open();
+    tooOld(server);
+    expect(buttons()).toEqual(['Reload to update', 'Play Willow']);
+  });
+
+  it('while the new version is not out yet it does not say that there is one', async () => {
+    const { server, app } = await inApp();
+    tooOld(server);
+    app.says({ state: 'none' });
+    expect(title()).toBe('Scape is being updated');
+    expect([text(), buttons()]).toEqual([expect.stringContaining("the new one isn't out yet"), ['Play Willow']]);
+    app.says({ state: 'loading', percent: 3, version: '1.7.0' });
+    expect(title()).toBe('There is a new version of Scape');
+  });
+
+  it('an app that can not be replaced where it is: the player gets the new one by hand, once', async () => {
+    const { server, app } = await inApp();
+    tooOld(server);
+    app.says({ state: 'misplaced' });
+    expect(text()).toContain('move it to your Applications folder');
+    expect([bar(), buttons()]).toEqual([null, ['Open scapecg.com', 'Play Willow']]);
+  });
+
   it('one that has restarted for it, and is still the old one, does not restart again: the player gets it by hand', async () => {
     localStorage.setItem('scape.update-restarted', '1.7.0');
     const { server, app } = await inApp();
     tooOld(server);
     for (const state of [{ state: 'loading', percent: 80, version: '1.7.0' }, READY] as const) {
       app.says(state);
-      expect(text()).toContain('Scape could not install the new one itself. Get it from scapecg.com');
+      expect(text()).toContain('Close Scape, wait a few seconds and open it again.');
       expect([bar(), buttons()]).toEqual([null, ['Open scapecg.com', 'Play Willow']]);
     }
     await wait(60_000);

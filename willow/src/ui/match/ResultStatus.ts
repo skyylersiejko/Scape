@@ -248,6 +248,8 @@ export function claimReason(why: ClaimWhy, won: boolean, limits: ReasonLimits): 
       return `${won ? 'your opponent' : 'this device'} did not finish connecting`;
     case 'noancient':
       return `${who} did not choose an Ancient in time`;
+    default: // from a version after this one
+      return '';
   }
 }
 
@@ -266,6 +268,8 @@ export function noContestReason(why: Extract<Outcome, { kind: 'nocontest' }>['wh
       return 'the game was updated before the match was over';
     case 'dispute':
       return 'the two devices did not agree on what happened in the game';
+    default: // from a version after this one
+      return 'a newer version of the game ended the match';
   }
 }
 
