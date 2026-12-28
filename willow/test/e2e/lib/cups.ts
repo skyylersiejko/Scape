@@ -1,6 +1,6 @@
 // The Saturday Cup in the browser suites: cups around the moment of the run, whatever day that is, and
 // the table of one that was played. Not a test file.
-import { cupRowPath, cupTopPath, type CupRow, type CupTimes } from '../../../src/net/contract.ts';
+import { cupCountPath, cupEntryPath, cupRowPath, cupTopPath, type CupRow, type CupTimes } from '../../../src/net/contract.ts';
 
 export const HOUR = 3_600_000;
 export const DAY = 24 * HOUR;
@@ -16,9 +16,15 @@ const PLAYED: ReadonlyArray<readonly [string, number, number, number]> = [
   ['Sorrel', 2, 2, 8], ['Al', 2, 1, 7], ['Birch', 1, 1, 4], ['Ivy', 1, 0, 3], ['Heath', 0, 2, 2], ['Larch', 0, 1, 1],
 ];
 
-/** The rows of cup `k` and its first place: the players above, and `more` by player id. For the test's owner connection. */
+/**
+ * The rows of cup `k`, its first place, and the sign-ups, which everybody with points has: the players above, and `more`
+ * by player id. For the test's owner connection.
+ */
 export function cupTable(k: string, at: number, more: Readonly<Record<string, CupRow>> = {}): Record<string, unknown> {
   const rows = { ...Object.fromEntries(PLAYED.map(([n, w, l, p], i) => [`sample${i}`, { n, p, w, l, g: 20 + w + l, at: at + i }])), ...more };
   const [u, { n, p }] = Object.entries(rows).reduce((best, next) => (next[1].p > best[1].p ? next : best));
-  return { ...Object.fromEntries(Object.entries(rows).map(([uid, row]) => [cupRowPath(k, uid), row])), [cupTopPath(k)]: { u, n, p } };
+  return {
+    ...Object.fromEntries(Object.entries(rows).flatMap(([uid, row]) => [[cupRowPath(k, uid), row], [cupEntryPath(k, uid), row.at]])),
+    [cupTopPath(k)]: { u, n, p }, [cupCountPath(k)]: Object.keys(rows).length,
+  };
 }

@@ -243,7 +243,7 @@ describe.skipIf(!suiteEnabled(PROJECT, 'production'))(`mobile online (E12, ${PRO
     }
   });
 
-  it('an account on a phone and on a tablet: the lobby\'s chat and friends, a request, a private thread', async () => {
+  it('an account on a phone and on a tablet: signing up for the cup, the lobby\'s chat and friends, a request, a private thread', async () => {
     const wren = await devicePlayer(browser, byName('phone-390x844'), 'wren', uids);
     const juno = await devicePlayer(browser, byName('tablet-768x1024'), 'juno', uids);
     await closeAll([wren, juno], async () => {
@@ -251,6 +251,12 @@ describe.skipIf(!suiteEnabled(PROJECT, 'production'))(`mobile online (E12, ${PRO
       await openLobby(juno, url);
       await becomeAccount(wren, 'Wren');
       await becomeAccount(juno, 'Juno');
+      await wren.page.tap('#lobby-tab-cup');
+      await looks(wren, 'lobby-cup-account', PAGE_PHONES);
+      await wren.page.tap('#btn-cup-sign-up');
+      await until('signed up', () => text(wren.page, '#cup-is-in'), (t) => t === "You're in");
+      await looks(wren, 'lobby-cup-in', PAGE_PHONES); // the way back is small, but not for a finger
+      await looks(wren, 'lobby-play-in', PAGE_PHONES, () => part(wren, 'play'));
       await looks(wren, 'lobby-chat-account', PAGE_PHONES, () => part(wren, 'chat'));
       await looks(juno, 'lobby-chat-account', TABLETS, () => part(juno, 'chat'));
 
