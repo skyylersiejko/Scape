@@ -10,11 +10,14 @@
 # PlayPromo.js (INSTALLER_VERSION; RELEASE_BASE switches from scape_simple to Scape on the
 # first release) -> build game, website and installers with the live project's settings
 # (willow/.env.live.local, which git ignores; without it no release) -> commit only those files -> annotated
-# tag -> push master and tag together -> draft release with both installers -> size check ->
-# publish after a y/N prompt -> download check -> website deploy only with --deploy.
+# tag -> push master and tag together -> draft release with the installers and what the installed
+# apps update themselves with -> size check -> publish after a y/N prompt -> download check ->
+# website deploy only with --deploy.
 # If a step fails, the script prints the commands that undo or finish the release from there.
 # The installers are not notarized. The Mac app carries only the build Mac's Apple Development
-# signature (not Developer ID), and the Windows installer is unsigned.
+# signature (not Developer ID), and the Windows installer is unsigned. Before the commit it is
+# checked that the installed apps will take the new one as their update: on a Mac they do only
+# while the certificate has the same name (willow/tools/electron/check-update.mjs).
 set -euo pipefail
 
 REPO="skyylersiejko/Scape"
@@ -54,11 +57,12 @@ on_exit() {
     pushed)
       print -u2 -- "\nv$VERSION is pushed, and its tag cannot be moved. Finish the release by hand:"
       print -u2 -- "  gh release view v$VERSION --repo $REPO >/dev/null 2>&1 || gh release create v$VERSION --repo $REPO --verify-tag --draft --title \"Scape v$VERSION\" --notes-file \"$NOTES\""
-      print -u2 -- "  gh release upload v$VERSION \"$MAC_DMG\" \"$WIN_EXE\" --repo $REPO --clobber"
+      print -u2 -r -- "  gh release upload v$VERSION ${(@qq)FILES} --repo $REPO --clobber"
       print -u2 -- "  gh release edit v$VERSION --repo $REPO --draft=false"
+      print -u2 -- "All ${#FILES} files belong to it: without them the installed apps find no update."
       print -u2 -- "Deploy the website only after the release is published and both downloads work." ;;
     drafted)
-      print -u2 -- "\nv$VERSION is a draft release with both installers. Publish it with:"
+      print -u2 -- "\nv$VERSION is a draft release with all its files. Publish it with:"
       print -u2 -- "  gh release edit v$VERSION --repo $REPO --draft=false"
       print -u2 -- "Deploy the website only after the release is published and both downloads work." ;;
     published)
@@ -130,12 +134,19 @@ npm run willow:build:live
 step "Build the website (build/)"
 env -u CI npm run build
 step "Build the installers"
-(cd "$GAME_DIR" && npm run electron:build:live && ./node_modules/.bin/electron-builder --win --x64)
+(cd "$GAME_DIR" && npm run electron:build:live && ./node_modules/.bin/electron-builder --win --x64 --publish never)
 MAC_DMG="$GAME_DIR/release/Scape-$VERSION-mac.dmg"
 WIN_EXE="$GAME_DIR/release/Scape-Setup-$VERSION-win.exe"
-[[ -f "$MAC_DMG" ]] || die "missing $MAC_DMG"
-[[ -f "$WIN_EXE" ]] || die "missing $WIN_EXE"
-shasum -a 256 "$MAC_DMG" "$WIN_EXE"
+# For the installed apps (willow/electron/updates.cjs): the yml of their system names the newest version and its
+# file, which is the Windows installer itself and on a Mac the zip. With a file's blockmap they fetch only what
+# has changed.
+MAC_ZIP="$GAME_DIR/release/Scape-$VERSION-mac.zip"
+FILES=("$MAC_DMG" "$WIN_EXE" "$WIN_EXE.blockmap" "$MAC_ZIP" "$MAC_ZIP.blockmap" "$GAME_DIR/release/latest-mac.yml" "$GAME_DIR/release/latest.yml")
+for f in "${FILES[@]}"; do [[ -f "$f" ]] || die "missing $f"; done
+shasum -a 256 "$MAC_DMG" "$WIN_EXE" "$MAC_ZIP"
+
+step "Check that the installed apps will take this as their update"
+node "$GAME_DIR/tools/electron/check-update.mjs" "$VERSION" "$CURRENT" || die "the installed apps would not update to this build"
 
 step "Commit the version bump, tag and push"
 git add -- "${VERSION_FILES[@]}"
@@ -148,21 +159,29 @@ git push --atomic origin "$BRANCH" "refs/tags/v$VERSION"
 STAGE=pushed
 
 step "Create the draft release on $REPO"
-gh release create "v$VERSION" "$MAC_DMG" "$WIN_EXE" --repo "$REPO" --verify-tag --draft --title "Scape v$VERSION" --notes-file "$NOTES"
-for f in "$MAC_DMG" "$WIN_EXE"; do
+gh release create "v$VERSION" "${FILES[@]}" --repo "$REPO" --verify-tag --draft --title "Scape v$VERSION" --notes-file "$NOTES"
+for f in "${FILES[@]}"; do
   remote_size="$(gh release view "v$VERSION" --repo "$REPO" --json assets --jq ".assets[] | select(.name == \"${f:t}\") | .size")"
   [[ "$remote_size" == "$(stat -f %z "$f")" ]] || die "uploaded size differs for ${f:t}"
 done
 STAGE=drafted
-print -n "Publish release v$VERSION now? [y/N] "
+print -n "Publish release v$VERSION now? Every installed app takes it by itself within hours. [y/N] "
 read -r answer || answer=""
 [[ "$answer" == y ]] || die "left as a draft"
 gh release edit "v$VERSION" --repo "$REPO" --draft=false
 STAGE=published
-for name in "Scape-$VERSION-mac.dmg" "Scape-Setup-$VERSION-win.exe"; do
-  code="$(curl -s -o /dev/null -L -r 0-0 -w '%{http_code}' "https://github.com/$REPO/releases/download/v$VERSION/$name" || true)"
-  [[ "$code" == 206 || "$code" == 200 ]] || die "download check failed ($code) for $name"
+# Without a login, as the players and their apps fetch them.
+for f in "${FILES[@]}"; do
+  code="$(curl -s -o /dev/null -L -r 0-0 -w '%{http_code}' "https://github.com/$REPO/releases/download/v$VERSION/${f:t}" || true)"
+  [[ "$code" == 206 || "$code" == 200 ]] || die "download check failed ($code) for ${f:t}"
 done
+# The installed apps ask GitHub for its latest release, and get to nothing else.
+for attempt in 1 2 3 4 5; do
+  latest="$(curl -fsSL -H 'Accept: application/json' "https://github.com/$REPO/releases/latest" | node -p 'JSON.parse(require("fs").readFileSync(0, "utf8")).tag_name' || true)"
+  if [[ "$latest" == "v$VERSION" ]]; then break; fi
+  sleep 5
+done
+[[ "$latest" == "v$VERSION" ]] || die "GitHub calls ${latest:-nothing} its latest release: the installed apps will not find v$VERSION"
 
 if (( DEPLOY )); then
   step "Deploy the website to Firebase Hosting ($FIREBASE_PROJECT)"

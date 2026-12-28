@@ -39,6 +39,16 @@ If `CI` is set (for example in GitHub Actions), run `env -u CI npm run build:all
     ./release.sh 1.3.2 --notes ~/scape-release-notes-1.3.2.md
 Keep the notes file outside the checkout: an untracked file inside it fails the script's clean-tree check. If a step fails, the script prints the commands that undo or finish the release. See the header of `release.sh`. New installers are published at https://github.com/skyylersiejko/Scape/releases. Installers up to v1.3.1 stay at https://github.com/skyylersiejko/scape_simple/releases, and the site links there until the first release from this repository.
 
+## Updates of the desktop app
+From v1.6.0 on the installed app brings itself up to date; an older one has to be downloaded once more. `willow/electron/updates.cjs` looks at the newest release of this repository 1.5 seconds after the start and then every four hours, downloads it with electron-updater, and tells the page how far it is. The page (`willow/src/ui/UpdateBar.ts`) shows a bar on the start screen and in the lobby, and restarts the app after ten seconds' notice, never out of a game or a search. After "Later" the new version is installed when the app closes.
+
+- **A published release reaches every player within hours, without a press.** What it needs on the servers (rules, `/config`) has to be live before you answer the script's question with y. To stop a bad one: `gh release edit v1.6.0 --repo skyylersiejko/Scape --prerelease` hides it from every app that doesn't have it yet. The others get away from it only with a newer version: no app goes back to an older one.
+- **The files.** The apps read `latest-mac.yml` and then `Scape-<version>-mac.zip`, or `latest.yml` and then the Windows installer. With the `.blockmap` of the version they have, they fetch only what has changed, so leave the files of old releases where they are. `release.sh` uploads all seven files and stops when one is missing or doesn't fit.
+- **The certificate.** A Mac takes an update only if it is signed with a certificate of the same name as the app that is there. `release.sh` refuses any other build before anything leaves the Mac. With several certificates in the keychain `CSC_NAME` says which one electron-builder takes (`CSC_NAME="..." ./release.sh ...`). When the certificate has to change, Mac players download that one version by hand.
+- **When it doesn't come:** `updates.log` in the app's data (`~/Library/Application Support/Scape`, `%APPDATA%\Scape`) says why. An app that is started from its disk image, or that its user may not replace, can't update itself.
+- `npm run electron:dev` and `electron:preview` have no updater. An app built with `npm run electron:build` has it, and replaces itself with the newest release if that is newer.
+- `.github/workflows/windows-update-check.yml` tries it on real Windows, for a pull request that touches the updater or by hand. It publishes nothing.
+
 ## Tests
 From `willow/`:
 
