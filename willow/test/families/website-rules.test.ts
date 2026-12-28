@@ -1294,7 +1294,8 @@ describe('TIME IN ONLINE GAMES', () => {
     expect(after(2)).toEqual([0, 0, 0, 1]);
   });
 
-  it(says('You can keep up to four of these, and one is used by itself when your time for the turn runs out.'), () => {
+  // That the board shows an hourglass for each: test/screens/board-clocks.test.ts.
+  it(says('You can keep up to four of these: the hourglasses beside your game clock show how many you have. One is used by itself when your time for the turn runs out.'), () => {
     const t = online();
     const after: number[] = [];
     for (let turn = 1; turn <= 30; turn++) {
