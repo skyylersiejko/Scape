@@ -15,6 +15,7 @@ import { EARLY_AUTO_MS, getPending, timerFor, type Pending } from '../../game/pe
 import { AUTO_PASS_DELAY_MS, QUIET_PASS_DELAY_MS, nothingNew, readAutoPass } from '../autoPassSetting';
 import type { LocalController } from '../LocalController';
 import type { GameClock } from './clock';
+import { THINK_MS, Thinker, type Thought } from './thinker';
 
 /** Willow's seat in a local game. */
 export const WILLOW_UID = 'willow_opponent';
@@ -40,12 +41,17 @@ export interface WillowLessons {
 
 export interface WillowOptions {
   readonly lessons?: WillowLessons;
+  /** The strong Willow thinks about her moves here, while the player waits for them anyway (N29). Null, or without it, she plays as she always has. Asked before each move. */
+  readonly thinker?: () => Thinker | null;
   /**
    * The game is about to pass for the player in a window that they saw: `pass` makes the move. Whoever has something to
    * say first pauses the game instead, and is asked again once it goes on. Not where there was nothing new to see.
    */
   readonly onAutoPass?: (pass: () => void) => void;
 }
+
+/** Her moves, and the lesson if they are one. */
+type Choice = Pick<WillowChoice, 'moves' | 'lesson'>;
 
 export class WillowDriver {
   private timer: ReturnType<typeof setTimeout> | null = null;
@@ -59,10 +65,18 @@ export class WillowDriver {
   private passing = false;
 
   private readonly lessons: WillowLessons | undefined;
+  private readonly thinkerNow: () => Thinker | null;
+  /** She is making the moves she decided on: what lies between them is nothing to think about. */
+  private moving = false;
+  /** The one she used last. */
+  private thinker: Thinker | null = null;
+  /** What she thinks about, since when, and what she would do by herself. */
+  private thinking: { readonly thought: Thought; readonly since: number; readonly own: Choice } | null = null;
   private readonly onAutoPass: (pass: () => void) => void;
 
   constructor(private readonly ctl: LocalController, private readonly clock: GameClock, options: WillowOptions = {}) {
     this.lessons = options.lessons;
+    this.thinkerNow = options.thinker ?? (() => null);
     this.onAutoPass = options.onAutoPass ?? (pass => pass());
     this.next();
   }
@@ -75,6 +89,7 @@ export class WillowDriver {
     this.wait = pending && ms !== null ? { ...pending, at: this.ctl.now() + ms } : null;
     this.countdown = ms !== null && ms > SHORT_MS ? this.wait : null;
     if (this.left !== null) this.left = ms ?? 0;
+    this.think(pending);
     this.arm();
   }
 
@@ -82,6 +97,8 @@ export class WillowDriver {
   pause(): void {
     if (this.left !== null) return;
     this.left = this.wait ? this.wait.at - this.ctl.now() : 0;
+    // A thought that is through waits with her; an unfinished one is stopped, and begins anew when the game goes on.
+    if (this.thinking && !this.thinking.thought.done) this.think(null);
     this.arm();
   }
 
@@ -92,6 +109,7 @@ export class WillowDriver {
     this.left = null;
     if (this.wait) this.wait = { ...this.wait, at };
     if (this.countdown) this.countdown = this.wait;
+    if (!this.thinking) this.think(this.wait);
     this.arm();
   }
 
@@ -100,6 +118,8 @@ export class WillowDriver {
     this.clock.clearLater(this.timer);
     this.timer = null;
     this.wait = null;
+    this.thinking = null;
+    this.thinker?.dispose();
   }
 
   /** How long this wait lasts. Null: for as long as the player likes, who has their Ancient to choose. */
@@ -142,23 +162,70 @@ export class WillowDriver {
   /** She makes her moves for as long as the game waits for her: the player may answer a card before she plays the next one. */
   private move(): void {
     const { state } = this.ctl;
-    for (const action of this.decide()) {
-      if (!getPending(this.ctl.state)?.actors.includes(WILLOW_UID) || !this.ctl.actNow(action, WILLOW_UID).ok) break;
+    const more = this.thinkingFor();
+    if (more > 0) {
+      this.timer = this.clock.later(() => this.move(), more);
+      return;
     }
-    // Nothing she wanted was allowed, or she broke off in an error: the rules' own default, so that the game goes on.
-    if (this.ctl.state === state) this.ctl.actNow({ t: 'claimTimeout' }, WILLOW_UID);
+    const moves = this.decide();
+    this.moving = true;
+    try {
+      for (const action of moves) {
+        if (!getPending(this.ctl.state)?.actors.includes(WILLOW_UID) || !this.ctl.actNow(action, WILLOW_UID).ok) break;
+      }
+      // Nothing she wanted was allowed, or she broke off in an error: the rules' own default, so that the game goes on.
+      if (this.ctl.state === state) this.ctl.actNow({ t: 'claimTimeout' }, WILLOW_UID);
+    } finally {
+      this.moving = false;
+    }
+    this.think(this.wait);
   }
 
   private decide(): readonly GameAction[] {
+    const { thinking } = this;
+    this.thinking = null;
+    const own = thinking?.thought.state === this.ctl.state ? thinking.own : this.own();
+    // What she has thought of instead of her own move, a lesson included, is no lesson.
+    if (thinking?.thought.state === this.ctl.state && JSON.stringify(thinking.thought.best) !== JSON.stringify(own.moves)) return thinking.thought.best;
+    if (own.lesson) this.lessons?.played?.(this.ctl.state, WILLOW_UID, own.moves, own.lesson);
+    return own.moves;
+  }
+
+  /** What she does without thinking ahead: a lesson, or her rules. */
+  private own(): Choice {
     try {
-      if (!this.lessons) return willowsMoves(this.ctl.state, WILLOW_UID);
       // Her lookup costs what her own move does (a fraction of a millisecond, measured): the game's pace stays hers.
-      const choice = willowsChoice(this.ctl.state, WILLOW_UID, this.lessons.lineage);
-      if (choice.lesson) this.lessons.played?.(this.ctl.state, WILLOW_UID, choice.moves, choice.lesson);
-      return choice.moves;
+      return this.lessons ? willowsChoice(this.ctl.state, WILLOW_UID, this.lessons.lineage) : { moves: willowsMoves(this.ctl.state, WILLOW_UID) };
     } catch (e) {
       console.warn('Willow:', e);
-      return [];
+      return { moves: [] };
     }
+  }
+
+  /** The game waits for her: she begins to think at once, in the time that she would let go by anyway. */
+  private think(pending: Pending | null): void {
+    if (this.moving) return;
+    this.thinking = null;
+    this.thinker?.stop();
+    this.thinker = this.thinkerNow();
+    const { state } = this.ctl;
+    if (!this.thinker || this.left !== null || !pending?.actors.includes(WILLOW_UID) || pending.kind === 'pregame' || pending.kind === 'early' || nothingNew(state, WILLOW_UID)) return;
+    const own = this.own();
+    if (own.moves.length === 0) return;
+    const thought = this.thinker.begin(state, WILLOW_UID, own.moves, () => {
+      // She was only waited for.
+      if (this.thinking?.thought !== thought || this.left !== null || !this.wait || this.wait.at > this.ctl.now()) return;
+      this.clock.clearLater(this.timer);
+      this.timer = null;
+      this.move();
+    });
+    this.thinking = { thought, since: this.ctl.now(), own };
+  }
+
+  /** How much longer she may think about the move that is due. */
+  private thinkingFor(): number {
+    const { thinking } = this;
+    if (!thinking || thinking.thought.done || thinking.thought.state !== this.ctl.state) return 0;
+    return Math.max(0, thinking.since + THINK_MS - this.ctl.now());
   }
 }

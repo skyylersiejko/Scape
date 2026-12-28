@@ -44,7 +44,7 @@ Run from `willow/`. On the shared Mac, put `nice -n 19` in front of each.
 
 | Command | What it does |
 | --- | --- |
-| `npm run test:e2e:sp` | Play vs Willow end to end in headless Chrome (about 15 s) and compare with the golden |
+| `npm run test:e2e:sp` | Play vs Willow end to end in headless Chrome (about 30 s): at the level Normal, compared with the golden, and once against the strong Willow, who thinks in real time and has no golden |
 | `npm run test:e2e` | Every e2e suite that needs no emulators (the online ones skip themselves): Willow, the board, the phones and tablets, the lobby and the seam pages, the harness's own two-player test. No script runs the last three alone, so run this one before a merge |
 | `npm run test:e2e:mp` | Online, two browsers: the natural-end and cheat suites on production limits (needs the emulators; see [Online (two browsers)](#online-two-browsers)) |
 | `npm run test:e2e:mp:short` | Online, two browsers: the abandon, AFK and stale-lock suites on a `VITE_FB_LIMITS=e2e` build (needs the emulators) |
@@ -185,10 +185,13 @@ Every game runs in a new browser context, prepared before any page loads
 
 ## The Play vs Willow suite
 
-`sp/willow.e2e.test.ts` plays one game and checks it five ways: the start
-screen and the five Ancients; a full game to a natural end (`WINS!` or
-`FINAL BLOW` in the log) within the turn limit; Return to Lobby back to the
-start screen; no unexpected console output; and the golden transcript.
+`sp/willow.e2e.test.ts` plays one game at the level Normal and checks it five
+ways: the start screen and the five Ancients; a full game to a natural end
+(`WINS!` or `FINAL BLOW` in the log) within the turn limit; Return to Lobby back
+to the start screen; no unexpected console output; and the golden transcript.
+So the golden also says that Normal is Willow as she always was. A second game,
+against the strong Willow, is played to its end: she thinks in her worker, and
+nothing unexpected is on the console.
 
 The game is played by `sp/willow/driver.ts` (`runWillowGame`): start screen,
 Start (or a "Play vs Willow" button, if one appears), the Ancient (Nest of Swarm

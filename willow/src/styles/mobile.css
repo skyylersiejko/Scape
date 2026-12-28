@@ -6,6 +6,11 @@
 
 .ancient-selection-back { margin-top: 12px; padding: 6px 14px; font-size: 12px; }
 
+/* How strong Willow plays (GameScreen.ts levelHtml), beside the way back where there is room. */
+.willow-level { display: inline-flex; gap: 8px; align-items: center; margin: 12px 12px 0 0; font-size: 12px; color: var(--text-dim); }
+.willow-level button { padding: 6px 14px; font-size: 12px; }
+.willow-level button[aria-pressed='true'] { border-color: var(--green); color: var(--green); }
+
 /* Online, on a phone, the match chat's button sits over the top left of the picker (chat.css, slot
    `result`, 4 px from the top): the picker begins below it. */
 @media (max-width: 720px) {
@@ -23,7 +28,7 @@
 @media (min-width: 600px) and (max-height: 500px) {
   .ancient-selection-screen, .ancient-selection-screen.is-online, .ancient-selection-screen:has(> #btn-rulebook) { padding-top: 8px; }
   .ancient-selection-header { flex: none; display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 4px 16px; min-height: 44px; margin-bottom: 8px; }
-  .ancient-selection-title, .ancient-selection-back { margin: 0; }
+  .ancient-selection-title, .ancient-selection-back, .willow-level { margin: 0; }
   .ancient-selection-subtitle { order: 3; flex-basis: 100%; max-width: none; margin: 0; }
   .ancient-selection-grid { align-self: stretch; flex-wrap: nowrap; gap: 8px; max-width: none; margin-bottom: 8px; }
   .ancient-select-card { flex: 1 1 0; width: auto; min-width: 0; padding: 6px 4px; }
@@ -95,7 +100,7 @@
 /* ── Touch: the size of a fingertip ─────────────────────────────────────────────────────────── */
 
 @media (pointer: coarse) {
-  .ancient-selection-back { min-height: 44px; }
+  .ancient-selection-back, .willow-level button { min-height: 44px; }
   /* A held card is the sheet's, not a drag (the hand's order and the drops stay the mouse's). */
   .game-screen .card { -webkit-user-drag: none; }
 }

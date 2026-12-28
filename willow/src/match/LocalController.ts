@@ -11,13 +11,17 @@ import type { GameAction, Uid } from '../game/actions/types';
 import { applyAction } from '../game/reducer';
 import type { ActResult, MatchController, MatchListener, MatchUpdate } from './MatchController';
 import type { GameClock } from './local/clock';
+import { Thinker } from './local/thinker';
 import { WillowDriver, type WillowLessons, type WillowOptions } from './local/WillowDriver';
+import type { WillowLevel } from './local/willowLevel';
 
 export interface LocalControllerOptions {
   /** Clock for `ApplyCtx.now` and `now()`. Default: Date.now. */
   now?: () => number;
   /** What Willow has learned from the player, while learning is on: her driver plays it (local/learning.ts). */
   willow?: WillowLessons;
+  /** How strong she plays (local/willowLevel.ts). Without it as she always has, and the player isn't asked. */
+  level?: WillowLevel;
 }
 
 export class LocalController implements MatchController {
@@ -29,6 +33,9 @@ export class LocalController implements MatchController {
   /** Willow's side of the game and its clock, once a screen shows it (startWillow). */
   private driver: WillowDriver | null = null;
   private readonly lessons: WillowLessons | undefined;
+  /** How strong Willow plays; the player may change it while they choose their Ancient. Null: normal, with no choice (a placement game). */
+  level: WillowLevel | null;
+  private readonly thinker = new Thinker();
   private disposed = false;
 
   /**
@@ -44,6 +51,7 @@ export class LocalController implements MatchController {
     this.viewerUid = viewerUid;
     this.clock = opts.now ?? (() => Date.now());
     this.lessons = opts.willow;
+    this.level = opts.level ?? null;
   }
 
   get state(): GameState {
@@ -76,7 +84,7 @@ export class LocalController implements MatchController {
   /** Willow takes the other seat, on the clock of the screen that shows the game. A game has one driver: the one before leaves. */
   startWillow(clock: GameClock, onAutoPass?: WillowOptions['onAutoPass']): WillowDriver {
     this.driver?.dispose();
-    this.driver = new WillowDriver(this, clock, { lessons: this.lessons, onAutoPass });
+    this.driver = new WillowDriver(this, clock, { lessons: this.lessons, onAutoPass, thinker: () => (this.level === 'strong' ? this.thinker : null) });
     return this.driver;
   }
 

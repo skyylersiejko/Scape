@@ -3,7 +3,8 @@
 // account, in the device's records only: no server is asked. The check plays a game against Willow until she has had
 // a turn, then concedes. Her study must begin only after the game, in a worker made from the app's own files
 // (app://scape), and the notice at the foot of the page must say what she learned. While she studies, a timer on the
-// page shows that the page never waits long.
+// page shows that the page never waits long. During the game the strong Willow (N29), whom a new game starts with, thinks
+// in a worker of her own: that one is no study, and has to come from the app's files and answer as well.
 import { openSettings, playUntilWillowMoved } from './page-checks.mjs';
 import { settled } from './screens.mjs';
 import { press, until } from './suite.mjs';
@@ -12,6 +13,9 @@ import { press, until } from './suite.mjs';
 const OF = 'c16-check';
 /** The records the check changes, and puts back afterwards: the achievements' (it names the account) and the lineage's. */
 const RECORDS = ['scape_achievements_v1', 'scape_lineage_v1'];
+/** Her two workers, by their files: the study (match/local/study.worker.ts) and her thinking during a game (think.worker.ts). */
+const isStudy = ({ url }) => /\/study\.worker[^/]*$/.test(url);
+const isThinking = ({ url }) => /\/think\.worker[^/]*$/.test(url);
 /** What the notice says once the study is over (ui/WillowNotice.ts). */
 const TOLD = /^(?:Willow learned \d+ moves? from you \(\d+ in all\)|Nothing new to learn this time\.)$/;
 /** The most a 16 ms timer of the page may be late while she studies. */
@@ -44,7 +48,9 @@ export async function checkStudy(check, desktop, shot) {
     await press(page, '.ancient-select-card[data-id="nest_of_swarm"]');
     await page.waitForSelector('#btn-settings');
     await playUntilWillowMoved(page);
-    const duringTheGame = await page.evaluate(() => window.__c16.seen.length);
+    const inTheGame = await page.evaluate(() => window.__c16.seen);
+    const duringTheGame = inTheGame.filter((one) => !isThinking(one)).length;
+    const thinking = inTheGame.filter(isThinking);
     await openSettings(page);
     await press(page, '#btn-settings-concede');
     await press(page, '#btn-question-confirm'); // the game's own question
@@ -69,12 +75,13 @@ export async function checkStudy(check, desktop, shot) {
     }, RECORDS[1]);
     if (told) await shot(page, 'willow-learned');
 
-    const worker = after.seen[0] ?? null;
+    const others = after.seen.filter((one) => !isThinking(one));
+    const worker = others.find(isStudy) ?? null;
     const lessons = Object.values(after.record?.e ?? {}).filter(Boolean).length;
     const inAll = Number(/\((\d+) in all\)/.exec(told ?? '')?.[1] ?? 0);
     check.fact('study', {
       workersDuringTheGame: duringTheGame,
-      workersAfterIt: after.seen.length,
+      workersAfterIt: others.length,
       fromTheApp: worker?.url.startsWith('app://scape/') ?? false,
       moduleWorker: worker?.type === 'module',
       answered: worker?.answered ?? false,
@@ -82,9 +89,19 @@ export async function checkStudy(check, desktop, shot) {
       noticeTold: told !== null,
       recordKept: after.record?.of === OF && after.record?.on === true && lessons === inAll,
     });
+    // How many of them there are says nothing: one that is still busy when the game moves on is ended, and another begins.
+    check.fact('thinking', {
+      inAWorker: thinking.length > 0,
+      fromTheApp: thinking.every(({ url }) => url.startsWith('app://scape/')),
+      moduleWorker: thinking.every(({ type }) => type === 'module'),
+      answered: thinking.some(({ answered }) => answered),
+      brokeOff: thinking.some(({ broke }) => broke),
+    });
+    check.expect(thinking.length > 0 && thinking.every(({ url }) => url.startsWith('app://scape/')), `The strong Willow's thinking has no worker from the app's files: ${thinking.map(({ url }) => url).join(', ') || 'none was made'}.`);
+    check.expect(thinking.some(({ answered }) => answered) && !thinking.some(({ broke }) => broke), "The strong Willow's thinking broke off, or never answered.");
     check.measure('study', { tookMs, lateMs: after.late, told, lessons, worker: worker?.url ?? null });
     check.expect(duringTheGame === 0, `Willow's study began during the game: ${duringTheGame} worker(s) before it ended.`);
-    check.expect(after.seen.length === 1, `The study made ${after.seen.length} workers after the game, not 1.`);
+    check.expect(others.length === 1, `The study made ${others.length} workers after the game, not 1.`);
     check.expect(worker?.url.startsWith('app://scape/') ?? false, `The study's worker is not one of the app's files: ${worker?.url ?? 'none was made'}.`);
     check.expect(worker !== null && worker.answered && !worker.broke,
       `The study's worker ${worker?.broke ? 'broke off, and the page did the study' : 'never answered'}.`);

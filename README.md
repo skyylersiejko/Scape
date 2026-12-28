@@ -58,6 +58,7 @@ From `willow/`:
 | `npm test` | The rules of the game, the online code and the screens, without a browser and without a server |
 | `npm run typecheck` | The types of the game, its tests and its tools |
 | `npm run golden:check` | A whole game against Willow in Chrome, compared with the recorded one |
+| `node tools/willow/arena.mjs` | How good Willow is: hundreds of games against four other players, at the level Strong or Normal (see the head of the file) |
 | `npm run rules:check` | Whether `database.rules.json` is what its generator makes |
 
 The suites in real browsers and those on the emulators are described in `willow/test/e2e/README.md` and `willow/tools/rules/README.md`.

@@ -95,7 +95,7 @@ function worth(state: GameState, uid: string, seen: ReadonlySet<string>): number
 // ─── What she could do ───────────────────────────────────────────────────────
 
 /** Her next moves, and what they lead to if the player only passes in between. */
-interface Plan {
+export interface Plan {
   readonly moves: readonly GameAction[];
   readonly after: GameState;
 }
@@ -142,7 +142,7 @@ const made = (state: GameState, uid: string, moves: readonly GameAction[]): Game
   moves.reduce<GameState | null>((at, move) => at && attempt(at, uid, move, CTX), state);
 
 /** Everything she could do now: one move and what it begins, or landscapes given up for Will-Power, the exhausted ones first. */
-function plans(state: GameState, uid: string): Plan[] {
+export function plans(state: GameState, uid: string): Plan[] {
   const landscapes = getPlayerState(state, uid).battlefield.filter(isLandscape).sort((a, b) => Number(b.exhausted) - Number(a.exhausted));
   const harvest = landscapes.map((c): GameAction => ({ t: 'sacrificeLandscape', cardId: c.id }));
   return [
@@ -269,8 +269,14 @@ export function willowsMoves(state: GameState, uid: string, lineage?: Lineage): 
   return lineage ? willowsChoice(state, uid, lineage).moves : baseline(state, uid);
 }
 
-/** Her own moves, as she plays without a lineage. */
-function baseline(state: GameState, uid: string): readonly GameAction[] {
+/**
+ * Her own moves without a lineage, but in the windows that a player with auto-pass doesn't see she passes at once instead
+ * of looking for a win there. For the games she plays on in her head (lookahead.ts), where most of the time goes there.
+ */
+export const willowsQuickMoves = (state: GameState, uid: string): readonly GameAction[] => baseline(state, uid, true);
+
+/** Her own moves, as she plays without a lineage. `quick`: willowsQuickMoves. */
+function baseline(state: GameState, uid: string, quick = false): readonly GameAction[] {
   const kind = getPending(state)?.kind;
   const me = getPlayerState(state, uid);
   switch (kind) {
@@ -296,7 +302,8 @@ function baseline(state: GameState, uid: string): readonly GameAction[] {
     if (search.length > 0) return search;
   }
   // Like a player with auto-pass she lets go by what she can as well do in the next window that counts (legal.ts isQuiet), but never a win.
-  const plan = best(state, uid, overHerOwn(state, uid, plans(state, uid)), isQuiet(state, uid) ? WON / 2 : ENOUGH);
+  const quiet = isQuiet(state, uid);
+  const plan = quick && quiet ? [] : best(state, uid, overHerOwn(state, uid, plans(state, uid)), quiet ? WON / 2 : ENOUGH);
   if (plan.length > 0) return plan;
   return kind === 'main' ? [ADVANCE] : kind === 'blocks' ? [...blocks(state, uid), { t: 'finishBlocks' }] : [PASS];
 }
@@ -345,7 +352,7 @@ export function willowsChoice(state: GameState, uid: string, lineage: Lineage): 
   return { moves, lesson: { k, m: found.lesson.m, own } };
 }
 
-/** How good `state` is for `uid` once its open window is over, with their own hand seen: the measure of a study (lineage/study.ts). */
+/** How good `state` is for `uid` once its open window is over, with their own hand seen: the measure of a study (lineage/study.ts) and of looking ahead (lookahead.ts). */
 export function positionValue(state: GameState, uid: string): number {
   return worth(settled(state, uid), uid, new Set(getPlayerState(state, uid).hand.map(c => c.id)));
 }
