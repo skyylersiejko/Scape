@@ -124,3 +124,6 @@ function classNames(value: ElOptions['class']): string {
   if (typeof value === 'string') return value.trim();
   return value.filter((name): name is string => typeof name === 'string' && name !== '').join(' ');
 }
+
+/** The page's main pointer is a finger (a phone or a tablet): nothing hovers, nothing is double-clicked, and the keyboard comes up over the page. */
+export const byFinger = (): boolean => typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;

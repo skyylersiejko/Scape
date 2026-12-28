@@ -377,11 +377,13 @@ describe('the board of a wide window', () => {
       await shows(page.locator('#btn-discard-three'), 'Discard 3, draw 1');
       await page.mouse.move(1, 1);
       await none();
-      // The Rituals window: a stack ritual's row says that it comes after the stack; the tooltip is over the window.
+      // The Rituals window opens under the resting mouse with nothing over it; its buttons have their tooltips, its list
+      // names each ritual and explains it itself.
       await page.click('#btn-rituals');
-      expect(await shows(page.locator('#ritual-modal-overlay [data-ritual="Knowledge Draw"]').first(), 'Knowledge Draw'))
-        .toContain('It happens after every card of the stack has resolved.');
+      await none();
       expect(await shows(page.locator('#btn-ritual-study'), 'Study')).not.toContain('after every card of the stack');
+      await page.locator('.rules-group .is-ritual', { hasText: 'Knowledge Draw' }).hover();
+      await none();
 
       // Under the ritual zone: what each ritual is, and where it stands; the tags of the line between the sides.
       await show(page, 'starting');
@@ -429,10 +431,26 @@ describe('the board of a wide window', () => {
     }));
   }
 
+  it("the words on the phases' bars: white, and dark on the End phase's yellow one, on a phone too", async () => {
+    // On a phone what there is to do stands under the bar.
+    for (const [size, words] of [[LAPTOP, '.center-phase-text, .center-phase-desc'], [[390, 844], '.center-phase-text'], [[844, 390], '.center-phase-text']] as const) {
+      await inWindow(size, async (page) => {
+        await show(page, 'play');
+        const colors = await page.evaluate((onBar) => (['draw', 'play1', 'combat', 'end'] as const).map((phase) => {
+          (window as unknown as { __board: { put(change: object): void } }).__board.put({ phase, combatStep: phase === 'combat' ? 'pre' : 'none' });
+          return [...new Set([...document.querySelectorAll(onBar)].map((el) => getComputedStyle(el).color))];
+        }), words);
+        await page.screenshot({ path: join(SHOTS_DIR, `end-bar-${size[0]}.png`) });
+        const white = ['rgb(255, 255, 255)'];
+        expect(colors, size.join('x')).toEqual([white, white, white, ['rgb(21, 16, 31)']]);
+      });
+    }
+  });
+
   it('along a full row the pointer brings up one card after the other, and what explains it is in the window', async () => {
     for (const size of [LOW, SMALLEST]) {
       await inWindow(size, async (page) => {
-        for (const scene of ['crowd', 'tapped', 'charge']) {
+        for (const scene of ['crowd', 'tapped', 'charge', 'horde']) {
           await show(page, scene);
           const cards = page.locator(':is(.opponent-area, .center-phase-banner, .player-area, .hand-area) .card');
           const n = await cards.count();
@@ -455,6 +473,27 @@ describe('the board of a wide window', () => {
       });
     }
   });
+
+  it('a card of the hand rises once and stays up, wherever the pointer rests on it', () => inWindow(LAPTOP, async (page) => {
+    await show(page, 'crowd');
+    const card = page.locator('#hand-cards .card').first();
+    const { x, y, width, height } = (await card.boundingBox())!;
+    for (const [fx, fy] of [[0.03, 0.5], [0.5, 0.03], [0.03, 0.03], [0.03, 0.9]]) {
+      await page.mouse.move(1, 1);
+      await page.waitForTimeout(150);
+      await page.mouse.move(x + width * fx, y + height * fy);
+      // The browser looks for the card under a resting pointer again as the card grows: 30 frames are five times its way up.
+      const up = await card.evaluate(async (el) => {
+        const seen: boolean[] = [];
+        for (let i = 0; i < 30; i++) {
+          await new Promise((next) => requestAnimationFrame(next));
+          seen.push(el.matches(':hover'));
+        }
+        return seen;
+      });
+      expect(up, `${fx} across, ${fy} down`).toEqual(up.map(() => true));
+    }
+  }));
 
   it('a card half covered in a full hand is played with a click, and by dragging it onto the board', () => inWindow(LOW, async (page) => {
     const onStack = () => page.locator('.stack-entry').allInnerTexts();
@@ -487,6 +526,30 @@ describe('the board of a wide window', () => {
         await show(page, 'attack');
         expect(await places(page), size.join('x')).toEqual(before);
       });
+    }
+  });
+
+  it("a tablet held upright: the bar at the top is as high whatever its words are, and none of it lies under the match's own buttons", async () => {
+    for (const size of [[768, 1024], [820, 1180], [834, 1112]] as const) {
+      await inWindow(size, async (page) => {
+        const heights = new Set<number>();
+        for (const name of ['Bo', LONGEST]) for (const scene of ['play', 'blocks', 'waiting', 'answer']) {
+          await show(page, `${scene}&around=ranked&name=${name}`);
+          const { height, covered } = await page.evaluate(() => {
+            const box = (el: Element) => el.getBoundingClientRect();
+            const over = [...document.querySelectorAll('#btn-auto-pass, #btn-match-chat, #match-stakes')].map(box).filter((b) => b.width > 0);
+            return {
+              height: Math.round(box(document.querySelector('.game-info-bar')!).height),
+              covered: [...document.querySelectorAll('.game-info-bar :is(.wp-label-opp, .wp-label-player, .side-counts, .phase-step, .priority-timer, button)')]
+                .filter((part) => over.some((b) => b.left < box(part).right && b.right > box(part).left && b.top < box(part).bottom && b.bottom > box(part).top))
+                .map((part) => part.id || part.className),
+            };
+          });
+          heights.add(height);
+          expect(covered, `${size.join('x')}, ${scene}, ${name}`).toEqual([]);
+        }
+        expect([...heights], size.join('x')).toHaveLength(1);
+      }, true);
     }
   });
 

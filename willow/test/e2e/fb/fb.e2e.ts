@@ -240,7 +240,7 @@ async function checkDefaultDev(): Promise<void> {
 
   const parts = await page.evaluate(() => [...document.querySelectorAll('.start-screen > :not(.landscape)')]
     .map((part) => part.getAttribute('alt') ?? part.textContent));
-  check('the start screen: the logo, Start, Play Online', parts.join(' | ') === 'Scape | Start | Play Online', parts.join(' | '));
+  check('the start screen: the logo, Start, Play Online, and the Rulebook button of every page', parts.join(' | ') === 'Scape | Start | Play Online | Rulebook', parts.join(' | '));
   check('URL keeps an empty hash on load', new URL(page.url()).hash === '', page.url());
 
   await press(page, '#btn-play');

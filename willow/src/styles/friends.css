@@ -72,12 +72,16 @@
 .friends-panel-list .friends-list { flex: none; }
 .friends-panel-thread { display: flex; flex: 1; flex-direction: column; min-height: 0; }
 .friends-panel-thread[hidden] { display: none; }
-/* A phone: the thread over the whole screen, the lobby's tabs too, until Back. */
-@media (max-width: 599.98px) {
+/* A phone: the thread over the whole screen, the lobby's tabs too, until Back. 20 px at its foot for the version in the
+   corner (style.css #app-version). */
+@media (max-width: 599.98px), (max-height: 500px) {
   .friends-panel-thread {
     position: fixed; z-index: 1300; inset: 0;
-    padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); background: var(--bg2);
+    padding: env(safe-area-inset-top) env(safe-area-inset-right) calc(20px + env(safe-area-inset-bottom)) env(safe-area-inset-left); background: var(--bg2);
   }
+  /* The rulebook's button comes along, from the lobby's bar to the end of the thread's. */
+  .lobby-online:has(.friends-panel-thread:not([hidden])) .lobby-bar-end > #btn-rulebook { position: fixed; z-index: 1301; top: calc(6px + env(safe-area-inset-top)); right: calc(8px + env(safe-area-inset-right)); }
+  .friends-panel-thread .dm-bar { padding-right: 60px; }
 }
 .friends-requests { border-bottom: 1px solid var(--border); }
 
@@ -103,6 +107,7 @@
 .friends-screen-bar button { min-height: 40px; font-size: 12px; }
 .friends-screen-title { font-family: 'Press Start 2P', monospace; font-size: 12px; color: var(--text); text-shadow: var(--pixel-shadow); }
 .friends-screen-summary { margin-left: auto; font-size: 12px; color: var(--text-dim); }
+.friends-screen-summary:not([hidden]) ~ #btn-rulebook { margin-left: 0; }
 .friends-screen-body { display: flex; flex: 1; gap: 16px; min-height: 0; padding: 16px; }
 .friends-screen-lists {
   display: flex; flex: 0 1 420px; flex-direction: column; gap: 12px; min-width: 0; padding: 6px; overflow-y: auto;
@@ -114,11 +119,16 @@
 .friends-screen-thread { display: flex; flex: 1; flex-direction: column; min-width: 0; min-height: 0; border: 2px solid var(--border); background: var(--bg2); }
 .friends-thread-empty { margin: auto; padding: 16px; text-align: center; }
 
+@media (max-height: 500px) {
+  .friends-screen-bar { padding-block: 2px; }
+  .friends-screen-body { padding: 10px 10px 22px; } /* the version's corner */
+}
 /* A phone: the lists, or the thread instead of them. */
 @media (max-width: 720px) {
   .friends-screen-bar { padding: 8px 10px; }
-  .friends-screen-summary { flex-basis: 100%; margin-left: 0; }
-  .friends-screen-body { padding: 10px; }
+  .friends-screen-summary { order: 1; flex-basis: 100%; margin-left: 0; }
+  .friends-screen-summary:not([hidden]) ~ #btn-rulebook { margin-left: auto; }
+  .friends-screen-body { padding: 10px 10px 22px; }
   .friends-screen-lists { flex: 1; }
   .friends-screen:not(.is-thread) .friends-screen-thread { display: none; }
   .friends-screen.is-thread .friends-screen-lists { display: none; }

@@ -1,10 +1,10 @@
 // What the board shows of a game: who is to move, which cards lie where and how, what the player can do
-// now. The small board (phoneBoard.ts) and the wide one (wideBoard.ts) put the same pieces into their
-// frames. Everything here follows from the state and from what the player has picked: markup, no listeners.
+// now. The boards (wideBoard.ts, smallBoard.ts, phoneBoard.ts) put the same pieces into their frames.
+// Everything here follows from the state and from what the player has picked: markup, no listeners.
 import type { ActionType } from '../../game/actions/types';
 import { CARD_DEFS } from '../../game/constants';
 import {
-  TWO_FOR_A_CARD, getOpponentState, getPartialRitualMatches, getPlayerState, readyRitual, ritualChances, ritualProgress,
+  TWO_FOR_A_CARD, getOpponentState, getPlayerState, readyRitual, ritualChances, ritualProgress,
 } from '../../game/engine';
 import { getPending, opponentOf } from '../../game/pending';
 import { canAttack, canBlock, isBeing, isLandscape, landscapesOf, priceOf } from '../../game/rules';
@@ -15,13 +15,15 @@ import { recipeCard } from '../../ui/rulesLookup';
 import type { CardInstance, GamePhase, GameState, PendingKind, PlayerGameState } from '../../types';
 import { blocksOf } from './blockers';
 import { cardHtml, kindIcon, mouseHint, type CardLook } from './cards';
-import { phaseOf, type Seat } from './words';
+import { STEPS, phaseOf, type Seat } from './words';
 
 /** What the screen knows besides the game. */
 export interface Table {
   readonly seat: Seat;
   /** The window has room for the wide board. */
   readonly wide: boolean;
+  /** The window is a phone's: its board keeps the player's attackers in their row. */
+  readonly phone: boolean;
   /** The match is over: the board lies under its result. */
   readonly over: boolean;
   /** The ids of the player's hand, in the order they gave it. */
@@ -40,10 +42,14 @@ export interface Table {
   readonly stop: GamePhase | null;
   /** The wide board's log shows all of its lines, not only the last. */
   readonly logOpen: boolean;
+  /** The list behind the round button of a phone's board is open. */
+  readonly moreOpen: boolean;
   /** The pile whose tip a tap shows for a moment, by its id; null: none. */
   readonly told: string | null;
   /** The ritual tooltips are on (ui/ritualTips.ts): where they explain, the board draws no title of its own. */
   readonly ritualTips: boolean;
+  /** The window that waits for the player goes by without them (match/autoPassSetting.ts goesBy): it is shown as one that is not theirs. */
+  readonly passing: boolean;
   /** Whether the rules let the player make a move of this kind now. */
   can(t: ActionType): boolean;
   /** The ids of the cards in the player's hand that the rules let them play now. */
@@ -76,7 +82,7 @@ export function boardView(gs: GameState, table: Table) {
   const ps = getPlayerState(gs, seat.uid);
   const opp = getOpponentState(gs, seat.uid);
   const myTurn = gs.currentTurn === seat.uid;
-  const myPriority = gs.priorityPlayer === seat.uid;
+  const myPriority = gs.priorityPlayer === seat.uid && !table.passing;
   // A ritual that the player can form now: the cards that go into the zone next glow gold.
   const chances = new Set(table.can('ritualAdd') ? ritualChances(gs, seat.uid).map(c => c.id) : []);
   const plays = new Set(myPriority ? table.plays() : []);
@@ -94,7 +100,8 @@ export function boardView(gs: GameState, table: Table) {
 
   // The player's attackers lie in the attack zone from the pick until combat damage, in the order
   // they were picked; their places in the row stay empty, so the other beings don't move under
-  // the pointer. The zone itself is there from the attackers step on.
+  // the pointer. The zone itself is there from the attackers step on. A phone has none: there they step
+  // forward in the row.
   const myAttackers = gs.phase === 'combat' && myTurn ? ps.attackers.flatMap(id => myBeings.filter(c => c.id === id)) : [];
   const pickingAttackers = gs.phase === 'combat' && gs.combatStep === 'attackers' && myTurn;
   const blocking = gs.phase === 'combat' && gs.combatStep === 'blocks' && !myTurn;
@@ -107,7 +114,7 @@ export function boardView(gs: GameState, table: Table) {
   const being = (c: CardInstance, look: CardLook): string =>
     (inFront.has(c.id) ? `<div class="being-slot is-blocking">${card(c, { ...look, blocking: true })}</div>` : card(c, look));
 
-  const forming = getPartialRitualMatches(gs, seat.uid);
+  const forming = ritualProgress(gs, seat.uid);
   const buttons = actionBar(gs, table, chances.size > 0);
   const head = ritualHead(gs, table);
 
@@ -118,10 +125,12 @@ export function boardView(gs: GameState, table: Table) {
     /** The other player's icon, as markup: online a person, in a local game Willow. */
     face: icon(seat.online ? 'player' : 'willow'),
     attackZone: pickingAttackers || myAttackers.length > 0,
+    /** A card of the hand can be played now. */
+    canPlay: plays.size > 0,
     /** The player has picked a blocker and clicks one of the attackers next. */
     picksAttacker: blocking && selected !== null,
     lands: landscapesOf(gs, seat.uid),
-    /** The rituals that the cards in the player's ritual zone can still form. */
+    /** The rituals that the cards in the player's ritual zone have begun, and how far each has come. */
     forming,
     /** The ritual zone glows: a ritual is begun there, its cards make one up, or one can be formed now. */
     ritualLit: forming.length > 0 || chances.size > 0 || head.ready,
@@ -144,7 +153,7 @@ export function boardView(gs: GameState, table: Table) {
         || '<div class="drop-hint">Pick your attackers</div>',
       myAncient: ps.ancient ? card(ps.ancient, { interactive: myPriority }) : NO_ANCIENT,
       myBeings: [
-        ...myBeings.map(c => (myAttackers.includes(c) ? '<div class="being-slot"></div>' : being(c, {
+        ...myBeings.map(c => (!table.phone && myAttackers.includes(c) ? '<div class="being-slot"></div>' : being(c, {
           interactive: myTurn || blocking, draggable: myTurn && (gs.phase === 'play1' || gs.phase === 'play2'),
           attacking: attacking(c), blocking: !!ps.blockers[c.id], picksAttacker: c === blocker,
         }))),
@@ -163,8 +172,10 @@ export function boardView(gs: GameState, table: Table) {
     /** GameScreen.updateTimerDisplay alone writes into it: a clock may start after the board was drawn. */
     clock: `<span id="priority-timer" class="priority-timer" hidden>${icon('timer')}<span class="priority-timer-text"></span></span>`,
     actionBar: buttons.bar,
-    /** Pass Priority, while the game waits for it: the wide board has it at the foot of the stack, a phone's in the bar. Empty: there is none. */
+    /** Pass Priority, while the game waits for it: the wide board has it at the foot of the stack, the others in the bar. Empty: there is none. */
     pass: buttons.pass,
+    /** The same buttons for a phone, which has a place for each kind. */
+    steps: buttons.steps,
   };
 }
 
@@ -265,12 +276,12 @@ export const groundUrl = (phase: GamePhase): string => `${import.meta.env.BASE_U
 export const ground = (phase: GamePhase): string => `<div class="game-area-bg" style="background-image:url('${groundUrl(phase)}')"></div>`;
 
 /** What is on the board, as data for the styles and the browser tests: numbers and words the wide board puts into sentences. */
-export function boardData(gs: GameState, uid: string): Record<string, string | number> {
+export function boardData(gs: GameState, uid: string, passing = false): Record<string, string | number> {
   const ps = getPlayerState(gs, uid);
   const opp = getOpponentState(gs, uid);
   const lands = landscapesOf(gs, uid);
   return {
-    phase: gs.phase, step: gs.combatStep, turn: gs.currentTurn === uid ? 'you' : 'them', priority: gs.priorityPlayer === uid ? 'you' : 'them',
+    phase: gs.phase, step: gs.combatStep, turn: gs.currentTurn === uid ? 'you' : 'them', priority: gs.priorityPlayer === uid && !passing ? 'you' : 'them',
     hand: ps.hand.length, deck: ps.deck.length, exile: ps.exile.length, theirHand: opp.hand.length, theirDeck: opp.deck.length,
     lands: lands.played, maxLands: lands.most,
   };
@@ -280,38 +291,46 @@ export function boardData(gs: GameState, uid: string): Record<string, string | n
  * The buttons for what the game waits for from the player, and Pass Priority among them. A final blow, and the choice
  * of a card or of the damage, have theirs in a window of their own. `ritual`: a ritual can be formed, the Rituals button glows.
  */
-function actionBar(gs: GameState, { seat, wide, can }: Table, ritual: boolean): { bar: string; pass: string } {
-  const wait = askedOf(gs, seat.uid);
-  if (wait === null || wait === 'finalBlow' || wait === 'discard' || wait === 'recycle' || wait === 'damageChoice') return { bar: '', pass: '' };
+function actionBar(gs: GameState, { seat, wide, can, passing: goesBy }: Table, ritual: boolean): { bar: string; pass: string; steps: Steps } {
+  const wait = goesBy ? null : askedOf(gs, seat.uid);
+  if (wait === null || wait === 'finalBlow' || wait === 'discard' || wait === 'recycle' || wait === 'damageChoice') return { bar: '', pass: '', steps: NO_STEPS };
 
   const left: string[] = [];
   const right: string[] = [];
+  const rare: string[] = [];
   let pass = '';
   const button = (id: string, look: string, label: string, more = ''): string => `<button id="${id}" class="${look}"${more}>${label}</button>`;
   const passing = (look: string, label = `${icon('bolt')} Pass Priority`): string => button('btn-pass-priority', look, label, wide ? ' title="Or press Space"' : '');
   const playing = (wait === 'main' || wait === 'early') && gs.phase !== 'combat';
+  const attackersReady = getPlayerState(gs, seat.uid).battlefield.some(canAttack);
 
   // On the wide board the place of Pass Priority, at the foot, holds the next step of a fight too, so that the mouse
-  // can stay there through it; the line keeps the rest. A phone has them all in its bar.
+  // can stay there through it; the line keeps the rest. The others have them all in their bar.
   if (wait === 'blocks') {
     const done = button('btn-done-blocks', 'btn-green pulse-anim', `${icon('block')} Done Blocking`);
     if (wide) pass = done;
     else right.push(done);
+  } else if (wait === 'respond' && gs.combatStep === 'pre' && gs.currentTurn === seat.uid && attackersReady) {
+    // Their pass says where it leads: with nobody to attack it leads out of the combat, and is a plain pass. Auto-pass
+    // makes it for them.
+    const choose = button('btn-next-phase', 'btn-danger', `${icon('attack')} Choose Attackers`);
+    if (wide) pass = choose;
+    else right.push(choose);
   } else if (wait !== 'main' && wait !== 'early') {
     // Label the window the player is actually in, so "pass" is not ambiguous. The wide board's line says it
-    // ("Last answers before the damage"), and the button at its foot has room for two words.
-    const before = wait === 'predamage' ? 'damage' : wait === 'respond' && gs.phase === 'combat' && gs.combatStep === 'pre' ? 'attackers' : null;
-    pass = passing('btn-gold pulse-anim', before && !wide ? `${icon('bolt')} Pass Priority (before ${before})` : undefined);
+    // (wideBoard.ts, fightLine), and the button at its foot has room for two words.
+    const at = wait !== 'stack' && gs.phase === 'combat' ? STEPS[gs.combatStep].toLowerCase() : '';
+    pass = passing('btn-gold pulse-anim', at && !wide ? `${icon('bolt')} Pass Priority (${at})` : undefined);
   } else if (playing) {
     // End Turn first on the left: never where Pass Priority stands (at the right end, or on the wide
     // board at the foot of the stack), so a second quick press on Pass Priority can't end the turn.
     left.push(button('btn-end-turn', '', `${icon('end-turn')} End Turn`));
     // In the first play phase a pass on an empty stack goes into combat when a being can attack (engine.ts
     // advancePhase): the wide board's button says so.
-    const intoCombat = wide && gs.phase === 'play1' && gs.stack.length === 0 && getPlayerState(gs, seat.uid).battlefield.some(canAttack);
+    const intoCombat = wide && gs.phase === 'play1' && gs.stack.length === 0 && attackersReady;
     pass = passing('btn-gold', intoCombat ? `${icon('attack')} Enter Combat` : undefined);
     right.push(button('btn-next-phase', 'btn-green', `${icon('play')} Next Phase`));
-  } else if (gs.combatStep === 'attackers') {
+  } else {
     const more = moreAttackers(getPlayerState(gs, seat.uid)).length;
     const all = more > 0 ? button('btn-attack-all', 'btn-danger', `${icon('attack')} Attack with All (${more})`) : '';
     if (wide) pass = `${all}${button('btn-done-attackers', 'btn-danger pulse-anim', `${icon('check')} Done Attacking`)}`;
@@ -319,25 +338,31 @@ function actionBar(gs: GameState, { seat, wide, can }: Table, ritual: boolean): 
       if (all) left.push(all);
       right.push(button('btn-done-attackers', 'btn-danger', `${icon('check')} Done Declaring Attackers`));
     }
-  } else if (wide) {
-    pass = button('btn-next-phase', 'btn-danger', `${icon('attack')} Choose Attackers`);
-  } else {
-    right.push(button('btn-next-phase', 'btn-green', `${icon('play')} ${gs.combatStep === 'pre' ? 'Enter Attackers Phase' : 'Enter Combat'}`));
   }
   // Study and Last Breath need only priority, as a spell does, and two cards of one name are a card at any time.
-  if (playing || can('study')) left.push(button('btn-rituals', ritual ? 'btn-gold pulse-anim' : 'btn-gold', `${icon('ritual')} Rituals`, ritualAttrs(RITUALS_MENU)));
-  if (can('lastBreath')) left.push(button('btn-last-breath', 'btn-danger', `${icon('skull')} Last Breath`, ritualAttrs('Last Breath')));
-  if (can('ritualDraw')) left.push(button('btn-ritual-draw', 'btn-green', `${icon('draw')} Draw a card`, ritualAttrs(TWO_FOR_A_CARD)));
-  // On a phone Pass Priority stands first at the right end of the bar.
+  if (playing || can('study')) rare.push(button('btn-rituals', ritual ? 'btn-gold pulse-anim' : 'btn-gold', `${icon('ritual')} Rituals`, ritualAttrs(RITUALS_MENU)));
+  if (can('lastBreath')) rare.push(button('btn-last-breath', 'btn-danger', `${icon('skull')} Last Breath`, ritualAttrs('Last Breath')));
+  if (can('ritualDraw')) rare.push(button('btn-ritual-draw', 'btn-green', `${icon('draw')} Draw a card`, ritualAttrs(TWO_FOR_A_CARD)));
+  // There Pass Priority stands first at the right end of the bar.
   if (pass && !wide) right.unshift(pass);
-  if (left.length + right.length === 0) return { bar: '', pass };
+  if (left.length + rare.length + right.length === 0) return { bar: '', pass, steps: NO_STEPS };
 
   return {
     bar: `
       <div class="action-bar">
-        <div class="action-bar-left">${left.join('')}</div>
+        <div class="action-bar-left">${left.join('')}${rare.join('')}</div>
         <div class="action-bar-right">${right.join('')}</div>
       </div>`,
     pass,
+    // Pass Priority beside Next Phase does the same (actions/priority.ts, passed), so it goes with the rare ones there.
+    steps: { next: right.at(-1) ?? '', second: left.join(''), rare: [...right.slice(0, -1), ...rare].join('') },
   };
 }
+
+/**
+ * The buttons of the action bar as a phone's board has them: the next step that the game waits for, one big button; the
+ * second choice (End Turn, Attack with All) in a place of its own, so that End Turn never stands where Pass Priority does;
+ * and what is rarely wanted, in a list behind a round button. Empty: there is none.
+ */
+export interface Steps { readonly next: string; readonly second: string; readonly rare: string }
+const NO_STEPS: Steps = { next: '', second: '', rare: '' };

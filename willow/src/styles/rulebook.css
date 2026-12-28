@@ -1,0 +1,56 @@
+/* The rulebook on every page (ui/Rulebook.ts): the button that the shell keeps, and the book. The button is a key at
+   the end of the page's own bar; without a bar, in the window's top right corner. By its id, so that it looks the
+   same wherever it stands. */
+
+#btn-rulebook {
+  position: absolute; z-index: 1; top: calc(12px + env(safe-area-inset-top)); right: calc(12px + env(safe-area-inset-right));
+  display: flex; align-items: center; justify-content: center; gap: 8px; min-width: 44px; min-height: 44px; padding: 4px 10px;
+  font: 14px/1.3 'Share Tech Mono', monospace; letter-spacing: 0; text-transform: none; color: var(--text); background: var(--panel-2); box-shadow: var(--key-dark);
+}
+#btn-rulebook:hover { background: var(--bevel); }
+/* In a bar it is as high as the keys beside it: 40 px for a mouse, 44 for a finger. */
+:is(.lobby-bar-end, .friends-screen-bar, .navbar) > #btn-rulebook { position: static; flex: none; }
+@media not all and (pointer: coarse) { :is(.lobby-bar-end, .friends-screen-bar, .navbar) > #btn-rulebook { min-width: 40px; min-height: 40px; } }
+:is(.friends-screen-bar, .navbar) > #btn-rulebook { margin-left: auto; }
+/* The picker scrolls, and the button with it. */
+.ancient-selection-screen:has(> #btn-rulebook) { position: relative; }
+
+/* No room beside a page's card: the button is in the card's first row, with the way back (page.css). */
+@media (max-width: 1099.98px) {
+  .page-card:has(> #btn-rulebook) { position: relative; }
+  .page-card > #btn-rulebook { inset: auto; align-self: flex-end; } /* where the first of its rows would stand, at the end */
+}
+/* Nor beside Play Online's window: there it is in the window's corner. In a bar, a window or over a result the book
+   stands alone: its title names it. */
+@media (max-width: 900px), (max-height: 500px) {
+  :is(.lobby-bar-end, .friends-screen-bar, .navbar, .signin-window, .overlay) > #btn-rulebook > .rulebook-word { display: none; }
+  .dialog.signin-window:has(> #btn-rulebook) { position: relative; }
+  .signin-window > #btn-rulebook { top: 10px; right: 10px; }
+  .signin-window:has(> #btn-rulebook) > h1 { padding-inline: 44px; }
+}
+/* The picker begins below the button, and a result's lines (match-status.css) end before it, as both leave an online
+   match's chat its room at the left. */
+@media (max-width: 720px) {
+  :is(.ancient-selection-screen, .overlay) > #btn-rulebook { top: calc(4px + env(safe-area-inset-top)); }
+  .ancient-selection-screen:has(> #btn-rulebook) { padding-top: calc(56px + env(safe-area-inset-top)); }
+  #online-match:has(.overlay > #btn-rulebook) > .match-chrome-result { padding-right: calc(64px + env(safe-area-inset-right)); }
+}
+
+/* The book: the board's Rules panel (rules.css) at the right of the window, from top to bottom; from the foot of a
+   narrow one. The page stays in sight beside it or over it, and a tap there closes the book. */
+.rulebook[open] {
+  position: fixed; inset: 0 0 0 auto; width: 480px; height: 100%; max-width: none; max-height: none; overflow: hidden;
+  color: var(--text); background: none; border: 0;
+}
+.rulebook::backdrop { background: #08050eb3; }
+.rulebook > .rules-tab { display: block; height: 100%; }
+.rulebook .rules-handles { display: none; }
+.rulebook .rules-panel {
+  width: 100%; border-width: 0 0 0 2px;
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) max(10px, env(safe-area-inset-bottom)) 0;
+}
+.rulebook-says { height: 100%; padding: 20px; font-size: 14px; line-height: 1.5; }
+@media (max-width: 599.98px) {
+  .rulebook[open] { inset: auto 0 0; width: 100%; height: calc(100% - 64px - env(safe-area-inset-top)); }
+  .rulebook .rules-panel { border-width: 2px 0 0; padding-top: 0; }
+}

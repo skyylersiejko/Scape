@@ -3,9 +3,9 @@
 // on Cancel takes it at once. Otherwise the player chooses, their own cards too: on the wide board
 // the stack's pile opens out, each card a button; on a phone a list of the stack asks which. With
 // nothing there the Cancel stays in the hand, and a note says why. The stack names what a Cancel is aimed
-// at, and says what a pass does. While cards are on the stack nobody is done blocking. The second
-// click of a double click reaches only the button that the first one pressed. The game itself is
-// the reducer's: these are the clicks, and what the screen says.
+// at, and says what a pass does. While the blockers are chosen nobody casts. The second click of a
+// double click reaches only the button that the first one pressed. The game itself is the reducer's:
+// these are the clicks, and what the screen says.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { CardInstance, GameState } from '../../src/types';
 import type { GameAction, Uid } from '../../src/game/actions/types';
@@ -15,7 +15,7 @@ import { LocalController } from '../../src/match/LocalController';
 import { GameScreen } from '../../src/screens/GameScreen';
 import { drag } from '../ui/drag';
 import { seen } from '../ui/seen';
-import { WILLOW, DESKTOP, FakeOnlineController, HUMAN, PASS_BUTTON, PHONE, SEED, T, genesis, mount, windowSize, withPlayer } from '../match/local/fakes';
+import { WILLOW, DESKTOP, FakeOnlineController, HUMAN, PASS_BUTTON, PHONE, SEED, T, TABLET, genesis, mount, windowSize, withPlayer } from '../match/local/fakes';
 
 const ANN = 'uid-ann-7f3';
 const BO = 'uid-bo-21c';
@@ -118,6 +118,7 @@ beforeEach(() => {
   vi.useFakeTimers({ now: T });
   windowSize(DESKTOP);
   localStorage.clear();
+  localStorage.setItem('scape.autopass.v1', '{"on":false,"explained":true}'); // nothing here is about auto-pass
 });
 
 afterEach(() => {
@@ -130,6 +131,7 @@ describe('casting Cancel', () => {
   it('one card of theirs on the stack: one click takes it, with no question', async () => {
     const { ctl, el, bo } = open(online(BO, ['cancel'], ['spike']));
     bo(cast(BO, 1));
+    bo(pass);
     const spike = entry(ctl.state, inHand(BO, 1));
     await click(el, card(inHand(ANN, 1)));
     expect(ctl.acts).toEqual([{ t: 'playCard', cardId: inHand(ANN, 1), target: spike }]);
@@ -140,10 +142,11 @@ describe('casting Cancel', () => {
   it('two cards there, my own answer on theirs: the pile opens out, and a click on theirs casts it at that one', async () => {
     const { ctl, el, bo } = open(online(BO, ['ignite', 'cancel'], ['spike']));
     bo(cast(BO, 1));
+    bo(pass);
     const spike = entry(ctl.state, inHand(BO, 1));
     await click(el, card(inHand(ANN, 1)));
     await click(el, '#target-overlay .btn-target[data-target="opponent"]');
-    bo(pass);
+    // Whoever has cast a card goes on: my Cancel can follow at once.
     const sent = ctl.acts.length;
     await click(el, card(inHand(ANN, 2)));
     expect([ctl.acts.length, list(el)]).toEqual([sent, null]);
@@ -153,24 +156,27 @@ describe('casting Cancel', () => {
     expect(ctl.acts.slice(sent)).toEqual([{ t: 'playCard', cardId: inHand(ANN, 2), target: spike }]);
     expect(picks(el)).toEqual([]);
     expect(stackLines(el)).toEqual(['3 Cancel (YOU) → Bo\'s Spike (1)', '2 Ignite (YOU) → Bo', '1 Spike (Bo) → You']);
+    // The Cancel resolves and takes the Spike; then my Ignite, which Bo passes over first in his own turn.
+    await click(el, PASS_BUTTON);
+    bo(pass);
+    expect(stackLines(el)).toEqual(['1 Ignite (YOU) → Bo']);
     bo(pass);
     await click(el, PASS_BUTTON);
+    expect(ctl.state.stack).toEqual([]);
     expect(getPlayerState(ctl.state, ANN).willPower).toBe(25 - 1 - 3);
     expect(getPlayerState(ctl.state, BO).willPower).toBe(25 - 3 - 2);
   });
 
   it('two cards of theirs: Escape, or a second click on the Cancel, takes it back, and it can be cast again', async () => {
     const { ctl, el, bo } = open(online(BO, ['cancel'], ['spike', 'ignite']));
-    bo(cast(BO, 1));
-    await click(el, PASS_BUTTON);
-    bo(cast(BO, 2));
+    for (const action of [cast(BO, 1), cast(BO, 2), pass]) bo(action);
     const sent = ctl.acts.length;
     const chosen = () => q(el, card(inHand(ANN, 1)))!.matches('.selected');
     await click(el, card(inHand(ANN, 1)));
     expect([picks(el), chosen()]).toEqual([['Cancel 2 · Bo\'s Ignite → You', 'Cancel 1 · Bo\'s Spike → You'], true]);
 
     await escape();
-    expect([picks(el), chosen(), stackHint(el), ctl.acts.length]).toEqual([[], false, 'Answer Bo\'s Ignite, or pass.', sent]);
+    expect([picks(el), chosen(), stackHint(el), ctl.acts.length]).toEqual([[], false, 'Bo passed. If you pass too, the top card resolves.', sent]);
     await click(el, card(inHand(ANN, 1)));
     expect(picks(el)).toHaveLength(2);
     await click(el, card(inHand(ANN, 1)));
@@ -184,10 +190,9 @@ describe('casting Cancel', () => {
   });
 
   it('only my own card there: nothing at once; the pile, and my own card can be chosen', async () => {
-    const { ctl, el, bo } = open(online(ANN, ['ignite', 'cancel'], []));
+    const { ctl, el } = open(online(ANN, ['ignite', 'cancel'], []));
     await click(el, card(inHand(ANN, 1)));
     await click(el, '#target-overlay .btn-target[data-target="c9400"]');
-    bo(pass);
     const sent = ctl.acts.length;
     await click(el, card(inHand(ANN, 2)));
     expect([ctl.acts.length, list(el)]).toEqual([sent, null]);
@@ -199,9 +204,7 @@ describe('casting Cancel', () => {
 
   it('under the pile, its other use: a new Ancient, at its price', async () => {
     const { ctl, el, bo } = open(online(BO, ['cancel'], ['spike', 'ignite']));
-    bo(cast(BO, 1));
-    await click(el, PASS_BUTTON);
-    bo(cast(BO, 2));
+    for (const action of [cast(BO, 1), cast(BO, 2), pass]) bo(action);
     const sent = ctl.acts.length;
     await click(el, card(inHand(ANN, 1)));
     const exile = q(el, '.stack-col #btn-exile-for-ancient')!;
@@ -215,16 +218,19 @@ describe('casting Cancel', () => {
   });
 
   it('the stack changes while I choose: the pile is drawn again, and I go on choosing', async () => {
-    const { ctl, el, bo } = open(online(BO, ['ignite', 'cancel'], ['spike', 'ignite', 'ignite']));
+    const { ctl, el, bo } = open(online(BO, ['ignite', 'cancel'], ['spike', 'ignite', 'ignite', 'ignite']));
     bo(cast(BO, 1));
+    bo(pass);
     await click(el, card(inHand(ANN, 1)));
     await click(el, '#target-overlay .btn-target[data-target="opponent"]');
+    await click(el, PASS_BUTTON);
     bo(cast(BO, 2));
+    bo(pass);
     await click(el, card(inHand(ANN, 2)));
-    expect(picks(el)).toHaveLength(3);
-    // A catch-up: my pass (the time for it ran out), and Bo's answer to it.
+    expect(picks(el)).toEqual(['Cancel 3 · Bo\'s Ignite → You', 'Cancel 2 · your Ignite → Bo', 'Cancel 1 · Bo\'s Spike → You']);
+    // A catch-up: my pass (the time for it ran out), with which Bo's Ignite resolved, and two more of his.
     let s = ctl.state;
-    for (const [by, action] of [[ANN, pass], [BO, cast(BO, 3)]] as const) {
+    for (const [by, action] of [[ANN, pass], [BO, cast(BO, 3)], [BO, cast(BO, 4)], [BO, pass]] as const) {
       const r = applyAction(s, by, action, { now: Date.now(), online: true });
       if (!r.ok) throw new Error(r.reason);
       s = r.state;
@@ -238,13 +244,13 @@ describe('casting Cancel', () => {
     expect(ctl.acts.at(-1)).toEqual({ t: 'playCard', cardId: inHand(ANN, 2), target: ignite });
   });
 
-  it('on a phone: the list, whenever two or more cards are there or only mine; Back, or the pick is what it takes', async () => {
-    windowSize(PHONE);
+  it.each([['on a phone', PHONE], ['on the small board', TABLET]])('%s: the list, whenever two or more cards are there or only mine; Back, or the pick is what it takes', async (_board, size) => {
+    windowSize(size);
     const { ctl, el, bo } = open(online(BO, ['ignite', 'cancel'], ['spike']));
     bo(cast(BO, 1));
+    bo(pass);
     await click(el, card(inHand(ANN, 1)));
     await click(el, '#target-overlay .btn-target[data-target="opponent"]');
-    bo(pass);
     const sent = ctl.acts.length;
     await click(el, card(inHand(ANN, 2)));
     expect(list(el)).toEqual(['[cancel] Cancel which card?', '2 · your Ignite → Bo', '1 · Bo\'s Spike → You', EXILE, 'Back']);
@@ -265,7 +271,6 @@ describe('casting Cancel', () => {
     const mine = open(online(ANN, ['ignite', 'cancel'], []));
     await click(mine.el, card(inHand(ANN, 1)));
     await click(mine.el, '#target-overlay .btn-target[data-target="c9400"]');
-    mine.bo(pass);
     await click(mine.el, card(inHand(ANN, 2)));
     expect(list(mine.el)).toEqual(['[cancel] Cancel which card?', '1 · your Ignite → Bo\'s Merfolk', EXILE, 'Back']);
   });
@@ -312,6 +317,7 @@ describe('casting Cancel', () => {
   it('dropped on the table it does the same as a click', async () => {
     const { ctl, el, bo } = open(online(BO, ['cancel'], ['spike']));
     bo(cast(BO, 1));
+    bo(pass);
     drag(q(el, card(inHand(ANN, 1)))!, q(el, '#my-being-zone')!);
     await settle();
     expect(ctl.acts).toEqual([{ t: 'playCard', cardId: inHand(ANN, 1), target: entry(ctl.state, inHand(BO, 1)) }]);
@@ -325,53 +331,75 @@ describe('casting Cancel', () => {
     const ctl = new FakeOnlineController(online(BO, ['cancel'], ['spike', 'ignite']), ANN);
     screen = new GameScreen(() => {}, { controller: ctl, opponentName: '<img src=x>' });
     const el = mount(screen.getElement());
-    ctl.arrive(BO, cast(BO, 1));
-    await click(el, PASS_BUTTON);
-    ctl.arrive(BO, cast(BO, 2));
+    for (const action of [cast(BO, 1), cast(BO, 2), pass]) expect(ctl.arrive(BO, action).ok).toBe(true);
     await click(el, card(inHand(ANN, 1)));
     expect(first(el)).toBe(says);
     expect(el.querySelectorAll('img[src="x"]')).toHaveLength(0);
   });
 });
 
+// The wide board says it in the line between the two sides. The others say it in few words, after a bolt, in the
+// stack's narrow box, where the top card and whose it is stand beside them.
+const LINE = {
+  theirs: (them: string, card: string) => `${them}'s ${card} is on the stack. You can answer when ${them} passes.`,
+  theyPassed: (them: string) => `${them} passed. If you pass too, the top card resolves.`,
+  mine: (them: string, card: string) => `Your ${card} is on the stack. Add a card, or pass, and ${them} may answer.`,
+  iPassed: (them: string) => `You passed. If ${them} passes too, the top card resolves.`,
+};
+const BOX: typeof LINE = {
+  theirs: () => '[bolt] You can answer when they pass.',
+  theyPassed: () => '[bolt] Pass too, and the top card resolves.',
+  mine: () => '[bolt] Add a card, or pass.',
+  iPassed: () => '[bolt] You passed. They may still answer.',
+};
+
 describe.each([
-  {
-    board: 'the wide board', size: DESKTOP,
-    mine: (theirs: string) => `Answer ${theirs}, or pass.`, theirs: (mine: string) => `Bo may answer ${mine}.`,
-    passed: 'Bo passed. If you pass too, the stack resolves.',
-  },
-  {
-    board: "a phone's board", size: PHONE,
-    mine: () => '[bolt] Answer, or pass to Bo.', theirs: () => '[bolt] Bo has priority',
-    passed: '[bolt] Bo passed. If you pass too, the stack resolves.',
-  },
-])('what $board says about the stack', ({ size, mine, theirs, passed }) => {
+  { board: 'the wide board', size: DESKTOP, says: LINE },
+  { board: 'the small board', size: TABLET, says: BOX },
+  { board: "a phone's board", size: PHONE, says: BOX },
+])('what $board says about the stack', ({ size, says }) => {
   beforeEach(() => windowSize(size));
 
-  it('says what my pass does: it hands over, or it resolves the stack', async () => {
-    const { el, bo } = open(online(BO, ['ignite'], ['spike', 'ignite']));
+  it('says what my pass does: it hands over, or it resolves the top card', async () => {
+    const { ctl, el, bo } = open(online(BO, ['ignite'], ['spike']));
     bo(cast(BO, 1));
-    expect(stackHint(el)).toBe(mine("Bo's Spike"));
+    expect(stackHint(el)).toBe(says.theirs('Bo', 'Spike'));
+    bo(pass);
+    expect(stackHint(el)).toBe(says.theyPassed('Bo'));
     await click(el, card(inHand(ANN, 1)));
     await click(el, '#target-overlay .btn-target[data-target="opponent"]');
-    expect(stackHint(el)).toBe(theirs('your Ignite'));
+    expect(stackHint(el)).toBe(says.mine('Bo', 'Ignite'));
+    await click(el, PASS_BUTTON);
+    expect(stackHint(el)).toBe(says.iPassed('Bo'));
+
+    // My Ignite resolves. The Spike under it has its own round, in Bo's turn with him first.
     bo(pass);
-    expect(stackHint(el)).toBe(passed);
+    expect(stackLines(el)).toEqual(['1 Spike (Bo) → You']);
+    expect(stackHint(el)).toBe(says.theirs('Bo', 'Spike'));
+    bo(pass);
+    expect(stackHint(el)).toBe(says.theyPassed('Bo'));
+    await click(el, PASS_BUTTON);
+    expect(ctl.state.stack).toEqual([]);
   });
 
-  it('an answer of theirs opens a new round: their earlier pass is gone', async () => {
-    const { el, bo } = open(online(ANN, ['ignite', 'ignite'], ['ignite']));
+  it('a card on top opens a new round: the passes from before are gone, theirs and mine', async () => {
+    const { ctl, el, bo } = open(online(BO, ['ignite'], ['ignite', 'ignite']));
+    bo(cast(BO, 1));
+    bo(pass);
+    expect(stackHint(el)).toBe(says.theyPassed('Bo'));
     await click(el, card(inHand(ANN, 1)));
     await click(el, '#target-overlay .btn-target[data-target="opponent"]');
+    await click(el, PASS_BUTTON);
+    // Bo's pass was over his own card: with mine nothing resolves yet, and he may answer.
+    expect(stackHint(el)).toBe(says.iPassed('Bo'));
+    bo(cast(BO, 2));
     bo(pass);
-    expect(stackHint(el)).toBe(passed);
-    await click(el, card(inHand(ANN, 2)));
-    await click(el, '#target-overlay .btn-target[data-target="opponent"]');
-    bo(cast(BO, 1));
-    expect(stackHint(el)).toBe(mine("Bo's Ignite"));
+    // And my pass was over my card: his pass now resolves nothing, and I may answer.
+    expect(ctl.state.stack).toHaveLength(3);
+    expect(stackHint(el)).toBe(says.theyPassed('Bo'));
   });
 
-  it('against Willow: her name, and "You" for what she aims at me', () => {
+  it('against Willow: her name, and "You" for what she aims at me', async () => {
     const ctl = new LocalController(genesis(), HUMAN, { now: () => Date.now() });
     ctl.actNow({ t: 'selectAncient', defId: 'nest_of_swarm' });
     ctl.actNow({ t: 'selectAncient', defId: 'misty_isle' }, WILLOW);
@@ -381,20 +409,22 @@ describe.each([
     screen = new GameScreen(() => {}, { controller: new LocalController(cast1.state, HUMAN, { now: () => Date.now() }) });
     const el = mount(screen.getElement());
     expect(stackLines(el)).toEqual(['1 Spike (Willow) → You']);
-    expect(stackHint(el)).toBe(mine("Willow's Spike").replace('to Bo', 'to Willow'));
+    expect(stackHint(el)).toBe(says.theirs('Willow', 'Spike'));
+    await vi.advanceTimersByTimeAsync(1_200); // she passes
+    expect(stackHint(el)).toBe(says.theyPassed('Willow'));
   });
 });
 
-describe('the second click of a double click', () => {
-  /** Ann's main phase, her Ignite on the stack, and Bo has passed: her pass resolves it. */
-  async function oneMorePass() {
-    const t = open(online(ANN, ['ignite'], []));
-    await click(t.el, card(inHand(ANN, 1)));
-    await click(t.el, '#target-overlay .btn-target[data-target="opponent"]');
-    t.bo(pass);
-    return t;
-  }
+/** Ann's first play phase, which she wanted to end: Bo has answered with an Ignite and passed. Her pass resolves it, and the phase is hers again. */
+async function oneMorePass() {
+  const t = open(online(ANN, [], ['ignite']));
+  await click(t.el, '#btn-next-phase');
+  t.bo(cast(BO, 1));
+  t.bo(pass);
+  return t;
+}
 
+describe('the second click of a double click', () => {
   it('on Pass Priority it does not also press Next Phase, which has moved under the pointer', async () => {
     const { ctl, el } = await oneMorePass();
     const sent = ctl.acts.length;
@@ -410,14 +440,17 @@ describe('the second click of a double click', () => {
   });
 
   it('counts on the button that was pressed first, as ever', async () => {
-    // Nobody of Ann's can attack, and a landscape of hers is in play: Next Phase stays where it was, into her second
-    // play phase and on to the end of her turn.
-    const { ctl, el } = open(withPlayer(online(ANN, [], []), ANN, p => ({
+    // Nobody of Ann's can attack, and a landscape of hers is in play: once Bo has passed, Next Phase is where it was,
+    // in her second play phase, and leads on to the end of her turn.
+    const { ctl, el, bo } = open(withPlayer(online(ANN, [], []), ANN, p => ({
       ...p, battlefield: [...cards(['landscape'], 9500), ...p.battlefield.map(c => ({ ...c, exhausted: true }))],
     })));
     await click(el, '#btn-next-phase', [900, 600]);
+    bo(pass); // at once: he has nothing to answer with
+    expect(ctl.state.phase).toBe('play2');
     await click(el, '#btn-next-phase', [900, 600], 2);
     expect(ctl.acts).toEqual([{ t: 'advancePhase' }, { t: 'advancePhase' }]);
+    bo(pass);
     expect(ctl.state.phase).toBe('end');
   });
 
@@ -443,13 +476,13 @@ describe('the second click of a double click', () => {
 });
 
 describe('the place of Pass Priority through a fight', () => {
-  const attacking = (): GameState => ({ ...online(ANN, [], []), phase: 'combat' });
+  const attacking = (): GameState => ({ ...online(ANN, [], []), phase: 'combat', combatStep: 'pre' });
 
   it('Choose Attackers goes on to them in one press, once the other player has passed before them; a single click on a button in its place counts at once', async () => {
     const { ctl, el, bo } = open(attacking());
     await click(el, '#btn-next-phase', [900, 600]);
-    expect(ctl.acts).toEqual([{ t: 'advancePhase' }, { t: 'advancePhase' }]);
-    // Bo may answer before the attackers (protocol 6).
+    expect(ctl.acts).toEqual([{ t: 'advancePhase' }]);
+    // Bo may answer before the attackers.
     expect([ctl.state.phase, ctl.state.combatStep, ctl.state.priorityPlayer]).toEqual(['combat', 'pre', BO]);
     expect(q(el, '.center-phase-desc')!.textContent).toBe('Bo may answer before your attack.');
     bo(pass);
@@ -467,7 +500,7 @@ describe('the place of Pass Priority through a fight', () => {
     bo(pass); // at once: Bo has nothing to answer with
     await settle();
     await click(el, '#btn-done-attackers', [902, 601], 2);
-    expect(ctl.acts).toEqual([{ t: 'advancePhase' }, { t: 'advancePhase' }]);
+    expect(ctl.acts).toEqual([{ t: 'advancePhase' }]);
     expect(ctl.state.combatStep).toBe('attackers');
   });
 
@@ -478,7 +511,7 @@ describe('the place of Pass Priority through a fight', () => {
     bo(pass);
     await vi.advanceTimersByTimeAsync(300);
     await click(el, '#btn-done-attackers', [902, 601], 2);
-    expect(ctl.acts).toEqual([{ t: 'advancePhase' }, { t: 'advancePhase' }, { t: 'advancePhase' }]);
+    expect(ctl.acts).toEqual([{ t: 'advancePhase' }, { t: 'advancePhase' }]);
     expect(ctl.state.combatStep).not.toBe('attackers');
   });
 
@@ -491,7 +524,7 @@ describe('the place of Pass Priority through a fight', () => {
       await vi.advanceTimersByTimeAsync(150);
       await click(el, '#btn-done-attackers', [902, 601], detail);
     }
-    expect(ctl.acts).toEqual([{ t: 'advancePhase' }, { t: 'advancePhase' }]);
+    expect(ctl.acts).toEqual([{ t: 'advancePhase' }]);
     expect(ctl.state.combatStep).toBe('attackers');
   });
 
@@ -504,33 +537,33 @@ describe('the place of Pass Priority through a fight', () => {
   });
 
   it('Pass Priority that goes into combat now is another button, by its words: the second click of a double click passes it by, a click of its own counts at once', async () => {
-    const t = open(online(ANN, ['ignite'], []));
-    await click(t.el, card(inHand(ANN, 1)));
-    await click(t.el, '#target-overlay .btn-target[data-target="opponent"]');
-    t.bo(pass);
+    const t = await oneMorePass();
     await click(t.el, '#btn-pass-priority', [900, 600]);
     expect(t.ctl.state.stack).toEqual([]);
     expect(seen(q(t.el, '#btn-pass-priority')!)).toBe('[attack] Enter Combat');
+    const sent = t.ctl.acts.length;
     await click(t.el, '#btn-pass-priority', [902, 601], 2);
-    expect(t.ctl.state.phase).toBe('play1');
+    expect(t.ctl.acts).toHaveLength(sent);
 
     await click(t.el, '#btn-pass-priority', [902, 601]);
+    expect(t.ctl.acts.slice(sent)).toEqual([pass]);
+    t.bo(pass);
     expect(t.ctl.state.phase).toBe('combat');
   });
 
   it("Enter Combat a moment after Pass Priority counts, also as the browser's second click of a run", async () => {
-    const t = open(online(ANN, ['ignite'], []));
-    await click(t.el, card(inHand(ANN, 1)));
-    await click(t.el, '#target-overlay .btn-target[data-target="opponent"]');
-    t.bo(pass);
+    const t = await oneMorePass();
     await click(t.el, '#btn-pass-priority', [900, 600]);
     await vi.advanceTimersByTimeAsync(400);
+    const sent = t.ctl.acts.length;
     await click(t.el, '#btn-pass-priority', [902, 601], 2);
+    expect(t.ctl.acts.slice(sent)).toEqual([pass]);
+    t.bo(pass);
     expect(t.ctl.state.phase).toBe('combat');
   });
 
-  it('a phone keeps them in its bar', () => {
-    windowSize(PHONE);
+  it.each([['a phone', PHONE], ['the small board', TABLET]])('%s keeps them in its bar', (_board, size) => {
+    windowSize(size);
     const { el } = open({ ...attacking(), combatStep: 'attackers' });
     expect([...el.querySelectorAll('.action-bar button')].map(b => b.id)).toEqual(['btn-attack-all', 'btn-done-attackers']);
     expect(q(el, '.foot-right')).toBeNull();
@@ -577,36 +610,37 @@ describe('taking a block back', () => {
   });
 });
 
-describe('blocking with cards on the stack', () => {
-  it('no Done Blocking and no pass while the other player is to answer, then Pass Priority, then Done Blocking again', async () => {
+describe('blocking, and casting', () => {
+  it('no card is cast while the blockers are chosen, and a note says when; once they are, Pass Priority is there for whoever is to answer', async () => {
     const { ctl, el, bo } = open(blocking(['ignite'], ['ignite']));
     expect(q(el, '#btn-done-blocks')).not.toBeNull();
     await click(el, card(inHand(ANN, 1)));
-    await click(el, '#target-overlay .btn-target[data-target="opponent"]');
+    expect([ctl.acts, list(el)]).toEqual([[], null]);
+    expect(toast(el)).toBe('Not while the blockers are chosen: cast it once they are.');
+
+    // She blocks, and her Space ends the step.
+    await click(el, '#my-being-zone .card[data-id="c9300"]');
+    await click(el, '#opp-being-zone .card[data-id="c9400"]');
+    expect(getPlayerState(ctl.state, ANN).blockers).toEqual({ c9300: 'c9400' });
+    expect(q(el, '#btn-pass-priority')).toBeNull();
+    await space();
+    expect([ctl.state.combatStep, ctl.state.priorityPlayer]).toEqual(['pre-damage', BO]);
+
+    // Bo may answer first: she has no button, and her Space does nothing and says nothing.
     const sent = ctl.acts.length;
-    expect(ctl.state.priorityPlayer).toBe(BO);
-    expect(q(el, '.action-bar')).toBeNull();
+    expect([q(el, '#btn-done-blocks'), q(el, '#btn-pass-priority'), q(el, '.action-bar')]).toEqual([null, null, null]);
     await space();
     expect(ctl.acts).toHaveLength(sent);
     expect(toast(el)).toBeUndefined();
 
     bo(cast(BO, 1));
+    bo(pass);
     expect(q(el, '#btn-done-blocks')).toBeNull();
     expect(q(el, '#btn-pass-priority')).not.toBeNull();
+    await click(el, card(inHand(ANN, 1)));
+    await click(el, '#target-overlay .btn-target[data-target="opponent"]');
+    expect(ctl.state.stack.map(e => e.cardInstanceId)).toEqual([inHand(BO, 1), inHand(ANN, 1)]);
     await space();
-    expect(ctl.acts.slice(sent)).toEqual([pass]);
-    bo(pass);
-
-    // The stack has resolved: what each card did, until OK (told.test.ts). Then she blocks, and her Space ends the step.
-    expect([ctl.state.combatStep, ctl.state.priorityPlayer, ctl.state.stack.length]).toEqual(['blocks', ANN, 0]);
-    expect(q(el, '#stack-result-overlay')).not.toBeNull();
-    await click(el, '#btn-told-ok');
-    expect(q(el, '#btn-done-blocks')).not.toBeNull();
-    expect(q(el, '#btn-pass-priority')).toBeNull();
-    await click(el, '#my-being-zone .card[data-id="c9300"]');
-    await click(el, '#opp-being-zone .card[data-id="c9400"]');
-    expect(getPlayerState(ctl.state, ANN).blockers).toEqual({ c9300: 'c9400' });
-    await space();
-    expect(ctl.state.combatStep).toBe('pre-damage');
+    expect(ctl.acts.slice(sent).map(a => a.t)).toEqual(['playCard', 'passPriority']);
   });
 });

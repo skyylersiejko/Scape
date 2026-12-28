@@ -6,6 +6,7 @@
 // with the start screen, so that it stands as soon as Play Online is pressed.
 
 import type { Navigate } from '../main';
+import '../styles/dialogs.css';
 import '../styles/signin.css';
 import { el } from './dom';
 

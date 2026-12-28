@@ -106,7 +106,7 @@ export class AccountScreen implements AppScreen {
           this.title,
           this.body,
           el('button', {
-            class: 'account-back',
+            class: 'page-back',
             attrs: { id: 'btn-account-back', type: 'button' },
             on: { click: () => ctx.navigate({ name: 'lobby' }, { replace: true }) },
           }, 'Back to Lobby'),

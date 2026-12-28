@@ -7,8 +7,9 @@
    the whole window, however big: above 1200 px high the bar, the line between the sides, the hand and the
    cards keep growing with it, and so do the words of the line and of the bar.
 
-   Phones and small windows have the board of style.css; nothing here touches it. An online match's own
-   items (screens/match/chrome.ts) get places beside the cards: "Around the board" below. */
+   A phone and a window as small have a board of their own (phone.css), which takes a row of cards and what the
+   pointer is told from here; what is between the two has the board of style.css. An online match's own items
+   (screens/match/chrome.ts) get places beside the cards: "Around the board" below. */
 
 .game-screen.wide, .match-chrome {
   --screen-h: 100vh;
@@ -72,7 +73,7 @@
    and how many lie, --last: how the last one does (board/cards.ts). When they don't all fit, each gives up
    the same share of its own length to the next; the last one is in view whole. --standing and --lying:
    the two lengths as numbers, for that share. (100cqw: the row's width, in the cards and in what is in them.) */
-.wide .fan {
+:is(.wide, .phone) .fan {
   --gap: 8px;
   --long: var(--h);
   --standing: 5;
@@ -86,18 +87,18 @@
   align-items: center;
   gap: 0;
 }
-.wide .fan:hover { z-index: 2; }
-.wide .fan > :is(.card, .being-slot, .card-back) { --after: min(var(--gap), calc((var(--room)) * var(--standing) / max(1, var(--parts)))); flex: none; width: var(--w); height: var(--h); min-width: 0; margin: 0 var(--after) 0 0; }
+:is(.wide, .phone) .fan:hover { z-index: 2; }
+:is(.wide, .phone) .fan > :is(.card, .being-slot, .card-back) { --after: min(var(--gap), calc((var(--room)) * var(--standing) / max(1, var(--parts)))); flex: none; width: var(--w); height: var(--h); min-width: 0; margin: 0 var(--after) 0 0; }
 /* One that lies takes its turned size in the row. */
-.wide .fan > :is(.exhausted, .turned) { --after: min(var(--gap), calc((var(--room)) * var(--lying) / max(1, var(--parts)))); margin: 0 calc((var(--h) - var(--w)) / 2 + var(--after)) 0 calc((var(--h) - var(--w)) / 2); }
-.wide .fan > :is(.card, .being-slot, .card-back):last-child { --after: 0px; }
-.wide .fan > .selected { z-index: 9; }
+:is(.wide, .phone) .fan > :is(.exhausted, .turned) { --after: min(var(--gap), calc((var(--room)) * var(--lying) / max(1, var(--parts)))); margin: 0 calc((var(--h) - var(--w)) / 2 + var(--after)) 0 calc((var(--h) - var(--w)) / 2); }
+:is(.wide, .phone) .fan > :is(.card, .being-slot, .card-back):last-child { --after: 0px; }
+:is(.wide, .phone) .fan > .selected { z-index: 9; }
 /* The pointer finds a card in the part of it that the next one leaves in view, also while the card is in
    front: so moving along the row brings up one after the other. 6 px more at the foot: a card in the hand
    rises under the pointer and must not slip away from it. */
-.wide .fan > .card { pointer-events: none; }
-.wide .fan > .card::before { content: ''; position: absolute; top: 0; bottom: -6px; left: 0; width: min(var(--w), var(--w) + var(--after)); pointer-events: auto; }
-.wide .fan > :is(.exhausted, .turned)::before { top: auto; bottom: 0; right: 0; width: auto; height: min(var(--long), var(--long) + var(--after)); }
+:is(.wide, .phone) .fan > .card { pointer-events: none; }
+:is(.wide, .phone) .fan > .card::before { content: ''; position: absolute; top: 0; bottom: -6px; left: 0; width: min(var(--w), var(--w) + var(--after)); pointer-events: auto; }
+:is(.wide, .phone) .fan > :is(.exhausted, .turned)::before { top: auto; bottom: 0; right: 0; width: auto; height: min(var(--long), var(--long) + var(--after)); }
 
 /* The name on the art, as in style.css; badges of 12 px. A small card says its name in its tooltip: those in the
    attack zone and the ritual zone, and every card of a low window, where a name of 12 px would not fit. */
@@ -110,9 +111,11 @@
 .wide .stack-badge-small { bottom: 4px; right: 4px; padding: 1px 4px; font-size: 12px; }
 .wide .block-select-indicator { font-size: 12px; }
 /* In the hand a card under the pointer grows from its foot. The part of it that the pointer found does not
-   move: it is turned back by as much as the card grew, or the card would slip away from under the pointer. */
+   move: it is turned back by as much as the card grew, at the same pace, or the card would slip away from
+   under the pointer and shiver at its edges. */
 .wide .hand-cards { --grow: 1.25; }
-.wide .hand-card { transform-origin: 50% 100%; transition: transform .1s ease-out; }
+.wide .hand-card { transform-origin: 50% 100%; }
+.wide .hand-card, .wide .hand-card::before { transition: transform .1s ease-out; }
 .wide .hand-card:hover { transform: translateY(-6px) scale(var(--grow)); }
 .wide .hand-card:hover::before { transform-origin: calc(var(--w) / 2) var(--h); transform: scale(calc(1 / var(--grow))) translateY(6px); }
 /* While a card is under way (board/dragging.ts) the hand holds still, and the card's place is dimmed. */
@@ -121,17 +124,20 @@
 
 /* ── What a card does, while the pointer is on it ───────────────────────────────────────────── */
 
-.wide .tooltip { width: 190px; font-size: 13px; line-height: 1.4; }
-.wide .tooltip-how { display: block; margin-top: 4px; color: var(--green); }
+:is(.wide, .phone) .tooltip { width: 190px; font-size: 13px; line-height: 1.4; }
+:is(.wide, .phone) .tooltip-how { display: block; margin-top: 4px; color: var(--green); }
 /* Nothing is over the top row but the bar: its cards are explained below them. */
-.wide .opponent-area .tooltip { top: 106%; bottom: auto; }
-.wide .ancient-col .tooltip { left: 0; transform: none; }
-.wide .ritual-zone .tooltip { left: auto; right: 0; transform: none; }
+:is(.wide, .phone) .opponent-area .tooltip { top: 106%; bottom: auto; }
+:is(.wide, .phone) .ancient-col .tooltip { left: 0; transform: none; }
+:is(.wide, .phone) .ritual-zone .tooltip { left: auto; right: 0; transform: none; }
+/* The attack zone can reach the window's right edge: what explains its last cards stands further left. */
+.wide .attack-zone > .card:nth-last-child(-n+2):not(.turned, .exhausted) .tooltip { left: auto; right: 0; transform: none; }
+.wide .attack-zone > .card:last-child:is(.turned, .exhausted) .tooltip { margin: 50px 0 -50px; }
 /* On a card that lies, the words stand: turned back, at the side that is up on the screen. */
-.wide .card:is(.exhausted, .turned) .tooltip { top: auto; bottom: 50%; left: calc(-95px - 8%); transform: rotate(-90deg); transform-origin: 50% 100%; }
-.wide .opponent-area .card:is(.exhausted, .turned) .tooltip { top: 50%; bottom: auto; left: calc(108% - 95px); transform-origin: 50% 0; }
-.wide .ancient-col .card.exhausted .tooltip { top: auto; bottom: 0; left: -8%; transform: rotate(-90deg) scale(1.43); transform-origin: 0 100%; }
-.wide .opponent-area .ancient-col .card.exhausted .tooltip { top: 100%; bottom: auto; left: 108%; transform-origin: 0 0; }
+:is(.wide, .phone) .card:is(.exhausted, .turned) .tooltip { top: auto; bottom: 50%; left: calc(-95px - 8%); transform: rotate(-90deg); transform-origin: 50% 100%; }
+:is(.wide, .phone) .opponent-area .card:is(.exhausted, .turned) .tooltip { top: 50%; bottom: auto; left: calc(108% - 95px); transform-origin: 50% 0; }
+:is(.wide, .phone) .ancient-col .card.exhausted .tooltip { top: auto; bottom: 0; left: -8%; transform: rotate(-90deg) scale(1.43); transform-origin: 0 100%; }
+:is(.wide, .phone) .opponent-area .ancient-col .card.exhausted .tooltip { top: 100%; bottom: auto; left: 108%; transform-origin: 0 0; }
 /* While there are blocks, an attacker is explained at the side away from its blocker. */
 .wide .game-area:has(> .player-area .is-blocking) .opponent-area .attacker .tooltip { top: auto; bottom: 110%; }
 .wide .game-area:has(> .player-area .is-blocking) .opponent-area .attacker.turned .tooltip { bottom: 50%; left: calc(-95px - 8%); transform-origin: 50% 100%; }
@@ -175,16 +181,16 @@
 .wide .wp-value { text-shadow: 2px 2px 0 #000; }
 .wide .opp-hand-cards { --w: 29px; --h: 41px; --gap: -8px; width: min(15vw, calc(29px + max(0, var(--up) - 1) * 21px)); transform: none; }
 .wide .card-back { border-width: 1px; box-shadow: 1px 2px 0 #000; }
-.wide .phase-col { flex-direction: row; justify-content: flex-end; gap: 10px; min-width: 0; }
+.wide .phase-col { display: flex; align-items: center; justify-content: flex-end; gap: 10px; min-width: 0; }
 .wide .phase-indicator { flex: none; flex-wrap: nowrap; gap: 3px; }
 .wide .phase-step { padding: 5px 6px; font: 13px/1 'Share Tech Mono', monospace; }
 .wide .phase-step.active { background: var(--ink); }
 .wide .priority-timer { max-width: 190px; padding: 6px 8px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 14px/1.1 'Share Tech Mono', monospace; }
 /* Its words shrink and are cut in their own box: a name too long for the room the bar leaves ends in an ellipsis
    there, and none of it reaches past the window. */
-.wide .priority-timer:not([hidden]) { display: flex; align-items: center; min-width: 0; }
-.wide .priority-timer > .ico { flex: none; }
-.wide .priority-timer-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.priority-timer:not([hidden]) { display: flex; align-items: center; min-width: 0; white-space: nowrap; }
+.priority-timer > .ico { flex: none; }
+.priority-timer-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .wide #btn-stop-auto { padding: 5px 8px; font-size: 13px; letter-spacing: 0; text-transform: none; white-space: nowrap; box-shadow: none; }
 .wide .btn-settings { flex: none; padding: 4px 7px; font-size: 16px; }
 
@@ -201,7 +207,7 @@
 .wide .opponent-area { justify-content: flex-start; padding: 6px 12px 0; }
 .wide .player-area { justify-content: flex-end; padding: 0 12px calc(var(--life) / 2 + 4px); }
 /* What is under the pointer is in front: what explains a card may reach over the line between the sides. */
-.wide .opponent-area:hover, .wide .player-area:hover, .wide .center-phase-banner:hover { z-index: 3; }
+:is(.wide, .phone) :is(.opponent-area, .player-area):hover, .wide .center-phase-banner:hover { z-index: 3; }
 .wide .opponent-area.priority-active { background: linear-gradient(180deg, transparent, rgba(255, 107, 125, .18)); }
 .wide .player-area.priority-active { background: linear-gradient(0deg, transparent, rgba(109, 255, 138, .18)); }
 .wide .opponent-area.priority-active::before { box-shadow: inset 0 0 40px rgba(255, 107, 125, .3); }
@@ -250,7 +256,7 @@
 .wide .ancient-col :is(.card, .no-ancient) { width: var(--ancient-w); height: var(--ancient-h); }
 .wide .ancient-col .card-name { white-space: normal; line-height: 1.15; }
 /* A tapped Ancient lies smaller, so that it stays in its place; its name keeps its size. */
-.wide .ancient-col .card.exhausted { margin: 0; transform: rotate(90deg) scale(.7) !important; }
+:is(.wide, .phone) .ancient-col .card.exhausted { margin: 0; transform: rotate(90deg) scale(.7) !important; }
 .wide .ancient-col .card.exhausted .card-name { font-size: 17px; }
 .wide .no-ancient { font-size: 13px !important; line-height: 1.5; }
 
@@ -263,7 +269,7 @@
 .wide .ritual-top { display: flex; align-items: stretch; gap: 6px; margin-bottom: 4px; }
 .wide .ritual-top > .zone-label { flex: none; align-self: center; padding: 3px 8px; line-height: 1.2; white-space: nowrap; color: var(--ink); background: var(--gold); border: 2px solid #000; box-shadow: inset 2px 2px 0 rgba(255, 255, 255, .3), inset -2px -2px 0 rgba(0, 0, 0, .3), 3px 3px 0 #000; }
 /* Framed as the buttons are. Where a ritual can be formed, or a card is dragged over it, it is lit as a button under
-   the pointer: a gold edge round its frame (style.css's gold border is the phones'). */
+   the pointer: a gold edge round its frame (style.css's gold border is the other boards'). */
 .wide .ritual-zone { flex: none; display: flex; flex-flow: row nowrap; justify-content: center; align-items: center; gap: 6px; width: 100%; min-width: 0; height: calc(var(--land-h) + 16px); min-height: 0; max-height: none; padding: 6px; overflow: visible; background: rgba(21, 16, 31, .88); border: 2px solid #000; box-shadow: var(--frame); }
 .wide .ritual-zone:is(.ritual-zone-forming, .ritual-lit, .drag-over) { border-color: #000 !important; box-shadow: var(--frame) !important; outline: 2px solid var(--neon-gold); outline-offset: 2px; }
 /* More than three: each but the last gives up room, and the next lies over it. */
@@ -307,8 +313,9 @@
 
 /* The bar of the phase's picture (y 318 to 355 of its 800, in the phase's colour), stretched to the line. The picture
    comes inline with the line (wideBoard.ts), as the ground's does: a url() in a custom property is read from the style
-   sheet's folder, which the app's relative paths miss. Its words are white with a hard shadow, to be read on every bar. */
+   sheet's folder, which the app's relative paths miss. Its words are white with a hard shadow; on the End phase's yellow bar, dark. */
 .wide .center-phase-banner { --on-bar: #fff; --on-bar-shadow: 2px 2px 0 #000; justify-content: flex-start; gap: 12px; min-height: var(--band); padding: 0 14px; border: 0; border-top: 2px solid #000; border-bottom: 2px solid #000; background-color: transparent; background-position: 50% calc(318 / 762 * 100%); background-size: 100% calc(800 / 38 * 100%); background-repeat: no-repeat; }
+.wide[data-phase='end'] .center-phase-banner { --on-bar: var(--ink); --on-bar-shadow: none; }
 .wide .center-phase-text { flex: none; font-size: 16px; letter-spacing: 0; color: var(--on-bar); text-shadow: var(--on-bar-shadow); }
 .wide .center-turn-label { flex: none; max-width: 24vw; padding: 7px 10px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 15px/1.1 'Share Tech Mono', monospace; letter-spacing: 0; background: var(--ink); text-shadow: none; }
 .wide .center-turn-label.turn-theirs { background: var(--ink); box-shadow: none; text-shadow: none; }
@@ -370,7 +377,7 @@
 
 /* The player's WP in the middle, half over their side; who they are and their deck at its left. */
 .wide .my-life { position: absolute; top: 0; left: 50%; z-index: 3; width: 0; height: 0; }
-.wide .my-wp-circle { position: absolute; left: calc(var(--life) / -2); top: calc(var(--life) / -2); width: var(--life); height: var(--life); box-shadow: 0 0 18px rgba(255, 224, 102, .35); transform: none; pointer-events: auto; }
+.wide .my-wp-circle { position: absolute; left: calc(var(--life) / -2); top: calc(var(--life) / -2); width: var(--life); height: var(--life); z-index: 120; box-shadow: 0 0 18px rgba(255, 224, 102, .35); pointer-events: auto; }
 .wide .my-wp-circle .wp-value { font-size: clamp(15px, calc(var(--life) * .38), 22px); }
 .wide .my-life-words { position: absolute; top: -16px; right: calc(var(--life) / 2 + 10px); display: flex; flex-direction: column; align-items: flex-end; font: 12px/16px 'Share Tech Mono', monospace; color: var(--text-dim); white-space: nowrap; pointer-events: none; }
 .wide .my-life-words b { font-weight: normal; color: var(--gold); }

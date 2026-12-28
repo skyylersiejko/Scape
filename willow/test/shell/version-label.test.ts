@@ -54,7 +54,9 @@ it('has its corner: the room that the screens leave it holds the label', () => {
     ['src/styles/dock.css', 'right: calc(var(--version-room) + 16px + env(safe-area-inset-right))'],
     ['src/styles/board.css', 'padding: 0 var(--version-room) 0 0'],
     ['src/styles/lobby.css', '.lobby-tabs { gap: 0; padding-bottom: 20px;'],
+    ['src/style.css', '@media (max-width: 599.98px) { .ancient-selection-hand { padding-bottom:22px; } }'],
     ['src/style.css', '.game-screen:not(.wide) .game-log { padding-right: var(--version-room); }'],
+    ['src/styles/phone.css', 'padding: 0 var(--version-room) 0 var(--edge)'],
   ]) {
     expect(read(file), file).toContain(rule);
   }

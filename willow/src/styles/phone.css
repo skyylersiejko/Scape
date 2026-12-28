@@ -1,0 +1,437 @@
+/* The board of a phone, held either way, and of a window as small (screens/board/phoneBoard.ts; GameScreen.ts, PHONE),
+   laid out as MTG Arena's phone app has its own. Everything has a place in one grid and nothing scrolls: the bar at the
+   top, the other player's side, the line between the sides, the player's side and the hand, tucked in at the foot.
+   Upright the buttons are a row over the hand; sideways they have a column of their own at the right, with the stack
+   over them. No control lies on a card, but what the player opens: the hand, brought up, and the list behind the round
+   button. The beings of a side are as large as its row lets them be, all of them; the rest is small, behind them. No
+   text is under 11 px, no button under 44 px. A row of cards is the wide board's (board.css, .fan).
+
+   Upright first; "Sideways" below moves the same pieces. */
+
+/* An online match's own items (screens/match/chrome.ts) lie over the board and are placed by the same sizes:
+   "Around the board" at the end. */
+.game-screen.phone, #online-match:has(> .phone) > .match-chrome {
+  /* The rows of the grid. */
+  --bar: 44px;
+  --strip: 28px;
+  --says: 46px;
+  --steps: 56px;
+  --peek: 54px;
+  --foot: 22px;
+  --edge: 8px;
+  --screen-h: calc(100vh - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+  --screen-h: calc(100dvh - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+  /* The small cards behind the beings: an Ancient, the landscapes, the two piles. */
+  --small-h: 62px;
+  --small-w: 44px;
+  --ritual: calc(var(--rituals, 0) * (var(--small-h) + 4px));
+  /* A side's beings: as large as their row, but no larger and, in a crowd, no smaller than this. */
+  --most: 190px;
+  --least: 72px;
+  /* The hand's cards: four side by side when it is up. */
+  --hand-w: calc((100vw - env(safe-area-inset-left) - env(safe-area-inset-right) - 2 * var(--edge) - 18px) / 4);
+  --hand-h: calc(var(--hand-w) * 7 / 5);
+  --life: 44px;
+}
+/* A low one, as in a browser with its bars. */
+@media (orientation: portrait) and (max-height: 680px) {
+  .game-screen.phone, #online-match:has(> .phone) > .match-chrome { --small-h: 48px; --peek: 50px; }
+}
+.game-screen.phone {
+  position: relative;
+  display: grid;
+  grid-template:
+    'bar' var(--bar)
+    'note' var(--note, 0px)
+    'theirs' minmax(0, 1fr)
+    'strip' var(--strip)
+    'says' var(--says)
+    'mine' minmax(0, 1fr)
+    'ritual' var(--ritual)
+    'steps' var(--steps)
+    'hand' var(--peek)
+    'log' var(--foot)
+    / minmax(0, 1fr);
+}
+/* Two rows come and go, and both sides give way alike: what there is to be told, one thing at a time (the hint to turn
+   the phone, and "Around the board" at the end), and with cards in it the ritual zone's own. */
+#app:has(.phone > .rotate-hint:not([hidden]), .phone ~ .match-chrome-top :is(.match-notice, .match-window-notice):not([hidden]), .phone ~ .match-chrome-corner .auto-pass:not([hidden]) .auto-pass-hint:not([hidden])) { --note: 48px; }
+#app:has(.phone .ritual-card-slot) { --rituals: 1; }
+.phone .game-area { display: contents; overflow: visible; }
+.phone .game-area > .game-area-bg { grid-area: theirs / 1 / ritual / -1; position: relative; inset: auto; background-size: 100% 260%; background-position: 50% 0; opacity: 1; }
+
+/* ── The bar at the top: the other player, the rules and the settings ───────────────────────── */
+
+.phone .game-info-bar { grid-area: bar; z-index: 6; flex-wrap: nowrap; gap: 4px; min-width: 0; padding: 0 var(--edge); border-top: 0; border-bottom: 2px solid var(--border); }
+.phone .opp-wp-circle { width: 38px; height: 38px; border-width: 2px; box-shadow: 0 0 10px rgba(255, 107, 125, .4); }
+.phone .opp-wp-circle .wp-value { font-size: 13px; }
+.phone .opp-hand-row { flex: 1 1 0; gap: 6px; min-width: 0; padding: 0 2px; }
+.phone .wp-label-opp { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 14px/1.3 'Share Tech Mono', monospace; }
+.phone .opp-hand-cards { --w: 21px; --h: 30px; --gap: -9px; flex: 0 1 auto; width: calc(21px + max(0, var(--up) - 1) * 12px); min-width: 21px; max-width: 34vw; transform: none; }
+.phone .card-back { border-width: 1px; box-shadow: 1px 2px 0 #000; }
+.phone .hand-count { flex: none; display: inline-flex; align-items: center; gap: 3px; font-size: 13px; color: var(--text-dim); }
+.phone .game-info-bar > button { flex: none; display: inline-flex; align-items: center; justify-content: center; gap: 2px; min-width: 44px; height: 44px; padding: 0; background: none; border: 0; }
+
+/* Under it upright, until OK: the hint to turn the phone (ui/RotateHint.ts). */
+.rotate-hint { display: none; }
+@media (orientation: portrait) {
+  .phone > .rotate-hint:not([hidden]) { grid-area: note; z-index: 6; display: flex; align-items: center; gap: 8px; min-width: 0; padding: 0 var(--edge); font: 12px/14px 'Share Tech Mono', monospace; color: var(--gold); background: var(--bg2); border-bottom: 2px solid #000; }
+}
+.rotate-hint > p { flex: 1; }
+.rotate-hint-phone { flex: none; width: 26px; height: 16px; border: 2px solid var(--gold); border-radius: 3px; }
+.phone > .rotate-hint > button { flex: none; width: 44px; height: 44px; padding: 0; font-size: 12px; }
+
+/* ── The two sides ──────────────────────────────────────────────────────────────────────────── */
+
+.phone :is(.opponent-area, .player-area) { display: grid; gap: 4px; min-width: 0; padding: 4px var(--edge); border: 0; transform: none; }
+.phone .opponent-area { grid-area: theirs; grid-template: 'back' auto 'front' minmax(0, 1fr) / minmax(0, 1fr); }
+.phone .player-area { grid-area: mine / 1 / ritual / 2; grid-template: 'front front' minmax(0, 1fr) 'back ritual' auto / minmax(0, 1fr) auto; }
+.phone .front-row { grid-area: front; min-width: 0; min-height: 0; container: front / size; }
+.phone .back-row { grid-area: back; display: grid; grid-template: 'ancient lands piles' var(--small-h) / auto minmax(0, 1fr) auto; gap: 4px; min-width: 0; }
+
+/* The beings. An attacker stands one step towards the other side, and so does a blocker. */
+.phone .stack-badge-small { bottom: 1px; right: 1px; font-size: 11px; }
+.phone .front-row > .fan {
+  --gap: 6px;
+  --fit: calc((100cqw - var(--gap) * (var(--up) + var(--tap) - 1)) / max(.7, var(--up) * 5 / 7 + var(--tap)));
+  --h: min(100cqh - 12px, var(--most), max(var(--least), var(--fit)));
+  --w: calc(var(--h) * 5 / 7);
+  justify-content: center;
+  height: 100%;
+  min-height: 0;
+  padding: 0;
+  background: none;
+  border: 0;
+  box-shadow: none;
+}
+.phone .front-row > .fan .card-name { font-size: 11px; }
+/* A name keeps to the part of its card that the next one leaves in view. */
+.phone .fan > .card:not(.exhausted, .turned) > .card-name { right: auto; width: min(92%, calc(var(--w) + var(--after) - 5px)); text-overflow: clip; }
+.phone .my-being-zone > :is(.attacker, .blocker) { translate: 0 -6px; }
+.phone .opp-being-zone > :is(.attacker, .blocker) { translate: 0 6px; }
+
+/* Many of them stand in rows where the side is high enough, as it is upright: then none lies over another. */
+@media (orientation: portrait) {
+  @container front (min-height: 142px) {
+    .phone .front-row > .in-rows {
+      --wide: min(var(--tap), var(--cols));
+      --h: min(var(--most), (100cqh - 12px - var(--gap) * (var(--rows) - 1)) / var(--rows), (100cqw - var(--gap) * (var(--cols) - 1)) / ((var(--cols) - var(--wide)) * 5 / 7 + var(--wide)));
+      display: grid;
+      grid-template-columns: repeat(var(--cols), auto);
+      place-content: center;
+      gap: var(--gap);
+    }
+    .phone .front-row > .in-rows > .card { --after: 0px; }
+  }
+}
+
+/* Behind them, too small for a name. Where a row is lower than its cards, it cuts them off at the foot. The Ancient lies
+   in its zone of gray stone, as on the wide board. */
+.phone :is(.back-row, .ritual-zone) .card-name { display: none; }
+.phone :is(.back-row, .ritual-zone) .card-image img { top: calc(var(--small-w) * -1.4 * 24 / 464); height: calc(var(--small-w) * 1.4 * 512 / 464); }
+.phone .ancient-col { grid-area: ancient; margin: -3px 0; padding: 2px; background: repeating-conic-gradient(#3a3a45 0 25%, #42424e 0 50%) 0 0 / 4px 4px; border: 1px solid #000; }
+.phone .back-row :is(.ancient-col > *, .pile) { width: var(--small-w); height: var(--small-h); }
+.phone .no-ancient { font-size: 11px; }
+.phone .lands { grid-area: lands; position: relative; min-width: 0; }
+.phone .lands > .fan { --lying: 6; --w: var(--small-w); --h: var(--small-h); --gap: 4px; height: var(--small-h); min-height: 0 !important; padding: 0; background: none; border: 0; box-shadow: none; }
+.phone .lands-count { position: absolute; left: 0; bottom: 0; z-index: 3; display: flex; align-items: center; gap: 2px; padding: 0 3px; font: 12px/16px 'Share Tech Mono', monospace; color: var(--green); background: var(--ink); border: 1px solid #000; pointer-events: none; }
+.phone .piles { grid-area: piles; gap: 4px; }
+.phone .pile-tip { top: calc(100% + 6px); right: 0; transform: none; }
+.phone .player-area .pile-tip { top: auto; bottom: calc(100% + 6px); }
+
+/* The player's ritual zone: a small place at the end, and with cards in it as much as they take. */
+.phone .ritual-col { grid-area: ritual; flex-direction: row-reverse; justify-content: flex-end; gap: 6px; min-width: 0; }
+.phone .ritual-zone { flex: none; flex-direction: row; justify-content: center; align-items: center; gap: 4px; min-width: var(--small-w); height: var(--small-h); min-height: 0; max-height: none; padding: 0; overflow: visible; background: rgba(21, 16, 31, .7); border: 1px dashed var(--lav-d); }
+.phone .ritual-zone .card { width: var(--small-w); height: var(--small-h); }
+.phone .ritual-pos { position: absolute; top: 0; left: 0; z-index: 3; min-width: 14px; padding: 0 3px; font: 12px/15px 'Share Tech Mono', monospace; color: var(--gold); background: var(--ink); border: 1px solid #000; pointer-events: none; }
+.phone .ritual-head { flex-direction: row; align-items: center; max-width: none; }
+.phone .ritual-head button { min-height: 44px; font-size: 12px; }
+.phone .ritual-head .btn-gold > .ico { display: none; }
+.phone .player-area:has(.ritual-card-slot) { grid-template: 'front' minmax(0, 1fr) 'ritual' auto 'back' auto / minmax(0, 1fr); }
+
+/* A mouse is told what a card does (board.css): from its left edge where that is near the screen's, and in the hand, which
+   would cut it off, on the card. (The beings' row, a container, is a layer of its own.) */
+.phone .front-row:hover { z-index: 1; }
+.phone :is(.lands, .ritual-zone) .tooltip { right: auto; left: 0; transform: none; }
+.phone .hand-card .tooltip { top: 0; bottom: auto; left: 0; transform: none; }
+.phone .hand-card:is(:nth-child(4n + 3), :nth-child(4n), :nth-last-child(-n + 2)) .tooltip { right: 0; left: auto; }
+
+/* ── The line between the sides ─────────────────────────────────────────────────────────────── */
+
+/* Its first row has the bar of the phase's picture behind it, as the wide board's line has. A long name gives way before
+   the seconds do, and sideways before the words. */
+.phone .center-phase-banner { grid-area: strip / 1 / says / 2; display: grid; grid-template: var(--strip) minmax(0, 1fr) / auto minmax(0, auto) minmax(76px, 1fr); align-items: center; gap: 0 8px; min-width: 0; padding: 0 var(--edge); border: 0; background-color: rgba(21, 16, 31, .8); background-size: 0 0; }
+.phone .center-phase-banner::before { content: ''; grid-area: 1 / 1 / 2 / -1; z-index: -1; align-self: stretch; margin: 0 calc(var(--edge) * -1); background-image: inherit; background-position: 50% calc(318 / 762 * 100%); background-size: 100% calc(800 / 38 * 100%); border: solid #000; border-width: 2px 0; }
+.phone .center-phase-text { grid-area: 1 / 1; display: flex; align-items: center; gap: 4px; font: bold 14px/1 'Share Tech Mono', monospace; letter-spacing: 0; color: #fff; text-shadow: 2px 2px 0 #000; white-space: nowrap; }
+.phone[data-phase='end'] .center-phase-text { color: var(--ink); text-shadow: none; } /* its bar is yellow */
+.phone .center-turn-label { grid-area: 1 / 2; min-width: 0; padding: 3px 6px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 12px/1.1 'Share Tech Mono', monospace; letter-spacing: 0; background: var(--ink); border-width: 1px; box-shadow: none; }
+.phone :is(.priority-mine, .priority-theirs, .priority-timer) { grid-area: 1 / 3; justify-self: end; min-width: 0; max-width: 100%; padding: 3px 6px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 12px/1.1 'Share Tech Mono', monospace; background: var(--ink); border: 1px solid currentColor; text-shadow: none; }
+@media (max-width: 760px) {
+  .phone :is(.center-phase-text, .center-turn-label) > .ico { display: none; }
+}
+/* The clock says whose it is: then that is said once. */
+.phone .center-phase-banner:has(> .priority-timer:not([hidden])) > :is(.priority-mine, .priority-theirs) { display: none; }
+.phone .what-now { grid-area: 2 / 1 / 3 / -1; min-width: 0; font: 13px/15px 'Share Tech Mono', monospace; text-align: center; }
+/* Three lines at most, and two over how many landscapes have been played. */
+.phone .center-phase-desc { position: static; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; line-clamp: 3; padding: 0; overflow: hidden; font: inherit; font-size: inherit !important; color: var(--cream); background: none; border: 0; transform: none; }
+.phone .center-phase-desc:has(+ .lands-played) { -webkit-line-clamp: 2; line-clamp: 2; }
+.phone .forms-lead > .ico { width: 11px; height: 11px; margin-right: 3px; vertical-align: -1px; }
+.phone .forms-tag { color: var(--neon-gold); }
+.phone .lands-played { display: block; }
+/* While the hand is up and a card of it can be played, how that is done: only a finger has to be told. */
+.phone .center-phase-desc.hand-tip { display: none; }
+@media (pointer: coarse) {
+  .phone.hand-up .what-now:has(.hand-tip) > .center-phase-desc:not(.hand-tip) { display: none; }
+  .phone.hand-up .center-phase-desc.hand-tip { display: -webkit-box; }
+}
+
+/* In its place for a moment, so that it covers no card: why a move did not happen, and a ritual that did. */
+.phone > .ritual-toast { grid-area: strip / 1 / says / 2; position: relative; inset: auto; align-self: center; display: grid; grid-template-columns: auto auto; place-content: center; gap: 0 8px; min-width: 0; max-width: none; min-height: 100%; margin: 0 var(--edge); padding: 5px 12px; border-width: 2px; box-shadow: var(--bevel-small), inset 0 0 0 4px var(--gold-d), 3px 3px 0 #000; transform: none; animation: none; }
+.phone > .ritual-toast > * { grid-column: 2; margin: 0; font: 13px/1.3 'Share Tech Mono', monospace; letter-spacing: 0; text-align: left; text-shadow: none; }
+.phone > .ritual-toast > .ritual-toast-icon { grid-area: 1 / 1 / span 9 / 2; display: grid; align-content: center; height: 0; align-self: center; animation: none; }
+.phone > .ritual-toast.ritual-toast-fade { opacity: 0; transition: opacity .5s; }
+
+/* ── The buttons ────────────────────────────────────────────────────────────────────────────── */
+
+.phone .side-col { display: contents; }
+.phone .next-steps { grid-area: steps; position: relative; z-index: 20; align-self: center; margin: 0 var(--edge) 0 calc(var(--edge) + var(--life) + 6px); }
+/* Each has its place, whether the others are there or not: a second quick press never finds another button there. */
+.phone .action-bar { position: static; display: grid; grid-template: '. second next' 48px / 44px minmax(0, 100px) minmax(0, 1fr); align-items: stretch; gap: 6px; padding: 0; background: none; }
+.phone .second-step { grid-area: second; align-self: center; height: 44px; }
+.phone .next-step { grid-area: next; }
+/* (#btn-next-phase: as strong as what style.css says of the small board's.) */
+.phone .action-bar :is(button, #btn-next-phase) { width: 100%; height: 100%; min-height: 0; padding: 2px 6px; font: bold 13px/1.15 'Share Tech Mono', monospace; letter-spacing: 0; text-transform: none; }
+.phone .next-step > :is(button, #btn-next-phase) { font-size: 14px; }
+.phone .second-step > :is(button, #btn-next-phase) { padding: 2px 4px; font-size: 12px; }
+.phone .more { position: absolute; left: 0; top: 2px; z-index: 1; }
+.phone #btn-more { width: 44px; height: 44px; padding: 0; border-radius: 50%; corner-shape: round; }
+.phone #btn-more::after { border-radius: 50%; }
+.phone .more-list { position: absolute; left: 0; bottom: calc(100% + 8px); display: none; gap: 4px; width: 220px; max-height: calc(100vh - 160px); padding: 6px; overflow-y: auto; background: var(--panel); border: 2px solid #000; box-shadow: var(--bevel-small), 4px 4px 0 #000; }
+.phone .more.is-open > .more-list { display: grid; }
+.phone .more-list > button { width: 100%; min-height: 44px; padding: 4px 10px; font-size: 13px; letter-spacing: 0; text-align: left; text-transform: none; }
+.phone #btn-discard-three { position: static; padding: 4px 10px; font-size: 13px; }
+
+/* Upright there is room for a sign only beside short words. */
+@media (orientation: portrait) {
+  .phone #btn-attack-all > .ico { display: none; }
+}
+@media (max-width: 380px) {
+  .phone .next-step .ico { display: none; }
+}
+
+/* ── The stack ──────────────────────────────────────────────────────────────────────────────── */
+
+/* A place, not a window (popups.ts): upright the second row of the line between the sides, which says nothing else then,
+   with its cards side by side, the newest first; more than fit are a swipe away. */
+.phone .stack-popup { grid-area: says; position: static; z-index: 6; display: flex; align-items: center; gap: 6px; width: auto; min-width: 0; min-height: 0; padding: 2px var(--edge); background: none; border: 0; box-shadow: none; transform: none; }
+.phone .stack-title { font-size: 11px; position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.phone :is(.priority-banner-player, .priority-banner-theirs) { flex: 0 1 auto; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; line-clamp: 3; max-width: 50%; margin: 0; padding: 0; overflow: hidden; overflow-wrap: anywhere; font: 12px/14px 'Share Tech Mono', monospace; background: none; border: 0; }
+.phone :is(.priority-banner-player, .priority-banner-theirs) > .ico { width: 11px; height: 11px; vertical-align: -1px; }
+.phone .stack-list { flex: 1 1 0; flex-direction: row; gap: 4px; min-width: 0; max-height: none; height: 100%; overflow: auto hidden; scrollbar-width: none; }
+.phone .stack-entry { flex: none; justify-content: center; padding: 0 6px 0 2px; font-size: 12px; line-height: 1.15; }
+.phone .stack-entry-row { gap: 5px; }
+.phone .stack-card-preview { width: 27px; height: 38px; border: 0; }
+.phone .stack-card-img { width: calc(100% * 512 / 328); max-width: none; height: auto; }
+.phone .stack-entry-info { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 0 4px; min-width: 0; overflow-wrap: anywhere; }
+.phone .stack-entry-info > .stack-target { grid-column: 1 / -1; }
+/* Upright the top card is whole, with what it is aimed at, and the words take the room it leaves. A long name of its player is cut off. */
+@media (orientation: portrait) {
+  .phone :is(.priority-banner-player, .priority-banner-theirs) { flex: 1 0 92px; max-width: none; }
+  .phone .stack-list { flex: 0 1 auto; }
+  .phone .stack-entry { max-width: 100%; }
+  .phone .stack-entry-info > span:not(.stack-badge, .stack-target) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  /* The longest name and card have the two lines under it, broken where a line is full. */
+  .phone .stack-target { word-break: break-all; }
+}
+.phone .stack-badge { margin: 0; font: 12px/1.15 'Share Tech Mono', monospace; }
+/* The stack's own Pass is for the moment that the bar has none: where the bar's stands. */
+.phone #btn-pass-in-stack { position: absolute; right: var(--edge); bottom: calc(var(--foot) + var(--peek) + 4px); width: calc(100% - 2 * var(--edge) - var(--life) - 162px); height: 48px; margin: 0; padding: 2px 6px; font: bold 14px/1.15 'Share Tech Mono', monospace; letter-spacing: 0; text-transform: none; }
+.phone .side-col:has(#btn-pass-priority) #btn-pass-in-stack { display: none; }
+
+/* ── The foot: the player's WP, the hand, the log ───────────────────────────────────────────── */
+
+.phone .my-wp-circle { grid-area: steps; position: relative; z-index: 21; align-self: center; width: var(--life); height: var(--life); margin-left: var(--edge); border-width: 2px; box-shadow: 0 0 10px rgba(255, 224, 102, .45); }
+.phone .my-wp-circle .wp-value { font-size: 14px; }
+.phone .hand-area { grid-area: hand; align-self: end; z-index: 30; display: block; height: var(--peek); padding: 6px var(--edge) 0; overflow: hidden; background: var(--bg2); border-top: 2px solid #000; box-shadow: none; transform: none; transition: height .15s ease-out; }
+.phone .hand-cards { --w: var(--hand-w); --h: var(--hand-h); --gap: 6px; justify-content: center; height: var(--hand-h); padding: 0; overflow: visible; }
+/* (While the mouse drags a card, it leaves the player's side free for it.) */
+.phone.hand-up:not(.drag-on) .hand-area { z-index: 160; height: calc(var(--hand-h) + 16px); }
+/* Without a mouse the card that was tapped last would stay in front of its neighbour's name. */
+@media (hover: none) {
+  .phone .fan > .card:hover { z-index: auto; }
+  .phone .card:hover > .card-image { filter: none; }
+}
+/* What a card costs stands at its left, which the next card leaves in view, under its name. */
+.phone .hand-card :is(.card-price, .card-cost) { top: 19px; right: auto; left: 0; }
+.phone .hand-card > .card-name { text-align: left; }
+.phone .log-bar { grid-area: log; position: relative; z-index: 1; height: auto; min-height: 0; background: none; border: 0; }
+/* The newest line is at its foot, however much room there is. */
+.phone .log-bar > .game-log { display: flex; flex-direction: column; justify-content: flex-end; height: 100%; padding: 0 var(--version-room) 0 var(--edge); overflow: hidden; background: none; border: 0; font-size: 11px; }
+.phone .game-log-entry { flex: none; line-height: var(--foot); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* Upright they stand four to a row. */
+@media (orientation: portrait) {
+  .phone.hand-up:not(.drag-on) .hand-area { height: min(calc(var(--rows) * (var(--hand-h) + 6px) + 12px), 64vh); overflow: hidden auto; }
+  .phone.hand-up:not(.drag-on) .hand-cards { display: grid; grid-template-columns: repeat(4, var(--w)); gap: 6px; height: auto; padding-bottom: 8px; }
+  .phone.hand-up:not(.drag-on) .hand-cards > .card { --after: 0px !important; margin: 0; }
+}
+
+/* ── Sideways ───────────────────────────────────────────────────────────────────────────────── */
+
+@media (orientation: landscape) {
+  .game-screen.phone, #online-match:has(> .phone) > .match-chrome {
+    --strip: 30px;
+    --peek: 52px;
+    --side-w: clamp(150px, 19vw, 176px);
+    --back-w: clamp(144px, 20vw, 200px);
+    /* Two small rows, one behind the other, are as high as a side. */
+    --side-h: calc((var(--screen-h) - var(--bar) - var(--strip) - var(--peek)) / 2);
+    --small-h: clamp(44px, calc((var(--side-h) - 12px) / 2), 62px);
+    /* Up, the hand is over the player's side and no higher. */
+    --hand-h: clamp(130px, calc(var(--side-h) + var(--peek) - 14px), 190px);
+    --hand-w: calc(var(--hand-h) * 5 / 7);
+  }
+  .game-screen.phone {
+    grid-template:
+      'bar bar' var(--bar)
+      'theirs side' minmax(0, 1fr)
+      'strip side' var(--strip)
+      'mine side' minmax(0, 1fr)
+      'hand side' var(--peek)
+      / minmax(0, 1fr) var(--side-w);
+  }
+  .phone .game-area > .game-area-bg { grid-area: theirs / 1 / mine / -1; }
+  .phone .opponent-area { grid-template: 'back front' minmax(0, 1fr) / var(--back-w) minmax(0, 1fr); }
+  .phone .player-area { grid-area: mine; }
+  .phone .player-area, .phone .player-area:has(.ritual-card-slot) { grid-template: 'back front ritual' minmax(0, 1fr) / var(--back-w) minmax(0, 1fr) auto; }
+  .phone .opponent-area > .back-row { grid-template: 'ancient piles' var(--small-h) 'lands lands' var(--small-h) / auto minmax(0, 1fr); align-content: start; }
+  .phone .player-area > .back-row { grid-template: 'lands lands' var(--small-h) 'ancient piles' var(--small-h) / auto minmax(0, 1fr); align-content: end; }
+  .phone .piles { justify-content: flex-end; }
+  .phone .pile-tip { right: auto; left: 0; }
+  .phone > .ritual-toast { grid-area: strip; padding: 3px 12px; }
+  .phone > .ritual-toast > * { line-height: 1.2; }
+  .phone > .ritual-toast > .ritual-toast-icon > .ico { width: 24px; height: 24px; }
+  .phone .center-phase-banner { grid-area: strip; grid-template: var(--strip) / auto minmax(72px, auto) minmax(76px, auto) minmax(0, 1fr); }
+  .phone .center-phase-banner:has(> .what-now) { grid-template-columns: auto minmax(72px, auto) minmax(76px, auto) minmax(max(180px, 28vw), 1fr); }
+  /* On a dark ground: the phases' bars are bright. */
+  .phone .what-now { grid-area: 1 / 4; display: grid; align-content: center; height: calc(var(--strip) - 4px); margin-right: calc(var(--edge) * -1); padding: 0 8px; font-size: 12px; line-height: 13px; text-align: left; background: rgba(21, 16, 31, .9); }
+  .phone .center-phase-desc { -webkit-line-clamp: 2; line-clamp: 2; }
+  .phone .center-phase-desc:has(+ .lands-played) { -webkit-line-clamp: 1; line-clamp: 1; }
+  @media (max-width: 760px) {
+    .phone .center-phase-banner:has(> .what-now) { grid-template-columns: auto minmax(72px, auto) minmax(76px, auto) minmax(36vw, 1fr); }
+    .phone .forms-more { display: none; }
+  }
+
+  .phone .side-col { grid-area: side; position: relative; z-index: 7; display: flex; flex-direction: column; justify-content: flex-end; min-width: 0; min-height: 0; padding: 8px var(--edge) 24px 0; }
+  /* Where it is empty, the log under it takes the tap. */
+  .phone .side-col { pointer-events: none; }
+  .phone .side-col > * { pointer-events: auto; }
+  .phone .next-steps { flex: none; margin: 0; align-self: stretch; }
+  .phone .action-bar { grid-template: '. second' 44px 'next next' 52px / 44px minmax(0, 1fr); }
+  @media (max-width: 760px) {
+    .phone .action-bar .ico { display: none; }
+  }
+  .phone .more { top: 0; }
+  /* As wide as the column; more than four stand in two, over the board. */
+  .phone .more-list { width: calc(var(--side-w) - var(--edge)); }
+  .phone .more-list:has(> :nth-child(5)) { left: auto; right: calc(44px - var(--side-w) + var(--edge)); grid-template-columns: auto auto; width: max-content; }
+  .phone .more-list > button { white-space: nowrap; }
+  .phone .my-wp-circle { grid-area: hand; }
+  .phone .hand-area { margin-left: calc(var(--edge) + var(--life) + 6px); }
+
+  /* Its buttons over the ritual zone. Undo is its sign beside a gold one. */
+  .phone .ritual-col { flex-direction: column; justify-content: center; align-items: flex-end; gap: 4px; }
+  .phone .ritual-zone .tooltip { right: 0; left: auto; }
+  .phone .ritual-head .btn-gold { max-width: 96px; padding: 2px 6px; line-height: 1.15; }
+  .phone .ritual-head:has(.btn-gold) .undo-word { display: none; }
+  /* On a short one the beings need the room: the card for both is in the round button's list, and the zone's cards lie on one another. */
+  @media (max-width: 760px) {
+    .phone .ritual-head:has(#btn-zone-form) > #btn-zone-draw { display: none; }
+    .phone .ritual-card-slot + .ritual-card-slot { margin-left: -18px; }
+  }
+
+  /* The stack has the free room of the column, over the buttons; with nothing on it, the log is there. */
+  .phone .stack-popup { flex: 0 1 auto; flex-direction: column; align-items: stretch; gap: 6px; margin-bottom: auto; padding: 0; }
+  .phone .stack-title { position: static; width: auto; height: auto; margin: 0; overflow: visible; clip-path: none; }
+  .phone :is(.priority-banner-player, .priority-banner-theirs) { flex: none; display: block; max-width: none; }
+  .phone .stack-list { flex: 0 1 auto; flex-direction: column; height: auto; overflow: hidden auto; }
+  .phone .stack-entry { padding: 3px 4px; background: var(--panel); }
+  .phone .stack-card-preview { width: 34px; height: 48px; }
+  .phone #btn-pass-in-stack { bottom: 24px; width: calc(100% - var(--edge)); height: 52px; }
+  .phone .log-bar { grid-area: side; align-self: start; height: calc(100% - 24px - 102px - 16px); margin: 8px var(--edge) 0 0; }
+  .phone .log-bar > .game-log { padding: 0; }
+  .phone .game-log-entry { margin-top: 4px; line-height: 1.25; white-space: normal; }
+  .phone:has(.stack-popup) .log-bar { display: none; }
+}
+
+/* ── The windows over it ────────────────────────────────────────────────────────────────────── */
+
+/* The yard: its cards as large as their row lets them be, with names to read. */
+.phone .graveyard-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(78px, 1fr)); }
+.phone .graveyard-grid > .card { width: 100%; height: auto; margin: 0; aspect-ratio: 5 / 7; }
+.phone .graveyard-grid .card-name { font-size: 11px; }
+
+/* ── Around the board: an online match's own items, each where no card is ───────────────────── */
+
+/* In the bar, left of the player's own three buttons: the match chat's. Its count, and the Chats button's, sit on them. */
+.phone .chats-button { position: relative; }
+.phone .chats-count { position: absolute; top: 1px; right: 0; min-width: 16px; padding: 0 3px; }
+#online-match:has(> .phone) > .match-chrome { --in-bar: calc(env(safe-area-inset-right) + var(--edge) + 144px); }
+#online-match:has(> .phone) > .match-chrome-side { top: env(safe-area-inset-top) !important; right: var(--in-bar); left: auto !important; }
+#online-match:has(> .phone) .match-chrome-side .matchchat-toggle { position: relative; width: 48px; height: var(--bar); padding: 0; background: none; border-color: transparent; }
+#online-match:has(> .phone) .match-chrome-side .matchchat-count { position: absolute; top: 2px; right: 0; margin: 0; padding: 0 4px; }
+#online-match > .phone .opp-hand-row { margin-right: 52px; }
+/* Open, it lies under the bar, across the board, and ends over the hand (ui/MatchChat.ts, fit). */
+#online-match:has(> .phone) .match-chrome-side .matchchat-panel { position: fixed; top: calc(env(safe-area-inset-top) + var(--bar) + 4px); right: calc(env(safe-area-inset-right) + var(--edge)); left: auto; width: min(640px, calc(100vw - env(safe-area-inset-left) - env(safe-area-inset-right) - 2 * var(--edge))); }
+/* What the other player says, for its few seconds: under the bar, and sideways in it, beside their WP. */
+#online-match:has(> .phone) .match-chrome-side .matchchat-bubble { position: fixed; top: calc(env(safe-area-inset-top) + var(--bar) + 4px); right: calc(env(safe-area-inset-right) + var(--edge)); margin: 0; max-width: min(320px, 80vw); }
+
+/* The opponent's connection and the turn window, one at a time (their row: "note"). */
+#online-match:has(> .phone) > .match-chrome-top { top: calc(env(safe-area-inset-top) + var(--bar)) !important; right: calc(env(safe-area-inset-right) + var(--edge)) !important; left: calc(env(safe-area-inset-left) + var(--edge)) !important; justify-content: center; gap: 0 !important; height: var(--note, 0px); }
+#online-match:has(> .phone) .match-chrome-top :is(.match-notice, .match-window-notice) { align-self: center; margin: 0; max-width: 100%; padding: 2px 8px; font-size: 12px; line-height: 13px; text-align: center; }
+#online-match:has(> .phone) .match-chrome-top .match-notice strong { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+#online-match:has(> .phone) .match-chrome-top > :has(.match-notice:not([hidden])) ~ * > .match-window-notice { display: none; }
+
+/* Upright auto-pass and a ranked match's stakes stand at the two ends of what the line between the sides says. What
+   either of them tells for a few seconds hangs under it, over the board, and takes no press from it. */
+#online-match:has(> .phone) > .match-chrome { --says-top: calc(env(safe-area-inset-top) + var(--bar) + var(--note, 0px) + (var(--screen-h) - var(--bar) - var(--note, 0px) - var(--strip) - var(--says) - var(--ritual) - var(--steps) - var(--peek) - var(--foot)) / 2 + var(--strip)); }
+#online-match:has(> .phone) > .match-chrome-corner { top: calc(var(--says-top) + 1px) !important; right: calc(env(safe-area-inset-right) + var(--edge)) !important; }
+#online-match:has(> .phone) .auto-pass { margin: 0; }
+#online-match:has(> .phone) .auto-pass-chip { width: 72px; height: 44px; padding: 0 4px; line-height: 1.2; white-space: normal; }
+#online-match:has(> .phone) .auto-pass-beside { top: calc(100% + 4px); right: 0; max-width: 260px; }
+#online-match:has(> .phone) .match-stakes { position: fixed !important; top: calc(var(--says-top) + 1px); left: calc(env(safe-area-inset-left) + var(--edge)); }
+#online-match:has(> .phone) #btn-match-stakes { width: 52px; height: 44px; visibility: visible !important; }
+#online-match:has(> .phone) #match-stakes { top: calc(100% + 4px) !important; }
+/* What auto-pass does, until it is read. */
+#online-match:has(> .phone) .auto-pass-hint { position: fixed; top: calc(env(safe-area-inset-top) + var(--bar) + 2px); right: calc(env(safe-area-inset-right) + var(--edge)); left: calc(env(safe-area-inset-left) + var(--edge)); justify-content: center; height: calc(var(--note, 0px) - 4px); padding: 0 0 0 8px; }
+#online-match:has(> .phone) .auto-pass-hint button { flex: none; height: 100%; }
+#online-match:has(> .phone) .auto-pass-hint .if-room { display: none; }
+@media (orientation: portrait) {
+  /* The raised hand may be as high as they are, and the stack needs the room of the stakes. */
+  #online-match:has(> .phone.hand-up) :is(.auto-pass, .match-stakes), #online-match:has(> .phone .stack-popup) .match-stakes { display: none; }
+  /* The room is the name's: their cards lie on one another, and the number says how many. */
+  #online-match > .phone .opp-hand-cards { max-width: 24px; }
+  #online-match > .phone :is(.what-now, .stack-popup) { margin-right: 80px; }
+  #online-match:has(.match-stakes:not([hidden])) > .phone .what-now { margin-left: 56px; }
+  #online-match > .phone :is(.priority-banner-player, .priority-banner-theirs) { -webkit-line-clamp: 4; line-clamp: 4; font-size: 11px; line-height: 11px; }
+  #online-match:has(> .phone > .rotate-hint:not([hidden])) .auto-pass-hint, #online-match:has(> .match-chrome-top :is(.match-notice, .match-window-notice):not([hidden])) :is(.auto-pass-hint, .rotate-hint) { display: none; }
+}
+
+/* Sideways they are in the bar too, left of the chat's button; the notices lie over the other player's name and hand,
+   and what auto-pass does is told at the head of the column at the right. */
+@media (orientation: landscape) {
+  #online-match:has(> .phone) > .match-chrome { --taken: calc(var(--in-bar) + 128px); }
+  #online-match:has(> .phone):has(.match-stakes:not([hidden])) > .match-chrome { --taken: calc(var(--in-bar) + 184px); }
+  #online-match > .phone .opp-hand-row { margin-right: 128px; }
+  #online-match:has(.match-stakes:not([hidden])) > .phone .opp-hand-row { margin-right: 184px; }
+  #online-match:has(> .phone) .match-stakes { top: env(safe-area-inset-top); right: calc(var(--in-bar) + 52px); left: auto; }
+  #online-match:has(> .phone) #match-stakes { right: 0; left: auto !important; }
+  #online-match:has(> .phone) > .match-chrome-corner { top: env(safe-area-inset-top) !important; right: calc(var(--taken) - 72px) !important; }
+  #online-match:has(> .phone) > .match-chrome-top { top: env(safe-area-inset-top) !important; right: calc(var(--taken) + 4px) !important; left: calc(env(safe-area-inset-left) + var(--edge) + 42px) !important; align-items: flex-start; height: var(--bar); }
+  #online-match:has(> .phone) .match-chrome-top :is(.match-notices, .match-notice, .match-window-notice) { align-self: flex-start; align-items: flex-start; }
+  #online-match:has(> .phone) .match-chrome-top :is(.match-notice, .match-window-notice) { padding: 0 8px; text-align: left; }
+  #online-match:has(> .phone) .match-chrome-side .matchchat-bubble { top: calc(env(safe-area-inset-top) + 3px); right: auto; left: calc(env(safe-area-inset-left) + var(--edge) + 42px); max-width: calc(100vw - env(safe-area-inset-left) - var(--edge) - 46px - var(--taken)); padding: 0 8px; line-height: 18px; -webkit-line-clamp: 2; line-clamp: 2; }
+  #online-match:has(.match-chrome-top :is(.match-notice, .match-window-notice):not([hidden]), .match-chrome-side .matchchat-bubble:not(:empty)) > .phone .opp-hand-row { visibility: hidden; }
+  #online-match:has(> .phone) .auto-pass-hint { top: calc(env(safe-area-inset-top) + var(--bar) + 8px); left: auto; width: calc(var(--side-w) - var(--edge)); height: auto; padding: 4px 4px 4px 8px; line-height: 15px; }
+  #online-match:has(> .phone .stack-popup) .auto-pass-hint, #online-match:has(.auto-pass:not([hidden]) .auto-pass-hint:not([hidden])) > .phone .log-bar { display: none; }
+}

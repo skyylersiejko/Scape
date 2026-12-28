@@ -181,7 +181,8 @@
 /* The open tab is live: neon. */
 .lobby-online .lobby-tab[aria-selected='true'] { color: var(--cream); background: var(--panel); box-shadow: inset 0 4px 0 var(--neon-green); }
 .lobby-online .lobby-switch .lobby-tab { min-height: 40px; font-size: 14px; }
-.lobby-tab-short { display: none; }
+/* For a phone: a tab's short word and the picture over it, and the picture that stands for the bar's Leaderboard. */
+.lobby-tab-short, :is(.lobby-tab, #btn-lobby-board) > .ico { display: none; }
 
 /* ── The Play tab: big cards, small boxes under them ─────────────────────────── */
 
@@ -315,41 +316,54 @@
 [data-layout='narrow']:not([data-tab='play']) :is(.lobby-search-text p:not(.is-bad), #btn-lobby-willow-wait, #btn-lobby-placement) { display: none; }
 [data-layout='narrow']:not([data-tab='play']) .lobby-search-text { flex-basis: 160px; }
 
-/* A phone: the tabs at the foot of the screen, and no frame around the page. */
-@media (max-width: 599.98px) {
+/* A phone, upright or on its side: pictures in the bar, a picture over each tab's short word, the banner on Play
+   alone, and no frame around the page. No tab is narrower than its word: on 320 px Profile and Premium take 48 px,
+   the other five 44. */
+@media (max-width: 599.98px), (max-height: 500px) {
   .lobby-online .lobby-navbar { gap: 8px; padding: 6px 10px; }
   .lobby-online .navbar-btn { padding: 4px 12px; }
   .lobby-bar-end { gap: 8px; }
   .lobby-online .sp-pill { padding-inline: 6px; }
   /* Only the picture: the name is on the profile. A mark on it says that there is no connection. */
   .lobby-online .lobby-me { position: relative; flex: none; padding: 0; }
-  .lobby-me-text { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .lobby-me-text, .lobby-bar-word { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
   .lobby-online:not([data-connection='connected']) .lobby-me::after { content: ''; position: absolute; right: -3px; bottom: -3px; width: 12px; height: 12px; background: var(--red); border: 2px solid var(--bg2); }
+  :is(.lobby-tab, #btn-lobby-board) > .ico { display: block; }
+  .lobby-tab-long { display: none; }
+  .lobby-tab-short { display: inline; }
+  .lobby-online .lobby-tabs .lobby-tab {
+    display: flex; flex: 1 1 0; flex-direction: column; align-items: center; justify-content: center; gap: 3px; min-width: max-content; padding: 2px 1px;
+    font-size: 12px; line-height: 1.2; background: none; border: 0; border-radius: 0; box-shadow: none;
+  }
+  .lobby-online .lobby-tabs .lobby-tab[aria-selected='true'] { background: var(--panel); box-shadow: inset 0 3px 0 var(--neon-green); }
+  /* A mark on the way to a friend request or a message that waits: a phone has no chat dock with its count. */
+  .lobby-online .lobby-tab { position: relative; }
+  .lobby-online:has(.friends-panel.is-waiting) :is(#lobby-tab-people, #lobby-tab-friends):not([aria-selected='true'])::after {
+    content: ''; content: '' / ' (new)'; position: absolute; top: 6px; right: max(6px, calc(50% - 20px)); width: 8px; height: 8px; background: var(--neon-pink);
+  }
+  [data-layout='narrow']:not([data-tab='play']) .lobby-banner { display: none; }
+  .lobby-search-line { padding: 8px 12px; }
+  .lobby-search-title { flex-wrap: nowrap; }
+  .lobby-search-elapsed { flex: none; }
+  .lobby-pages { --pad: 10px; background: none; border: 0; }
+  .lobby-side .lobby-panel { border-width: 0; box-shadow: none; }
+}
+
+/* Upright: the tabs at the foot of the screen, where the thumb is. */
+@media (max-width: 599.98px) {
   [data-layout='narrow'] .lobby-logo { width: 80px; height: 80px; }
   .lobby-news { --dot: 16px; }
   .lobby-news-title { font-size: 12px; }
   .lobby-news-text { font-size: 13px; }
-  .lobby-search-line { padding: 8px 12px; }
-  .lobby-search-buttons { flex: 1 1 auto; }
-  .lobby-search-buttons button { flex: 1 1 auto; }
+  [data-tab='play'] .lobby-search-buttons, .lobby-search-buttons button { flex: 1 1 auto; }
   [data-layout='narrow'] .lobby-columns { grid-template: 'pages' minmax(0, 1fr) 'tabs' auto / minmax(0, 1fr); padding: 0; }
   [data-layout='narrow'][data-tab='people'] .lobby-columns { grid-template: 'switch' auto 'side' minmax(0, 1fr) 'tabs' auto / minmax(0, 1fr); }
-  .lobby-pages { --pad: 10px; background: none; border: 0; }
-  .lobby-side .lobby-panel { border-width: 0; box-shadow: none; }
   /* 20 px under the tabs for the version in the corner (style.css #app-version). */
   .lobby-tabs { gap: 0; padding-bottom: 20px; background: var(--bg2); border-top: 2px solid var(--border); }
-  .lobby-online .lobby-tabs .lobby-tab { flex-basis: 0; min-height: 50px; padding: 4px 2px; font-size: 13px; background: none; border: 0; border-radius: 0; box-shadow: none; }
-  .lobby-tab-long { display: none; }
-  .lobby-tab-short { display: inline; }
-  .lobby-online .lobby-tabs .lobby-tab[aria-selected='true'] { box-shadow: inset 0 3px 0 var(--neon-green); }
+  .lobby-online .lobby-tabs .lobby-tab { min-height: 54px; }
+  .lobby-tabs .ico { width: 24px; height: 24px; }
   .lobby-switch { padding: 8px 10px 0; }
-}
-
-/* Seven tabs share a phone's width: below 380 px a seven-letter word of 13 px (53 px with its padding) no longer fits a
-   seventh of it. There the words are 12 px, the lobby's smallest, and no tab is narrower than its word: on 320 px
-   Profile and Premium take 47 px, and the other five 45. */
-@media (max-width: 379.98px) {
-  .lobby-online .lobby-tabs .lobby-tab { min-width: max-content; padding-inline: 1px; font-size: 12px; }
+  .lobby-online #btn-lobby-play { min-height: 60px; font-size: 14px; } /* what a player came for */
 }
 
 /* The narrowest phones. */
@@ -361,13 +375,12 @@
   .lobby-news { --dot: 12px; }
 }
 
-/* A phone on its side: a strip of a banner, with the title of the news and its button. */
+/* A low window has a banner only for news, and not during a search: a strip with their title and their button. */
 @media (max-height: 500px) {
   .lobby-online .lobby-navbar { padding-block: 2px; }
+  .lobby-banner:has(> .lobby-banner-inner > .lobby-news[hidden], ~ .lobby-search > .lobby-search-line) { display: none; }
   [data-low='true'] .lobby-banner-inner { grid-template-columns: auto minmax(0, 1fr); gap: 12px; min-height: 56px; padding-block: 2px; }
   [data-low='true'] .lobby-logo { grid-column: 1; width: 52px; height: 52px; }
-  [data-low='true'] .lobby-logo:has(+ [hidden]) { grid-column: 1 / -1; justify-self: center; }
-  .lobby-online .lobby-cup { display: none; }
   .lobby-news { grid-column: 2; justify-self: end; width: auto; }
   .lobby-news-text { display: none; }
   [data-low='true'] .lobby-news-item { flex-direction: row; align-items: center; gap: 14px; padding: 2px calc(var(--dots, 0) * var(--dot) + 14px) 2px 12px; }
@@ -375,7 +388,28 @@
   .lobby-news-row { flex: none; margin: 0; padding: 0; }
   .lobby-search-text p:not(.is-bad) { display: none; }
   .lobby-search-line { padding-block: 4px; }
-  .lobby-columns { padding-block: 8px; }
+}
+
+/* A phone on its side: the tabs are in the bar (LobbyScreen), so the page has all the height under it. The ways to
+   play stand beside each other, each with its button and what went wrong with it right under its name, where a
+   browser's bars leave them in sight; and so do People's three parts and the one that is open. */
+@media (min-width: 600px) and (max-height: 500px) {
+  .lobby-navbar > .lobby-tabs { flex: 1; gap: 0; min-width: 0; }
+  .lobby-online .lobby-tabs .lobby-tab { min-height: 44px; }
+  /* 20 px at the foot for the version, as upright. */
+  [data-layout='narrow'] .lobby-columns { grid-template: 'pages' minmax(0, 1fr) / minmax(0, 1fr); padding: 0 0 20px; background: linear-gradient(to top, var(--bg2) 20px, var(--border) 0 22px, transparent 0); }
+  [data-layout='narrow'][data-tab='people'] .lobby-columns { grid-template: 'switch side' minmax(0, 1fr) / 110px minmax(0, 1fr); gap: 10px; padding: 10px 10px 30px; }
+  .lobby-switch { flex-direction: column; }
+  .lobby-online .lobby-switch .lobby-tab { flex: none; border-bottom: 2px solid #000; }
+  .lobby-online .lobby-switch .lobby-tab[aria-selected='true'] { box-shadow: inset 4px 0 0 var(--neon-green); }
+  .lobby-card { display: grid; grid-template-columns: 72px minmax(0, 1fr); align-content: start; gap: 8px 12px; min-height: 0; padding: 12px; }
+  .lobby-card-title { order: -2; grid-column: 1 / -1; margin: -12px -12px 0; }
+  .lobby-card > :is(.lobby-card-button, .lobby-card-button ~ *) { order: -1; }
+  .lobby-online .lobby-card-button { margin-top: 2px; }
+  .lobby-card-art { align-items: flex-start; min-height: 0; }
+  .lobby-card-art .portrait + .portrait { display: none; }
+  .lobby-card > :is(.lobby-card-art:has(.ranked-card), .ranked-note, .lobby-card-button, .lobby-card-button ~ *) { grid-column: 1 / -1; }
+  .lobby-tile { align-content: flex-start; }
 }
 
 /* Touch screens: the size of a fingertip. */

@@ -20,17 +20,17 @@ let server: FakeServer;
 let route: Route;
 let docks: ChatDock[] = [];
 
-/** A window this wide, as the dock's media queries see it. */
-function fakeWidth(width: number) {
+/** A window of this size, as the dock's media queries see it: each is a widest width, or a greatest height. */
+function fakeWindow(width: number, height = 900) {
   const listeners = new Set<() => void>();
   return {
     matchMedia: (query: string) => ({
-      get matches() { return Number(/max-width: ([\d.]+)px/.exec(query)?.[1] ?? Infinity) >= width; },
+      get matches() { return [...query.matchAll(/max-(width|height): ([\d.]+)px/g)].some(([, side, px]) => (side === 'width' ? width : height) <= Number(px)); },
       addEventListener: (_type: string, fn: () => void) => { listeners.add(fn); },
       removeEventListener: (_type: string, fn: () => void) => { listeners.delete(fn); },
     }),
-    resize(next: number) {
-      width = next;
+    resize(...size: [width: number, height?: number]) {
+      [width, height = 900] = size;
       for (const fn of [...listeners]) fn();
     },
   };
@@ -42,7 +42,7 @@ async function docked(width = 1440) {
   player(server, 'bob', 'Bob');
   befriend(server, 'ann', 'bob');
   const online = fakeOnline();
-  const view = fakeWidth(width);
+  const view = fakeWindow(width);
   const mm = new FakeMatchmaker();
   const dock = mountChatDock({ ...ann.ctx, mm }, { currentRoute: () => route, matchMedia: view.matchMedia as never, subscribeOnline: online.subscribe });
   docks.push(dock);
@@ -100,13 +100,15 @@ describe('where it is', () => {
     expect(seen('#chat-dock-unread')).toBe('2');
   });
 
-  it('not on a phone, whose lobby has the threads in People', async () => {
+  it('not on a phone, upright or on its side, whose lobby has the threads in People', async () => {
     const { ann, view } = await docked(390);
     expect(document.querySelector<HTMLElement>('#chat-dock')!.hidden).toBe(true);
     expect(ann.listening('dm/ann/bob/h')).toBe(0);
     view.resize(800);
     await settle();
     expect([document.querySelector<HTMLElement>('#chat-dock')!.hidden, ann.listening('dm/ann/bob/h')]).toEqual([false, 1]);
+    view.resize(844, 390);
+    expect([document.querySelector<HTMLElement>('#chat-dock')!.hidden, ann.listening('dm/ann/bob/h')]).toEqual([true, 0]);
   });
 });
 

@@ -42,7 +42,7 @@ const SIZES = {
   'smallest-app': { width: 960, height: 572, columns: ['play', 'chat'] },
   tablet: { width: 768, height: 1024, columns: ['play'] },
   phone: { width: 390, height: 844, columns: ['play'] },
-  'phone-sideways': { width: 844, height: 390, columns: ['play', 'chat'] },
+  'phone-sideways': { width: 844, height: 390, columns: ['play'] },
   'small-phone': { width: 320, height: 568, columns: ['play'] },
 } as const satisfies Record<string, Size>;
 type SizeName = keyof typeof SIZES;
@@ -195,7 +195,8 @@ async function smallLetters(page: Page): Promise<string[]> {
 
 /**
  * The banner: the logo in the middle of a wide window, the piece of news on screen inside its plate, and
- * the cup's clock on the other side of the logo, where there is room for it.
+ * the cup's clock on the other side of the logo, where there is room for it. A phone on its side has a
+ * banner only for news, and none during a search.
  */
 async function checkBanner(page: Page, news: boolean, cup: boolean): Promise<void> {
   const seen = await page.evaluate(() => {
@@ -203,11 +204,15 @@ async function checkBanner(page: Page, news: boolean, cup: boolean): Promise<voi
       const r = document.querySelector(selector)?.getBoundingClientRect();
       return r && r.width > 0 ? { left: r.left, right: r.right, top: r.top, bottom: r.bottom } : null;
     };
-    return { banner: box('#lobby-banner'), logo: box('.lobby-logo'), clock: box('#btn-banner-cup'), plate: box('#lobby-news'), title: box('.lobby-news-item.is-on .lobby-news-title'), button: box('.lobby-news-item.is-on button'), dots: box('#btn-lobby-news-next'), layout: document.getElementById('lobby-screen')!.dataset.layout, width: innerWidth, height: innerHeight };
+    return { banner: box('#lobby-banner'), logo: box('.lobby-logo'), clock: box('#btn-banner-cup'), plate: box('#lobby-news'), title: box('.lobby-news-item.is-on .lobby-news-title'), button: box('.lobby-news-item.is-on button'), dots: box('#btn-lobby-news-next'), layout: document.getElementById('lobby-screen')!.dataset.layout, line: document.querySelector('.lobby-search-line') !== null, width: innerWidth, height: innerHeight };
   });
   const { banner, logo, clock, plate, title, button, dots } = seen;
+  if (seen.height <= 500 && (!news || seen.line)) {
+    expect(banner, 'the banner of a phone on its side').toBeNull();
+    return;
+  }
   if (!banner || !logo) throw new Error('there is no banner');
-  const hasRoom = seen.layout !== 'narrow' && seen.height > 500;
+  const hasRoom = seen.layout !== 'narrow';
   if (!plate || hasRoom) expect(Math.abs((logo.left + logo.right) / 2 - seen.width / 2), 'the logo in the middle').toBeLessThan(2);
   expect([plate !== null, clock !== null]).toEqual([news, cup && hasRoom]);
   if (clock) expect(clock.right <= logo.left, 'the clock beside the logo').toBe(true);

@@ -314,13 +314,13 @@ describe.skipIf(!suiteEnabled(PROJECT, 'production'))(`reconnecting in real brow
       expect(await shown(page, '#match-ios-note')).toBe(false); // read once on this device
 
       // The turn window's notice where it stands, beside the auto-pass switch. In a match it comes
-      // after 2:15 in one turn, so here it is the item itself, told that the window is ending.
+      // once the game has waited 2:15 for one player, so here it is the item itself, told that the window is ending.
       await pageModule(page, new URL(url).pathname, 'src/ui/match/TurnWindowNotice.ts', `(() => {
         const item = m.mountTurnWindowNotice({ session: { limits: { windowMs: 180000 } }, resilience: { view: () => ({ turn: { mine: true, byWindow: true } }) } });
         document.querySelector('.match-chrome-top').append(item.el);
         item.update();
       })()`);
-      expect(await text(page, '.match-chrome-top .match-window-notice:not([hidden])')).toBe("You've had the turn for almost 3 minutes.");
+      expect(await text(page, '.match-chrome-top .match-window-notice:not([hidden])')).toBe("The game has waited for you for almost 3 minutes.");
       await shots(page, 'turn-window-notice');
       assertConsole([...alice.captures, ...bob.captures]);
     }));

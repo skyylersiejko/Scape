@@ -5,8 +5,10 @@
 // what goes on and what the player can do now, with the buttons for it; at the right the stack, while cards are on
 // it, as a pile. At the foot the player's WP over the hand; at its left the player's deck and yard, under Discard 3,
 // draw 1; at its right Pass Priority, by the cards the player plays, over the log.
+import { comingDamage } from '../../game/engine';
 import { finalBlowStriker, owedChoice } from '../../game/pending';
-import { isBeing, landless } from '../../game/rules';
+import { canAttack, isBeing, landless } from '../../game/rules';
+import { byFinger } from '../../ui/dom';
 import { esc } from '../../ui/escape';
 import { ritualAttrs } from '../../ui/ritualTips';
 import { icon } from '../../ui/icons';
@@ -14,7 +16,7 @@ import type { CardInstance, PlayerGameState } from '../../types';
 import { passButton, stackColumn } from './popups';
 import { fan, lies, upright } from './cards';
 import { discardThreeButton, ground, groundUrl, piles, stopButton, willowThinks, wpLook, type View } from './view';
-import { FINAL_BLOW_LINE, PHASES, hasPassed, logHtml, ownedCard, phaseOf } from './words';
+import { PHASES, finalBlowLine, logHtml, phaseOf, stackLine, theirFinalBlowLine } from './words';
 
 /** How much of the log is there: its last line is in view, the ones before it when it is opened. */
 const LOG_LINES = 30;
@@ -120,23 +122,24 @@ export function wideBoard(v: View): string {
       </div>`;
 }
 
-/** The line between the two sides: what goes on, or what the player can do now. */
-function whatNow(v: View): string {
+/** What the player does to a card, on a tablet too. */
+const press = (): string => (byFinger() ? 'Tap' : 'Click');
+
+/** The line between the two sides: what goes on, or what the player can do now. A phone's board has it too. */
+export function whatNow(v: View): string {
   const { gs, seat, table, ps, myTurn, myPriority, them, forming } = v;
   const line = (text: string, attrs = ''): string => `<span class="center-phase-desc"${attrs}>${text}</span>`;
   if (table.over) return line('');
   const striker = finalBlowStriker(gs);
-  if (striker !== null && striker !== seat.uid) return line(`${them} is at 0 WP: final blow?`, ' id="final-blow-info"');
+  if (striker !== null && striker !== seat.uid) return line(esc(theirFinalBlowLine(gs, seat)), ' id="final-blow-info"');
   const owed = owedChoice(gs);
   if (owed && owed.uid !== seat.uid) return line(owed.kind === 'recycle' ? `${them} looks at your hand and chooses a card of it.` : `${them} discards a card.`);
   if (willowThinks(gs, seat)) return `<span class="center-phase-desc willow-thinking">${them} is thinking…</span>`;
   const top = gs.stack.at(-1);
   if (top) {
-    if (striker !== null && myPriority) return line(FINAL_BLOW_LINE, ' id="final-blow-stack-line"');
-    if (table.cancelling && myPriority) return line('Click the card on the stack that your Cancel takes. Escape: not now.');
-    const card = esc(ownedCard(seat, top.playerId, top.cardDefId));
-    if (!myPriority) return line(hasPassed(gs, seat.uid) ? `You passed. If ${them} passes too, the stack resolves.` : `${them} may answer ${card}.`);
-    return line(hasPassed(gs, v.opp.uid) ? `${them} passed. If you pass too, the stack resolves.` : `Answer ${card}, or pass.`);
+    if (striker !== null && myPriority) return line(esc(finalBlowLine(gs, seat)), ' id="final-blow-stack-line"');
+    if (table.cancelling && myPriority) return line(`${press()} the card on the stack that your Cancel takes. ${byFinger() ? 'Tap your Cancel again' : 'Escape'}: not now.`);
+    return line(esc(stackLine(gs, seat)));
   }
   if (gs.phase === 'combat') return line(fightLine(v));
   if (!myTurn) {
@@ -146,40 +149,54 @@ function whatNow(v: View): string {
       : gs.phase === 'draw' ? 'Each player draws a card.'
       : gs.phase === 'end' ? `${them}'s turn ends.` : `${them} plays cards.`);
   }
-  if (!myPriority) return line(`${them} has priority.`);
+  if (!myPriority) return line(gs.phase === 'draw' ? 'Each player draws a card.' : `${them} may answer before ${gs.phase === 'end' ? 'your turn ends' : 'the next step'}.`);
   if (table.needsLandscape()) return line('You have no landscape in play: you lose the game when your turn ends.');
-  if (forming.length > 0) return formsLine(forming, table.can('ritualDraw'));
+  if (forming.length > 0) return formsLine(v);
   return line(gs.phase === 'replenish' ? 'Your cards stand up again.'
     : gs.phase === 'draw' ? 'Each player draws a card.'
     : gs.phase === 'end' ? 'Your turn ends.' : 'Play cards, summon beings.');
 }
 
 /**
- * The rituals the player's cards can form, at the start of the line: the ritual mark and how many are ready (or the
- * offer to draw a card for both), in gold, then each one's name as a tag of its own, all of them. The words between
- * the tags are hidden: read out, the line is one sentence.
+ * The rituals that the cards in the player's ritual zone have begun, at the start of the line: the ritual mark and how
+ * many (or the offer to draw a card for both), in gold, then each one's name as a tag of its own, all of them. The words
+ * between the tags are hidden: read out, the line is one sentence. How far each has come stands under the wide board's
+ * ritual zone (view.ts, onTheWay); the others say it here.
  */
-function formsLine(forming: readonly string[], draw: boolean): string {
+function formsLine({ forming, table }: View): string {
   const n = forming.length;
   const sep = (words: string): string => `<span class="forms-sep">${words}</span>`;
-  const lead = draw ? 'Draw a card for both, or go on' : `<b>${n}</b> ritual${n === 1 ? '' : 's'} ready`;
-  const tags = forming.map((name, i) => `<span class="forms-tag"${ritualAttrs(name)} tabindex="0">${esc(name)}</span>${sep(i === n - 1 ? '.' : ', ')}`).join('');
+  const more = (words: string): string => `<span class="forms-more">${words}</span>`; // the smallest phones have no room for it
+  const lead = table.can('ritualDraw') ? `Draw a card for both${more(', or go on')}` : `<b>${n}</b>${more(` ritual${n === 1 ? '' : 's'} begun`)}`;
+  const tags = forming.map(({ name, have, of }, i) =>
+    `<span class="forms-tag"${ritualAttrs(name)} tabindex="0">${esc(name)}</span>${table.wide ? '' : ` ${have}/${of}`}${sep(i === n - 1 ? '.' : ', ')}`).join('');
   return `<span class="center-phase-desc forms-line"><span class="forms-lead">${icon('ritual')}${lead}</span>${sep(': ')}${tags}</span>`;
 }
 
 function fightLine(v: View): string {
-  const { gs, myTurn, them } = v;
+  const { gs, myTurn, myPriority, them } = v;
   switch (gs.combatStep) {
-    case 'attackers': return myTurn ? 'Click the beings that attack.' : `${them} picks the attackers.`;
-    case 'blocks': return myTurn ? `${them} picks the blockers.` : 'Click your being, then the attacker it blocks.';
-    case 'pre-damage': return 'Last answers before the damage.';
-    case 'pre': return preLine(v);
-    default: return myTurn ? 'Your beings can attack now.' : `${them} goes into combat.`;
+    case 'attackers': return myTurn ? `${press()} the beings that attack.` : `${them} picks the attackers.`;
+    case 'blocks': return myTurn ? `${them} picks the blockers.` : `${press()} your being, then the attacker it blocks.`;
+    case 'attacked': return myPriority ? 'The attackers are chosen: answer now, or pass.' : myTurn ? `${them} may answer the attack.` : `${them} attacks.`;
+    case 'pre-damage': return damageLine(v);
+    case 'after': return myPriority ? 'The damage is dealt: answer now, or pass.' : `The damage is dealt. ${them} may answer.`;
+    default: return preLine(v);
   }
 }
 
-/** Before the attackers: the turn player first, then the other may cast a spell (actions/priority.ts). */
-function preLine({ myTurn, myPriority, them }: View): string {
-  if (myTurn) return myPriority ? 'Your beings can attack now.' : `${them} may answer before your attack.`;
-  return myPriority ? `${them} goes into combat: answer now, or pass.` : `${them} goes into combat.`;
+/** Before the damage: what comes, and who may still answer. */
+function damageLine({ gs, myTurn, myPriority, them }: View): string {
+  const damage = comingDamage(gs);
+  const coming = damage === 0 ? 'Before the damage' : `${damage} damage is coming to ${myTurn ? them : 'you'}`;
+  if (gs.pendingDamageChoice) return myTurn ? 'Choose how the damage counts.' : `${them} chooses how the damage counts.`;
+  return myPriority ? `${coming}: answer now, or pass.` : `${coming}. ${them} may answer.`;
+}
+
+/** Before the attackers: the turn player first, then the other may cast a spell (actions/priority.ts). With nobody left to attack, the combat ends with it. */
+function preLine({ ps, myTurn, myPriority, them }: View): string {
+  if (!myTurn) return myPriority ? `${them} goes into combat: answer now, or pass.` : `${them} goes into combat.`;
+  const ready = ps.battlefield.some(canAttack);
+  if (myPriority) return ready ? 'Your beings can attack now.' : 'None of your beings can attack: pass to go on.';
+  return `${them} may answer before ${ready ? 'your attack' : 'the next step'}.`;
 }

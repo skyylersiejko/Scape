@@ -18,7 +18,7 @@ export class ProfileScreen implements AppScreen {
       el('main', { class: 'page-card pf-page', attrs: { 'aria-labelledby': 'pf-name' } },
         this.card.el,
         el('button', {
-          class: 'btn-flat pf-back',
+          class: 'btn-flat page-back pf-back',
           attrs: { id: 'btn-profile-back', type: 'button' },
           on: { click: () => ctx.navigate({ name: 'lobby' }, { replace: true }) },
         }, 'Back to Lobby')));

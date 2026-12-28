@@ -110,7 +110,7 @@ export function cardHtml(card: CardInstance, look: CardLook = {}): string {
 
 /**
  * What the mouse can do with a card of the player `ps` beyond a click, for its tooltip on the wide
- * board. (The phone's board says it in small print beside the cards, a finger has the action sheet.)
+ * board. (The small board says it in small print beside the cards, a finger has the action sheet.)
  */
 export function mouseHint(card: CardInstance, ps: PlayerGameState): string {
   const isIn = (zone: readonly CardInstance[]) => zone.some(c => c.id === card.id);

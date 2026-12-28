@@ -3,12 +3,15 @@
 // module is what it does: one tab is open, the arrow keys, Home and End move along them, and only
 // the open one is in the Tab order, as a tab list has it.
 import { el } from './dom';
+import { iconEl, type IconName } from './icons';
 
 export interface TabItem<T extends string> {
   readonly id: T;
   readonly label: string;
   /** What the tab says instead where there is little room (lobby.css says where). */
   readonly short?: string;
+  /** Its picture, for where the word is small (lobby.css: a phone). */
+  readonly icon?: IconName;
   /** The id of the element the tab shows; none when it shows several. */
   readonly controls?: string;
 }
@@ -31,7 +34,7 @@ export class TabBar<T extends string> {
 
   constructor(private readonly options: TabBarOptions<T>) {
     this.selected = options.selected;
-    for (const { id, label, short, controls } of options.tabs) {
+    for (const { id, label, short, icon, controls } of options.tabs) {
       this.buttons.set(id, el('button', {
         class: 'lobby-tab',
         attrs: { type: 'button', role: 'tab', id: `lobby-tab-${id}`, 'aria-controls': controls, 'data-tab': id },
@@ -39,7 +42,7 @@ export class TabBar<T extends string> {
           click: () => this.choose(id),
           keydown: (e) => this.key(e, id),
         },
-      }, short === undefined ? label : [el('span', { class: 'lobby-tab-long' }, label), el('span', { class: 'lobby-tab-short' }, short)]));
+      }, icon && iconEl(icon), short === undefined ? label : [el('span', { class: 'lobby-tab-long' }, label), el('span', { class: 'lobby-tab-short' }, short)]));
     }
     this.el = el('div', { class: options.class, attrs: { role: 'tablist', 'aria-label': options.label } }, [...this.buttons.values()]);
     this.show(options.tabs.map(({ id }) => id));

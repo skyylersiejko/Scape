@@ -8,7 +8,7 @@ import { saveFailureArtifacts } from '../lib/artifacts.ts';
 import { launchChrome, newE2EContext, type E2EContext, type E2EPage } from '../lib/browser.ts';
 import { assertNoUnexpectedConsole, formatEntry, type ConsoleCapture } from '../lib/console.ts';
 import { clickVisible } from '../lib/input.ts';
-import { atRest, projectFromEnv } from '../mp/harness.ts';
+import { atRest, passWhereAsked, projectFromEnv } from '../mp/harness.ts';
 
 /**
  * The online lobby and match wired into the app: two real browsers, the
@@ -381,14 +381,17 @@ describe.skipIf(!ENABLED)(`lobby to match in two browsers (${PROJECT}, productio
       expect([await rest(`matches/${mid}/setup/c/${alice.uid}/k`), await rest(`matches/${mid}/setup/c/${bob.uid}/k`)]).toEqual([EMBER, null]);
       expect(await bothBacks()).toEqual([[[EMBER], [null]], [[null], [EMBER]]]);
 
-      // The turn player ends the turn; the other browser sees it and has its own.
+      // The turn player ends the turn; the other browser sees it, lets the end step and the draw go by, and has its own.
       await clearTurnPopup(firstPage);
       await press(firstPage, '#btn-end-turn');
-      const [nextA, nextB] = await until('both at play1 of the second turn', both,
+      const [nextA, nextB] = await until('both at play1 of the second turn', async () => {
+        await passWhereAsked(a.page, b.page);
+        return both();
+      },
         ([x, y]) => x.turn === second && y.turn === second && x.phase === 'play1' && y.phase === 'play1' && x.seq === y.seq,
         30_000);
       expect(nextA.seq).toBe(nextB.seq);
-      expect(await moves(mid)).toEqual([[first, 'endTurn']]);
+      expect(await moves(mid)).toEqual([[first, 'endTurn'], [second, 'passPriority'], [second, 'passPriority'], [first, 'passPriority']]);
       expect(await turnLabel(secondPage)).toBe('yours');
       expect(await turnLabel(firstPage)).toBe('theirs');
 

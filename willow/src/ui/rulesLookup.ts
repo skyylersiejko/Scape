@@ -5,8 +5,8 @@
 import rulebook from '../../../src/rulebook.json';
 import type { ActionType } from '../game/actions/types';
 import { ANCIENTS, CARD_DEFS, buildStandardDeck } from '../game/constants';
-import { RITUAL_RECIPES, TWO_FOR_A_CARD, findStackRitual, formableRituals, getPlayerState, readyRitual, type RitualRequirement } from '../game/engine';
-import type { CardInstance, CardType, GameState, SpellType } from '../types';
+import { RITUAL_RECIPES, TWO_FOR_A_CARD, findStackRitual, foreseenPlays, formableRituals, getPlayerState, readyRitual, type RitualRequirement } from '../game/engine';
+import type { CardInstance, CardType, GameState, SpellType, StackPlay } from '../types';
 import type { IconName } from './icons';
 
 /** A section of the rule book, by its key: START_OF_GAME, CASTING, … */
@@ -31,7 +31,7 @@ export interface Entry {
   readonly kind: EntryKind;
   /** A ritual's or a card's name. A rule has none. */
   readonly title: string;
-  /** What it is, over it: "Stack ritual · whenever a stack exists", "Rule · casting", "Card · spell · costs 1 WP". */
+  /** What it is, over it: "Stack ritual · on either player's turn", "Rule · casting", "Card · spell · costs 1 WP". */
   readonly meta: string;
   /** The rule book's line, word for word; for a card, its text. */
   readonly text: string;
@@ -62,8 +62,11 @@ export function recipeCard({ defId, spellType, cardType, isFlyer, exactPower }: 
 const of = (kind: CardType | SpellType): RecipeCard => recipeCard(kind in SPELL_ICON ? { spellType: kind } : { cardType: kind });
 
 const ACTION = 'Action ritual · on your turn';
-const STACK = 'Stack ritual · whenever a stack exists';
+/** What a stack ritual is. Its tooltip also says that it comes after the stack (ritualTips.ts). */
+export const STACK_RITUAL = "Stack ritual · on either player's turn";
 const PLAYER = 'Player ritual';
+/** A being that the other player must have in play. The player puts none in. */
+const THEIR_BEING: RecipeCard = { icon: KIND_ICON.being, words: 'Their being', named: true };
 
 /** The rule book's line of each ritual that the engine has the cards of (RITUAL_RECIPES), by its name. */
 export const RECIPE_LINES: Readonly<Record<string, Line>> = {
@@ -87,8 +90,8 @@ export const RECIPE_LINES: Readonly<Record<string, Line>> = {
  */
 export const OTHER_RITUALS: ReadonlyArray<{ readonly name: string; readonly meta: string; readonly line: Line; readonly recipe?: Recipe; readonly action?: ActionType }> = [
   { name: 'Sac Ancient + 2 Lands', meta: ACTION, line: ['ACTION_RITUALS', 2], recipe: [of('ancient'), of('landscape'), of('landscape')], action: 'sacAncientAndLandscapes' },
-  { name: 'Three of a Name', meta: ACTION, line: ['ACTION_RITUALS', 3], recipe: [of('being'), of('being'), of('being'), of('ignite'), 'or', of('spike')] },
-  { name: TWO_FOR_A_CARD, meta: 'Ritual · any time', line: ['GENERAL', 7], recipe: [of('landscape'), of('landscape'), 'or', of('being'), of('being')] },
+  { name: 'Three of a Name', meta: ACTION, line: ['ACTION_RITUALS', 3], recipe: [THEIR_BEING, THEIR_BEING, THEIR_BEING, of('ignite'), 'or', of('spike')] },
+  { name: TWO_FOR_A_CARD, meta: "Ritual · on either player's turn", line: ['GENERAL', 7], recipe: [of('landscape'), of('landscape'), 'or', of('being'), of('being')] },
   { name: 'Cultivate', meta: PLAYER, line: ['PLAYER_RITUALS', 0], action: 'cultivate' },
   { name: 'Study', meta: PLAYER, line: ['PLAYER_RITUALS', 1], action: 'study' },
   { name: 'Evolve', meta: PLAYER, line: ['PLAYER_RITUALS', 2], action: 'evolve' },
@@ -112,7 +115,7 @@ function entry(kind: EntryKind, title: string, meta: string, text: string, recip
 const place = ([section, index]: Line): number => RITUAL_ORDER.indexOf(section) * 100 + index;
 
 const RITUALS: readonly Entry[] = [
-  ...RITUAL_RECIPES.map(({ name, where, cards }) => ({ name, meta: where === 'stack' ? STACK : ACTION, line: RECIPE_LINES[name], recipe: cards.map(recipeCard) })),
+  ...RITUAL_RECIPES.map(({ name, where, cards }) => ({ name, meta: where === 'stack' ? STACK_RITUAL : ACTION, line: RECIPE_LINES[name], recipe: cards.map(recipeCard) })),
   ...OTHER_RITUALS.map(({ name, meta, line, recipe = [] }) => ({ name, meta, line, recipe })),
 ]
   .sort((a, b) => place(a.line) - place(b.line))
@@ -171,6 +174,16 @@ export interface Now {
 /** Two permanents of one name among `cards`. */
 const pairIn = (cards: readonly CardInstance[]): boolean => cards.some((c, i) => cards.findIndex(d => d.defId === c.defId) !== i);
 
+/** The plays of the stack with `card` of `uid` cast over it at `target`, as they come out when nothing more is cast. */
+function playsWith(gs: GameState, uid: string, card: CardInstance, target: string | undefined): StackPlay[] {
+  const play = { id: 'next', playerId: uid, paid: 0, ...(target !== undefined && { target }) };
+  return foreseenPlays({
+    ...gs,
+    stack: [...gs.stack, { ...play, cardInstanceId: card.id, cardDefId: card.defId }],
+    stackHistoryPlays: [...gs.stackHistoryPlays, { ...play, defId: card.defId }],
+  });
+}
+
 /** The names of the rituals that the player can form now: with the cards they have and the moves the rules let them make. */
 export function formable({ gs, uid, can, plays }: Now): Set<string> {
   const names = new Set<string>();
@@ -185,13 +198,17 @@ export function formable({ gs, uid, can, plays }: Now): Set<string> {
   // The cards in the zone make it up, and it waits for Form.
   const ready = can('ritualForm') ? readyRitual(gs, uid) : undefined;
   if (ready) names.add(ready.name);
-  // A card that the player can play now completes one on the stack, the one that happens when it resolves.
+  // A card that the player can play now completes one on the stack, the one that happens when it has resolved.
   if (gs.stack.length > 0) {
-    const history = gs.stackHistoryPlays;
     for (const id of plays()) {
       const card = ps.hand.find(c => c.id === id);
-      const done = card ? findStackRitual([...history, { defId: card.defId, playerId: uid }]) : null;
-      if (done && done.at === history.length) names.add(done.name);
+      if (!card) continue;
+      // What a Cancel takes can break a ritual, so it counts at each card that it can be aimed at.
+      const aims = CARD_DEFS[card.defId]?.spellType === 'cancel' ? gs.stack.map(e => e.id) : [undefined];
+      for (const target of aims) {
+        const done = findStackRitual(playsWith(gs, uid, card, target));
+        if (done?.at === gs.stackHistoryPlays.length) names.add(done.name);
+      }
     }
   }
   for (const { name, action } of OTHER_RITUALS) if (action && can(action)) names.add(name);

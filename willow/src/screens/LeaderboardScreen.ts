@@ -73,7 +73,7 @@ export class LeaderboardScreen implements AppScreen {
         el('div', { class: 'lb-table-wrap' }, this.table),
         this.foot,
         el('button', {
-          class: 'lb-back',
+          class: 'page-back',
           attrs: { id: 'btn-leaderboard-back', type: 'button' },
           on: { click: () => ctx.navigate({ name: 'lobby' }, { replace: true }) },
         }, LB_TEXT.back),

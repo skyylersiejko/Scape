@@ -10,7 +10,7 @@
 }
 .chat-dock[hidden], :is(.chat-dock, .chats-panel) [hidden] { display: none !important; }
 .chat-dock > * { pointer-events: auto; }
-@media (max-width: 599.98px) { .chat-dock { display: none !important; } }
+@media (max-width: 599.98px), (max-height: 500px) { .chat-dock { display: none !important; } }
 
 :is(.chat-dock, .chats-panel) .dock-badge {
   flex: none; min-width: 20px; padding: 1px 6px; font-size: 12px; line-height: 1.4; text-align: center;

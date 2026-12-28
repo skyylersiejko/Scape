@@ -12,7 +12,7 @@
 // The board is drawn anew at every move. The tab is no part of it: the screen keeps this element through every
 // drawing, so that a search being typed keeps its words, its caret and the keyboard.
 import '../styles/rules.css';
-import { el, say } from './dom';
+import { byFinger, el, say } from './dom';
 import { iconEl, iconUrl, type IconName } from './icons';
 import { find, formable, marked, wordsOf, type Entry, type EntryKind, type Now, type Recipe } from './rulesLookup';
 
@@ -33,7 +33,7 @@ export interface SideTab {
   readonly handle: HTMLElement;
   /** In the Rules panel's place. Its class has side-panel. */
   readonly panel: HTMLElement;
-  /** The small board's button in its top bar, where there is no room for the handle; the screen puts it there at every drawing. */
+  /** The button in the top bar of a board that has no room for the handle; the screen puts it there at every drawing. */
   readonly barButton: HTMLElement;
   readonly isOpen: boolean;
   toggle(byKeyboard: boolean): void;
@@ -47,9 +47,6 @@ export interface SideTab {
 /** Whether a key pressed on `target` is typed into it. */
 const typing = (target: EventTarget | null): boolean =>
   target instanceof Element && target.matches('input, select, textarea, [contenteditable]');
-
-/** A finger is the pointer: the keyboard that a search field brings up would cover the panel. */
-const byFinger = (): boolean => typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
 
 /** Every icon the list can show: the cards of each ritual, and the mark of one that can be formed now. */
 const listIcons = (): Set<IconName> => new Set<IconName>(['check', ...find([]).flatMap(e => e.recipe.flatMap(card => (card === 'or' ? [] : [card.icon])))]);

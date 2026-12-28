@@ -1,11 +1,11 @@
 // The board on a phone: the hint to turn a phone held upright,
 // and the zoom lock of the board routes.
 //
-// Phones play in landscape. A phone held upright (portrait, at most 600 px wide) sees "Turn your
-// phone sideways" over the board, with "Play anyway". The hint never pauses anything: the clocks
-// keep running under it, and it says so. A finished game shows its result without it. Whether it
-// shows is the stylesheet's (mobile.css), so turning the phone needs no code; "Play anyway" hides
-// it for the rest of the browser tab's session.
+// The board works both ways up, and sideways is the better one. A phone held upright (portrait, at
+// most 600 px wide) says so in one line under the bar at the top, until the player presses OK. It
+// covers nothing and pauses nothing: the clocks keep running, and it says so. A finished game shows
+// its result without it. Whether it shows is the stylesheet's (phone.css), so turning the phone
+// needs no code; OK hides it for the rest of the browser tab's session.
 //
 // Zoom: index.html lets the player zoom every page (WCAG 1.4.4). The board takes it away while it
 // is on screen, because a pinch fights the long press and the board's own gestures.
@@ -40,15 +40,11 @@ export class RotateHint {
   constructor() {
     this.el = document.createElement('div');
     this.el.className = 'rotate-hint';
-    this.el.setAttribute('role', 'dialog');
-    this.el.setAttribute('aria-labelledby', 'rotate-hint-title');
+    this.el.setAttribute('role', 'note');
     this.el.innerHTML = `
-      <div class="rotate-hint-box">
-        <div class="rotate-hint-phone" aria-hidden="true"></div>
-        <div class="rotate-hint-title" id="rotate-hint-title">Turn your phone sideways</div>
-        <p class="rotate-hint-text">The board is made for a phone on its side. The game goes on meanwhile: your clock keeps running.</p>
-        <button type="button" id="btn-rotate-anyway" class="btn-gold">Play anyway</button>
-      </div>
+      <span class="rotate-hint-phone" aria-hidden="true"></span>
+      <p>Turn your phone sideways for more room. Either way your clock keeps running.</p>
+      <button type="button" id="btn-rotate-anyway">OK</button>
     `;
     this.el.hidden = readAnyway();
     this.el.querySelector('#btn-rotate-anyway')?.addEventListener('click', () => {
@@ -57,7 +53,7 @@ export class RotateHint {
     });
   }
 
-  /** Put the hint (back) on `parent`, over the board. */
+  /** Put the hint (back) on `parent`, the board. */
   attachTo(parent: HTMLElement): void {
     if (this.el.parentElement !== parent) parent.appendChild(this.el);
   }

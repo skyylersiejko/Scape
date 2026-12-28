@@ -33,6 +33,7 @@ export const ICON_NAMES = [
   'book',
   'search',
   'crown',
+  'ranks',
   'lock',
   'timer',
   'damage',

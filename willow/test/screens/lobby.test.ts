@@ -64,8 +64,8 @@ function ways(): string[] {
   return ['#btn-lobby-play', '#btn-lobby-willow'].map((selector) => `${button(selector).textContent}${button(selector).disabled ? ' (off)' : ''}`);
 }
 
-/** Pictures in the page besides the banner's logo: what a name or a message must never make. */
-const strangePictures = () => document.querySelectorAll('img:not(.lobby-logo)').length;
+/** Pictures in the page besides the banner's logo and the tabs' icons: what a name or a message must never make. */
+const strangePictures = () => document.querySelectorAll('img:not(.lobby-logo, .ico)').length;
 
 /** Lets settled promises run their callbacks (timers are fake; microtasks are not). */
 async function flush(): Promise<void> {

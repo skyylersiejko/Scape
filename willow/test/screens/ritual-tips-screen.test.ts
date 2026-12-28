@@ -6,9 +6,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { CardInstance, GameState } from '../../src/types';
 import type { GameAction, Uid } from '../../src/game/actions/types';
-import { createInitialGameState } from '../../src/game/engine';
+import { RITUAL_RECIPES, createInitialGameState } from '../../src/game/engine';
 import { applyAction } from '../../src/game/reducer';
 import { GameScreen } from '../../src/screens/GameScreen';
+import { RITUALS } from '../../src/screens/board/popups';
 import { RITUAL_TIPS_KEY, ritualTip } from '../../src/ui/ritualTips';
 import { DESKTOP, FakeOnlineController, SEED, T, mount, windowSize, withPlayer } from '../match/local/fakes';
 
@@ -55,7 +56,9 @@ const click = async (el: ParentNode, sel: string) => {
   button!.click();
   await settle();
 };
-const hover = (el: Element) => el.dispatchEvent(new PointerEvent('pointerover', { bubbles: true, pointerType: 'mouse' }));
+/** The mouse moves onto it: at a new place each time. */
+let x = 0;
+const hover = (el: Element) => el.dispatchEvent(new PointerEvent('pointerover', { bubbles: true, pointerType: 'mouse', clientX: ++x }));
 const leave = (el: Element) => el.dispatchEvent(new PointerEvent('pointerout', { bubbles: true, pointerType: 'mouse', relatedTarget: document.body }));
 /** The tooltip's words, or null when none shows. */
 const tip = (): string | null => q(document, '#ritual-tip')?.textContent?.replace(/\s+/g, ' ').trim() ?? null;
@@ -90,33 +93,37 @@ describe('the ritual tooltips on the board', () => {
     expect(q(el, '#btn-discard-three')?.hasAttribute('title'), 'and no title besides').toBe(false);
   });
 
-  it('the Rituals window: each ritual it names is in the rule book; a stack ritual says that it comes after the stack', async () => {
+  it('the Rituals window: its buttons tell what they are; its list names every ritual as the game does, with no tooltip over it', async () => {
     const { el } = open(table(ANN, [['grow', 'cancel'], []]));
     await click(el, '#btn-rituals');
     const named = [...el.querySelectorAll<HTMLElement>('#ritual-modal-overlay [data-ritual]')];
-    expect(named.length).toBeGreaterThan(15);
-    expect(named.filter(n => ritualTip(n.dataset.ritual!) === null).map(n => n.dataset.ritual)).toEqual([]);
-    const row = named.find(n => n.dataset.ritual === 'Knowledge Draw' && n.tagName === 'DIV')!;
-    expect(row.tabIndex, 'the keyboard reaches the row too').toBe(0);
-    hover(row.querySelector('dd')!);
-    expect(tip()).toMatch(/^Knowledge Draw Stack ritual · whenever a stack exists .*It happens after every card of the stack has resolved\.$/);
+    expect(named.map(n => n.id), 'only the buttons').toEqual(RITUALS.map(r => r.id));
     const study = named.find(n => n.id === 'btn-ritual-study')!;
     hover(study);
     expect(tip()).toMatch(/^Study /);
     expect(tip()).not.toContain('after every card of the stack');
+    leave(study);
+
+    const rows = [...el.querySelectorAll('.rules-group .is-ritual dt')].map(dt => dt.textContent!);
+    expect(rows.filter(name => ritualTip(name) === null), 'each is in the rule book by that name').toEqual([]);
+    const ofStack = RITUAL_RECIPES.filter(r => r.where === 'stack').map(r => r.name);
+    expect(rows.slice(0, ofStack.length), 'the stack rituals in the order in which the game looks for them').toEqual(ofStack);
+    const shown = `${rows.join('\n')}\n${[...el.querySelectorAll('.rules-group h3')].map(h => h.textContent).join('\n')}`;
+    expect(RITUAL_RECIPES.map(r => r.name).filter(name => !shown.includes(name)), 'none is missing').toEqual([]);
+    hover(el.querySelector('.rules-group .is-ritual dd')!);
+    expect(tip()).toBeNull();
   });
 
   it("the stack's window names the ritual that came after the stack", async () => {
-    // Bo's Grow; Ann's Cancel on it; Bo's Cancel on Ann's Cancel: the Grow resolves, then the ritual.
-    const t = open(table(BO, [['cancel'], ['grow', 'cancel']]));
-    const entry = (cardId: string) => t.ctl.state.stack.find(e => e.cardInstanceId === cardId)!.id;
+    // Bo's Grow; Ann's Cancel at it: the Cancel counters the Grow, then the ritual that the two make.
+    const t = open(table(BO, [['cancel'], ['grow']]));
     await t.arrive(BO, { t: 'playCard', cardId: 'c9201' });
-    await t.arrive(ANN, { t: 'playCard', cardId: 'c9101', target: entry('c9201') });
-    await t.arrive(BO, { t: 'playCard', cardId: 'c9202', target: entry('c9101') });
+    await t.arrive(BO, { t: 'passPriority' });
+    await t.arrive(ANN, { t: 'playCard', cardId: 'c9101', target: t.ctl.state.stack[0].id });
     await t.arrive(ANN, { t: 'passPriority' });
     await t.arrive(BO, { t: 'passPriority' });
     const then = [...t.el.querySelectorAll<HTMLElement>('.told-then-list li[data-ritual]')];
-    expect(then.length, 'the ritual under "Then:"').toBe(1);
+    expect(then.map(li => li.dataset.ritual), 'the ritual under "Then:"').toEqual(['Knowledge Draw']);
     expect(ritualTip(then[0].dataset.ritual!)).not.toBeNull();
     hover(then[0]);
     expect(tip()).toContain(ritualTip(then[0].dataset.ritual!)!.title);

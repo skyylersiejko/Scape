@@ -1,12 +1,12 @@
 // @vitest-environment happy-dom
 // When the board is drawn: once something on it has changed. Until then it stays as it is, with the card under
-// the pointer, the place in the log and a note. Ann's screen of a match against Bo, on both boards.
+// the pointer, the place in the log and a note. Ann's screen of a match against Bo, on every board.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { CardInstance, GameState } from '../../src/types';
 import { createInitialGameState } from '../../src/game/engine';
 import { applyAction } from '../../src/game/reducer';
 import { GameScreen } from '../../src/screens/GameScreen';
-import { DESKTOP, FakeOnlineController, PHONE, SEED, T, mount, windowSize, withPlayer } from '../match/local/fakes';
+import { DESKTOP, FakeOnlineController, PHONE, SEED, T, TABLET, mount, windowSize, withPlayer } from '../match/local/fakes';
 
 const ANN = 'uid-ann-7f3';
 const BO = 'uid-bo-21c';
@@ -49,7 +49,7 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-describe.each([['the wide board', DESKTOP], ['the phones\' board', PHONE]] as const)('%s', (_board, size) => {
+describe.each([['the wide board', DESKTOP], ['the small board', TABLET], ['a phone\'s board', PHONE]] as const)('%s', (_board, size) => {
   beforeEach(() => windowSize(size));
 
   it('stays as it is until it has something new to show', () => {

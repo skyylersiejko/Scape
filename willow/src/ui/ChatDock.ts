@@ -27,7 +27,7 @@ import { ENDS_SEARCH, isSearching } from '../net/matchmaking';
 import { LOBBY_LIST_LIMIT, subscribeOnline, type OnlineSnapshot } from '../net/presence';
 import type { Rings } from '../net/social-contract';
 import { mountDmThread, type MountedThread } from './DmThread';
-import { el, setText } from './dom';
+import { byFinger, el, setText } from './dom';
 import { iconEl } from './icons';
 import { fillFriendRow, friendRow, requestRow, syncList, unreadText } from './FriendsPanel';
 import { gateLine } from './gate';
@@ -40,8 +40,8 @@ export const DOCK_WINDOWS = 3;
 export const DOCK_ROOM: ReadonlyArray<readonly [query: string, windows: number]> = [['(max-width: 860px)', 1], ['(max-width: 1150px)', 2]];
 /** The list asks for so many players online: as many as the lobby's list, so both are one query there. */
 export const DOCK_ONLINE_LIMIT = LOBBY_LIST_LIMIT;
-/** Where the lobby's tab bar takes the foot of the screen. */
-export const DOCK_PHONE_QUERY = '(max-width: 599.98px)';
+/** A phone, upright or on its side: its lobby has the threads in People, and its pages no room to lie under a bar. */
+export const DOCK_PHONE_QUERY = '(max-width: 599.98px), (max-height: 500px)';
 /** The pages that have the dock. */
 const DOCK_ROUTES: ReadonlySet<Route['name']> = new Set(['lobby', 'account', 'profile', 'leaderboard', 'friends', 'admin']);
 const UNKNOWN: FriendStatus = { activity: null, since: null };
@@ -432,7 +432,7 @@ export function mountChatDock(ctx: ShellContext, deps: ChatDockDeps): ChatDock {
     return made;
   }
 
-  /** The tab, its panel with the list and the windows, and the small board's button. */
+  /** The tab, its panel with the list and the windows, and the button of a board without the tab. */
   function makeTab(): MatchTab {
     let opened: (() => void) | null = null;
     // What was written before the match is no news, also when it is read only now: the light is for later messages.
@@ -578,9 +578,6 @@ export function mountChatDock(ctx: ShellContext, deps: ChatDockDeps): ChatDock {
 interface MatchTab extends SideTab {
   show(unread: number, newestAt: number): void;
 }
-
-/** A finger is the pointer: the keyboard that a field brings up would cover the panel. */
-const byFinger = (): boolean => typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
 
 /** Online first, then unknown, then offline. */
 function rank({ activity }: FriendStatus): number {

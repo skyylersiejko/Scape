@@ -4,7 +4,8 @@
 //           as the drawing's (lobby.css), the chat under the tabs and the past games alone on the right
 //   medium  two: the tabs | the chat, and below it the past games or who is online, with a switch
 //   narrow  one: the tabs, and one more of them, People, for the chat, friends and who is online, one
-//           at a time; the past games are in the Profile tab
+//           at a time; the past games are in the Profile tab. A phone on its side is this too, whatever
+//           its width: its height is what there is little of, so there the tabs stand in the bar
 //
 // In a low window there is no room for the chat as a box of its own: it then shares the place at the
 // right with the others, behind the same switch. Friends are in the chat dock (ui/ChatDock.ts) except in a
@@ -14,8 +15,10 @@ import { LOBBY_SIDES, type LobbySection, type LobbySide, type LobbyTab } from '.
 
 export type LobbyLayout = 'wide' | 'medium' | 'narrow';
 export const WIDE_QUERY = '(min-width: 1081px)';
-export const NARROW_QUERY = '(max-width: 820.98px)';
+export const NARROW_QUERY = '(max-width: 820.98px), (max-height: 500px)';
 export const LOW_QUERY = '(max-height: 760px)';
+/** A phone on its side. */
+export const SIDEWAYS_QUERY = '(min-width: 600px) and (max-height: 500px)';
 
 /** The tabs, and the one that only a narrow screen has. */
 export type LobbyTabOrPeople = LobbyTab | 'people';

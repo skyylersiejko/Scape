@@ -26,9 +26,18 @@
   box-shadow: inset 0 0 0 2px var(--bevel), 6px 6px 0 #000;
 }
 
+/* A window without room beside the card for the rulebook (rulebook.css): the way back is the first row, the rulebook at
+   its end, and not at the foot of a long list. */
+@media (max-width: 1099.98px) {
+  .page-card > .page-back { order: -1; align-self: flex-start; }
+}
 @media (max-width: 480px) {
   .page { --side: 8px; }
   .page-card { padding: 14px 10px; }
+}
+/* A phone: 20 px at the foot, under what scrolls, for the version in the corner (style.css #app-version), as in the lobby. */
+@media (max-width: 599.98px), (max-height: 500px) {
+  .page { padding-bottom: var(--edge); border-bottom: calc(20px + env(safe-area-inset-bottom)) solid var(--bg2); }
 }
 /* A full screen: the page drawn larger, in the lobby's two steps (lobby.css). The card's height is the window's:
    the page's limit is taken back by as much as the page is drawn larger. */

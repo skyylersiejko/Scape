@@ -6,6 +6,7 @@ import { CARD_DEFS } from '../../../src/game/constants.ts';
 import { getPlayerState } from '../../../src/game/engine.ts';
 import { LIMITS } from '../../../src/net/contract.ts';
 import { resultsDir } from '../lib/artifacts.ts';
+import { AUTO_PASS_STORAGE_KEY } from '../../../src/match/autoPassSetting.ts';
 import { launchChrome, newE2EContext } from '../lib/browser.ts';
 import { PROBE_SCRIPT, snapshot } from '../mp/duel.ts';
 import {
@@ -19,12 +20,13 @@ import { PATIENCE_MS, WATCH_SCRIPT, person, playTogether, readLog, type Answered
  *
  * 1. Whole matches, played from both screens by people in no hurry: one holds on to their
  *    spells, the other casts them at once. In every window where a player can do nothing but
- *    pass, the game passes for them within about a second; in no other window does it; and a
- *    press that comes just too late, with Space and where the pass button was, does nothing.
+ *    pass, the game passes for them within about a second, and says so; where there is nothing
+ *    new to see either, at once and without a word; in no other window does it; and a press
+ *    that comes just too late, with Space and where the pass button was, does nothing.
  *    It also counts the clicks this saves (test-results/autopass/whole-matches.json).
  * 2. The switch: explained the first time, and switched off it stays off on this device.
  * 3. While it is off no window is passed; once it is on again, the next one is.
- * 4. A game against Willow has no such switch.
+ * 4. A game against Willow has the switch in its settings, and the same one: off here is off there.
  *
  * The deal decides who has an answer when, so 1 and 3 play another match, up to MATCHES,
  * until what they are about has happened. Every match is checked.
@@ -39,7 +41,7 @@ import { PATIENCE_MS, WATCH_SCRIPT, person, playTogether, readLog, type Answered
 const PROJECT = projectFromEnv('E2E_AUTOPASS_PROJECT', 'demo-scape-autopass-e2e');
 const MATCHES = 4;
 const NOTICE = 'Passed automatically: no response';
-const EXPLANATION = 'When you have no response, the game passes for you. Turn this off to always stop.';
+const EXPLANATION = 'The game passes for you, and stops where it matters. Turn this off to stop at every step.';
 
 describe.skipIf(!suiteEnabled(PROJECT, 'production'))(`auto-pass in two browsers (${PROJECT}, production rules)`, () => {
   const ns = new Namespace(PROJECT);
@@ -119,7 +121,7 @@ describe.skipIf(!suiteEnabled(PROJECT, 'production'))(`auto-pass in two browsers
   };
 
   it('whole matches: passed within about a second where there is nothing to do, never elsewhere, and a late press does nothing', async () => {
-    const seen = { passed: 0, spellPassed: 0, spellLeftToThem: 0, latePress: 0 };
+    const seen = { passed: 0, wentBy: 0, spellPassed: 0, spellLeftToThem: 0, latePress: 0 };
     const matches: unknown[] = [];
     while (matches.length < MATCHES && (seen.passed < 4 || Object.values(seen).includes(0))) {
       await withPlayers(browser!, 'autopass', ['alice', 'bob'], async (alice, bob) => {
@@ -135,27 +137,32 @@ describe.skipIf(!suiteEnabled(PROJECT, 'production'))(`auto-pass in two browsers
           for (const stop of mine.filter((move) => move.reasons.length > 0).map(stopOf)) stops[stop] = (stops[stop] ?? 0) + 1;
           return {
             who: p.eager ? 'casts every spell at once' : 'holds on to spells', result: p.result, clicks: p.clicks,
-            windows: mine.length, saved: automatic.length, after: automatic.map((move) => move.after).sort((a, b) => a - b), stops,
+            windows: mine.length, saved: automatic.length, wentBy: automatic.filter((move) => move.quiet).length,
+            after: automatic.filter((move) => !move.quiet).map((move) => move.after).sort((a, b) => a - b), stops,
           };
         });
         matches.push({ mid, moves: log.length, players });
         for (const r of players) {
-          console.log(`[autopass] ${r.who}: ${r.clicks} clicks, ${r.saved} more saved; ${r.windows} windows; passed after ${r.after.join(', ') || '-'} ms`);
+          console.log(`[autopass] ${r.who}: ${r.clicks} clicks, ${r.saved} more saved; ${r.windows} windows, ${r.wentBy} of them went by; the others passed after ${r.after.join(', ') || '-'} ms`);
         }
 
         for (const p of people) {
           const { mine, automatic, passable } = windowsOf(p, log);
           expect(automatic.map(brief), `${p.player.name}: passed automatically`).toEqual(passable.map(brief));
-          expect(new Set(p.notices)).toEqual(new Set(automatic.length > 0 ? [NOTICE] : []));
+          const told = automatic.filter((move) => !move.quiet);
+          expect(new Set(p.notices)).toEqual(new Set(told.length > 0 ? [NOTICE] : []));
+          expect(p.notices.length, 'a word for no more than the windows with something to see').toBeLessThanOrEqual(told.length);
           for (const move of automatic) {
-            expect(move.after, brief(move)).toBeGreaterThanOrEqual(790);
-            expect(move.after, brief(move)).toBeLessThan(2_000);
+            expect(move.after, brief(move)).toBeGreaterThanOrEqual(move.quiet ? 140 : 790);
+            expect(move.after, brief(move)).toBeLessThan(move.quiet ? 1_000 : 2_000);
           }
-          // They pressed too late after each of these. Where it was their move again, nothing happened for as long as they waited.
-          const next = p.pressedLate.map((seq) => log[seq]).filter((move) => move?.by === p.player.uid);
+          // They pressed too late after each of these. Where it was their move again, nothing happened for as long as they
+          // waited, but for a window that went by on its own at once.
+          const next = p.pressedLate.map((seq) => log[seq]).filter((move) => move?.by === p.player.uid && !(move.quiet && automatic.includes(move)));
           for (const move of next) expect(move.after, `after a late press, ${brief(move)}`).toBeGreaterThanOrEqual(600);
 
-          seen.passed += automatic.length;
+          seen.passed += told.length;
+          seen.wentBy += automatic.length - told.length;
           seen.spellPassed += automatic.filter(facesSpell).length;
           seen.spellLeftToThem += mine.filter((move) => facesSpell(move) && !automatic.includes(move)).length;
           seen.latePress += next.length;
@@ -250,7 +257,7 @@ describe.skipIf(!suiteEnabled(PROJECT, 'production'))(`auto-pass in two browsers
     expect(passedAgain, 'a window passed after it was switched on again').toBe(true);
   });
 
-  it('a game against Willow has no auto-pass switch', async () => {
+  it('a game against Willow has the switch in its settings: the same one, kept on this device', async () => {
     const ctx = await newE2EContext(browser!, { clock: false });
     try {
       const { page } = await ctx.newPage('willow');
@@ -259,7 +266,18 @@ describe.skipIf(!suiteEnabled(PROJECT, 'production'))(`auto-pass in two browsers
       await press(page, '.ancient-select-card[data-id="misty_isle"]');
       await page.waitForSelector('.game-info-bar');
       await sleep(1_000);
-      expect(await page.locator('.auto-pass, #btn-auto-pass, .match-chrome').count()).toBe(0);
+      expect(await page.locator('.auto-pass, #btn-auto-pass, .match-chrome').count(), "an online match's own controls").toBe(0);
+      const stored = () => page.evaluate((key) => JSON.parse(localStorage.getItem(key) ?? 'null') as unknown, AUTO_PASS_STORAGE_KEY);
+      await closeTurnPopup(page);
+      await press(page, '#btn-settings');
+      const setting = () => page.locator('#btn-settings-autopass').innerText();
+      expect(await setting()).toMatch(/Auto-pass: On/i);
+      await press(page, '#btn-settings-autopass');
+      expect(await setting()).toMatch(/Auto-pass: Off/i);
+      expect(await stored()).toEqual({ on: false, explained: true });
+      await press(page, '#btn-settings-autopass');
+      expect(await setting()).toMatch(/Auto-pass: On/i);
+      expect(await stored()).toEqual({ on: true, explained: true });
     } finally {
       await ctx.close();
     }

@@ -228,6 +228,8 @@ export function attachSheet(
 export const LONG_PRESS_MS = 450;
 /** A finger that moves farther than this is scrolling, not holding. */
 export const LONG_PRESS_SLOP_PX = 10;
+/** A finger that has come this far up or down when it lifts has drawn the hand there. */
+export const SWIPE_PX = 40;
 
 /** The clock gestures are timed with: the screen's GameClock, so they end with its timers. */
 export interface GestureClock {
@@ -240,14 +242,15 @@ export interface GestureHandlers {
   longPress(cardId: string): void;
   /** A finger tapped a card. True when the tap was taken: the click goes no further. */
   tap(cardId: string): boolean;
+  /** A finger drew the player's hand up, or down. Down not while a hand that scrolls has its first row out of view. */
+  drawHand(up: boolean): void;
 }
 
-/** A card of the board under `target`: not in a dialog, and with an id. */
-function boardCard(target: EventTarget | null): HTMLElement | null {
+/** A card under `target` that a finger can touch: one of the board or of its stack, or of an open yard. Not in any other dialog. */
+function cardUnder(target: EventTarget | null): HTMLElement | null {
   if (!(target instanceof Element)) return null;
-  const card = target.closest<HTMLElement>('.card[data-id]');
-  if (!card || card.closest('.overlay')) return null;
-  return card;
+  const card = target.closest<HTMLElement>('.card[data-id], .stack-entry[data-id]');
+  return card && (!card.closest('.overlay') || card.closest('.graveyard-grid')) ? card : null;
 }
 
 /**
@@ -255,6 +258,9 @@ function boardCard(target: EventTarget | null): HTMLElement | null {
  * render: the listeners sit on the screen's root element, which stays, and look for the card
  * under the finger when it comes down. Only a finger or a pen starts a long press; a mouse's
  * clicks, double-clicks, right-clicks and drags pass untouched.
+ *
+ * A finger that draws the hand up or down is followed by its touch: the browser takes a moving finger
+ * for one that scrolls, and then the pointer's lift is never heard.
  *
  * On a finger the browser's own long-press reactions are taken out: its context menu (Android
  * fires contextmenu, which the board would take as a mouse's right-click: the box at once, without
@@ -264,7 +270,8 @@ function boardCard(target: EventTarget | null): HTMLElement | null {
 export class CardGestures {
   private timer: ReturnType<typeof setTimeout> | null = null;
   private held: { pointerId: number; x: number; y: number; cardId: string } | null = null;
-  /** The last pointer that came down was a finger or a pen. */
+  /** Where a finger came down on the hand, and whether the hand was scrolled then. */
+  private drawn: { x: number; y: number; scrolled: boolean } | null = null;
   private finger = false;
   /** A long press opened a sheet: the click that may follow its lift is not a tap. */
   private swallowClick = false;
@@ -283,8 +290,16 @@ export class CardGestures {
       ['click', (e) => this.click(e as MouseEvent), true],
       ['contextmenu', (e) => this.contextMenu(e as MouseEvent), true],
       ['dragstart', (e) => this.dragStart(e), true],
+      ['touchstart', (e) => this.touchDown(e as TouchEvent), true],
+      ['touchend', (e) => this.touchUp(e as TouchEvent), true],
     ];
-    for (const [type, fn, capture] of this.listeners) root.addEventListener(type, fn, capture);
+    // The touches are only watched: a list goes on scrolling at once.
+    for (const [type, fn, capture] of this.listeners) root.addEventListener(type, fn, { capture, passive: type.startsWith('touch') });
+  }
+
+  /** The last pointer that came down was a finger or a pen. */
+  get byFinger(): boolean {
+    return this.finger;
   }
 
   /** Stop a long press that is under way (the match ended, or the screen is going). */
@@ -304,13 +319,14 @@ export class CardGestures {
     this.swallowClick = false;
     this.finger = e.pointerType === 'touch' || e.pointerType === 'pen';
     if (!this.finger || !e.isPrimary) return;
-    const card = boardCard(e.target);
+    const card = cardUnder(e.target);
     if (!card) return;
     this.held = { pointerId: e.pointerId, x: e.clientX, y: e.clientY, cardId: card.dataset.id! };
     this.timer = this.clock.later(() => {
       this.timer = null;
       const held = this.held;
       this.held = null;
+      this.drawn = null;
       if (!held) return;
       this.swallowClick = true;
       this.on.longPress(held.cardId);
@@ -335,11 +351,27 @@ export class CardGestures {
       return;
     }
     if (!this.finger) return;
-    const card = boardCard(e.target);
+    const card = cardUnder(e.target);
     if (card && this.on.tap(card.dataset.id!)) {
       e.preventDefault();
       e.stopPropagation();
     }
+  }
+
+  private touchDown(e: TouchEvent): void {
+    const hand = e.target instanceof Element ? e.target.closest('#hand-area') : null;
+    const [finger] = e.touches;
+    this.drawn = hand && e.touches.length === 1 ? { x: finger.clientX, y: finger.clientY, scrolled: hand.scrollTop > 0 } : null;
+  }
+
+  private touchUp(e: TouchEvent): void {
+    const { drawn } = this;
+    this.drawn = null;
+    if (!drawn) return;
+    const [finger] = e.changedTouches;
+    const down = finger.clientY - drawn.y;
+    if (Math.abs(down) < SWIPE_PX || Math.abs(down) < Math.abs(finger.clientX - drawn.x)) return;
+    if (down < 0 || !drawn.scrolled) this.on.drawHand(down < 0);
   }
 
   private contextMenu(e: MouseEvent): void {

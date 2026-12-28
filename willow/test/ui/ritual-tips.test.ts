@@ -13,24 +13,24 @@ import { ENTRIES, OTHER_RITUALS } from '../../src/ui/rulesLookup';
 
 /** Every ritual message the engine raises, one of each kind, as it writes them (engine.ts). */
 const MESSAGES: ReadonlyArray<readonly [message: string, ritual: string]> = [
-  ['🔥 IGNITE SURGE: Ignite charges with +1 bonus damage! Choose a target.', 'Ignite Surge'],
-  ['🔥 PRIMAL IGNITE: Ignite charges with +1 bonus damage! Choose a target.', 'Primal Ignite'],
-  ['🦅 FLOCK CONTROL: Sacrifice two flyers — choose an opponent being to gain control of!', 'Flock Control'],
-  ["🚫 VOID CANCEL: 5-card yard threshold met — opponent's graveyard exiled!", 'Void Cancel'],
-  ["🚫 5-YARD RITUAL: Exiled opponent's graveyard & countered Grow!", 'Void Cancel'],
-  ['⚡ DOUBLE CANCEL SPIKE: both Cancels are free, and the Spike deals 2 more!', 'Double Cancel Spike'],
-  ['⭐ POWER SUMMON: A Merfolk token enters the battlefield!', 'Power Summon'],
-  ["🔥 FLAME WAVE: Opponent's landscape is destroyed!", 'Flame Wave'],
-  ['⚡ STORM FLYER: A 3/1 flyer token enters the battlefield!', 'Storm Flyer'],
-  ['🌀 ANCIENT STASIS: Both Grow spells cancel — neither player re-selects their Ancient!', 'Ancient Stasis'],
-  ['📖 KNOWLEDGE DRAW: Grow + Cancel ritual — each player draws a card!', 'Knowledge Draw'],
-  ['🌱 CULTIVATE: Merfolk summoned from yard (exhausted, cannot attack)!', 'Cultivate'],
-  ['📚 STUDY: Ignite cast from yard! p1 takes 2 WP damage (the spell will be exiled).', 'Study'],
-  ['🌀 EVOLVE: Landscape transformed into 2/0 being! Spent 2 WP.', 'Evolve'],
-  ['🌿 NOURISH: Merfolk sacrificed — Landscape returned to hand!', 'Nourish'],
-  ['💀 LAST BREATH: Exile your entire yard — WP set to 1. Desperate times!', 'Last Breath'],
-  ['🌟 ANCIENT SACRIFICE: Drew 3 cards. You must discard 1 card.', 'Sac Ancient + 2 Lands'],
-  ['⚔ STACK WAR: p2 draws a card for playing the last card!', 'Stack War'],
+  ['🔥 IGNITE SURGE: p1 chooses a target for an Ignite that deals 3.', 'Ignite Surge'],
+  ['🔥 PRIMAL IGNITE: p1 chooses a target for an Ignite that deals 3.', 'Primal Ignite'],
+  ['🔥 THREE OF A NAME: the Insect aimed at takes no damage, and the 2 others beside it take 2 each.', 'Three of a Name'],
+  ['🦅 FLOCK CONTROL: p1 chooses which being of the other side to take.', 'Flock Control'],
+  ['🚫 VOID CANCEL: p2 loses the whole yard: it is exiled.', 'Void Cancel'],
+  ['⚡ DOUBLE CANCEL SPIKE: both Cancels are free, and the Spike deals 2 more.', 'Double Cancel Spike'],
+  ['⭐ POWER SUMMON: p1 gets a 2/2 Merfolk.', 'Power Summon'],
+  ['🔥 FLAME WAVE: p2 loses a landscape.', 'Flame Wave'],
+  ['⚡ STORM FLYER: p1 gets a 3/1 flyer.', 'Storm Flyer'],
+  ['🌀 ANCIENT STASIS: a Grow from each player, so neither chooses a new Ancient.', 'Ancient Stasis'],
+  ['📖 KNOWLEDGE DRAW: each player draws a card.', 'Knowledge Draw'],
+  ['🌱 CULTIVATE: p1 gets Merfolk back from the yard, exhausted.', 'Cultivate'],
+  ['📚 STUDY: p1 takes 2 damage for casting Ignite from the yard. The card leaves the game afterwards.', 'Study'],
+  ['🌀 EVOLVE: p1 pays 3 WP, and a landscape becomes a 3/1 being.', 'Evolve'],
+  ['🌿 NOURISH: p1 gives up Merfolk for a landscape from the yard.', 'Nourish'],
+  ['💀 LAST BREATH: p1 has 1 WP now and no yard: it is exiled. Nothing deals damage for the rest of this turn.', 'Last Breath'],
+  ['🌟 ANCIENT SACRIFICE: p1 draws three cards, then one card goes to the yard.', 'Sac Ancient + 2 Lands'],
+  ['⚔ STACK WAR: p2 draws a card for playing the last card.', 'Stack War'],
   ['🌿 TWO FOR A CARD: p1 gave up two of the same name (Insect) and drew a card.', TWO_FOR_A_CARD],
 ];
 
@@ -65,7 +65,7 @@ describe('what each tooltip says', () => {
       expect(tip.afterStack, entry.title).toBe(RITUAL_RECIPES.some(r => r.name === entry.title && r.where === 'stack'));
     }
     expect(ritualTip('KNOWLEDGE DRAW')?.title).toBe('Knowledge Draw');
-    expect(ritualTip(DISCARD_THREE)?.text).toBe('You may discard 3 cards and draw a card anytime');
+    expect(ritualTip(DISCARD_THREE)?.text).toBe("Whenever you have priority, on either player's turn, you may discard 3 cards and draw a card.");
   });
 
   it('the ritual a message of the game names at its start, if it names one', () => {
@@ -98,16 +98,20 @@ describe('when it shows', () => {
     document.body.appendChild(root);
     return { root, form: root.querySelector<HTMLElement>('#form')!, plain: root.querySelector<HTMLElement>('#plain')! };
   }
-  const pointer = (el: Element, type: 'pointerover' | 'pointerout', pointerType = 'mouse', relatedTarget: Element | null = null) =>
-    el.dispatchEvent(new PointerEvent(type, { bubbles: true, pointerType, relatedTarget }));
+  /** A pointer that has moved: every event at a new place. */
+  let x = 0;
+  const pointer = (el: Element, type: 'pointerover' | 'pointermove' | 'pointerout', pointerType = 'mouse', relatedTarget: Element | null = null) =>
+    el.dispatchEvent(new PointerEvent(type, { bubbles: true, pointerType, relatedTarget, clientX: ++x }));
+  /** Something drawn under the pointer where it rests: the browser says "over", and the place is the last one. */
+  const drawnUnder = (el: Element) => el.dispatchEvent(new PointerEvent('pointerover', { bubbles: true, pointerType: 'mouse', clientX: x }));
   const shown = (): string | null => document.querySelector('#ritual-tip')?.textContent?.replace(/\s+/g, ' ').trim() ?? null;
 
   it('a mouse on it: the tooltip, with what stands now first; it goes when the mouse leaves', () => {
     const { root, form, plain } = board();
     tips = attachRitualTips(root);
     pointer(form.querySelector('.inner')!, 'pointerover');
-    expect(shown()).toBe('Knowledge Draw Stack ritual · whenever a stack exists On the way: 1 of 2 Grow→Cancel grow/cancel: Each player draws a card. '
-      + 'It happens after every card of the stack has resolved.');
+    expect(shown()).toBe("Knowledge Draw Stack ritual · on either player's turn On the way: 1 of 2 Grow→Cancel "
+      + 'Grow, Cancel: each player draws a card, also when the Cancel counters that Grow. It happens after every card of the stack has resolved.');
     expect(form.getAttribute('aria-describedby')).toBe('ritual-tip');
     // Within the element it stays; out of it, it goes.
     pointer(form.querySelector('.inner')!, 'pointerout', 'mouse', form);
@@ -115,6 +119,36 @@ describe('when it shows', () => {
     pointer(form, 'pointerout', 'mouse', plain);
     expect(shown()).toBeNull();
     expect(form.hasAttribute('aria-describedby')).toBe(false);
+  });
+
+  it('drawn under a mouse at rest it shows none, until the mouse moves on it', () => {
+    const { root, form, plain } = board();
+    tips = attachRitualTips(root);
+    pointer(plain, 'pointermove');
+    drawnUnder(form);
+    expect(shown(), 'a window opened under the mouse').toBeNull();
+    pointer(form, 'pointermove');
+    expect(shown()).toContain('Knowledge Draw');
+  });
+
+  it('Escape takes it away until the mouse has left and comes back', () => {
+    const { root, form, plain } = board();
+    tips = attachRitualTips(root);
+    pointer(form, 'pointerover');
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    pointer(form, 'pointermove');
+    expect(shown(), 'the mouse moves on it').toBeNull();
+    pointer(form, 'pointerout', 'mouse', plain);
+    pointer(form, 'pointerover');
+    expect(shown()).toContain('Knowledge Draw');
+  });
+
+  it('the Escape that takes it away is spent, so that a window under it stays; the next one is free', () => {
+    const { root, form } = board();
+    tips = attachRitualTips(root);
+    pointer(form, 'pointerover');
+    const isFree = () => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    expect([isFree(), isFree()]).toEqual([false, true]);
   });
 
   it('a touch shows none: the touch is the press', () => {
@@ -207,6 +241,7 @@ describe('when it shows', () => {
     pointer(form, 'pointerover');
     expect(shown()).toBeNull();
     on = true;
+    pointer(form, 'pointerout');
     pointer(form, 'pointerover');
     expect(shown()).not.toBeNull();
     root.innerHTML = '';

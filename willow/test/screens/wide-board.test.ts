@@ -15,7 +15,7 @@ import { applyAction } from '../../src/game/reducer';
 import { GameScreen } from '../../src/screens/GameScreen';
 import { RITUAL_TIPS_KEY } from '../../src/ui/ritualTips';
 import { seen } from '../ui/seen';
-import { DESKTOP, FakeOnlineController, PHONE, SEED, T, mount, windowSize, withPlayer } from '../match/local/fakes';
+import { DESKTOP, FakeOnlineController, PHONE, SEED, T, TABLET, mount, windowSize, withPlayer } from '../match/local/fakes';
 
 const ANN = 'uid-ann-7f3';
 const BO = 'uid-bo-21c';
@@ -70,10 +70,12 @@ afterEach(() => {
 });
 
 describe('the wide board, laid out as in Magic', () => {
-  it('is the board of a window from 901 px wide and 600 px high', () => {
-    for (const [size, wide] of [[[901, 600], true], [[900, 600], false], [[901, 599], false], [PHONE, false]] as const) {
+  it("is the board of a window from 901 px wide and 600 px high; one narrower than 601 px or lower than 600 has a phone's", () => {
+    const sizes = [[[901, 600], 'wide'], [[900, 600], 'small'], [TABLET, 'small'], [[601, 600], 'small'], [[600, 600], 'phone'], [[901, 599], 'phone'], [PHONE, 'phone'], [[844, 390], 'phone']] as const;
+    for (const [size, board] of sizes) {
       windowSize(size);
-      expect(open(annsTurn()).el.classList.contains('wide'), `${size.join(' x ')}`).toBe(wide);
+      const { classList } = open(annsTurn()).el;
+      expect(classList.contains('wide') ? 'wide' : classList.contains('phone') ? 'phone' : 'small', `${size.join(' x ')}`).toBe(board);
     }
   });
 
@@ -176,8 +178,8 @@ describe('the wide board, laid out as in Magic', () => {
     expect(told()).toEqual([]);
   });
 
-  it("a phone's board has the same piles at the end of each side, a tap on a deck the same, and no deck in the hand's row", () => {
-    windowSize(PHONE);
+  it.each([['the small board', TABLET], ["a phone's board", PHONE]])("%s has the same piles at the end of each side, a tap on a deck the same, and no deck in the hand's row", (_board, size) => {
+    windowSize(size);
     const { el } = open(annsTurn());
     expect(el.querySelector('.game-screen.wide')).toBeNull();
     expect(pileIds(el, '.opponent-area')).toEqual(['opp-deck', 'btn-opp-yard']);
@@ -218,6 +220,8 @@ describe('the wide board, laid out as in Magic', () => {
     bos.bo({ t: 'playCard', cardId: 'c9201', target: 'opponent' });
     expect(kinds(el, '.stack-col')).toEqual(['stack-title', 'stack-list', 'stack-top-line']);
     expect(el.querySelectorAll('.stack-col .stack-pile .stack-entry')).toHaveLength(1);
+    expect(foot()).toEqual([]); // whoever casts goes on first
+    bos.bo({ t: 'passPriority' });
     expect(foot()).toEqual(['btn-pass-priority']);
     expect(el.querySelector('.action-bar #btn-pass-priority')).toBeNull();
   });

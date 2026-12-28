@@ -89,7 +89,7 @@ describe.skipIf(!ENABLED)(`between the features (${PROJECT})`, () => {
     expect(plan, 'a rollout that Ada wins').not.toBeNull();
     await writeSteps(rules!, world.ns, mid, m0.meta, at0.state, plan!.steps);
     const m1 = await world.ns.match(mid);
-    expect(m1.result?.claim).toMatchObject({ w: ada.uid, why: 'game' });
+    expect(m1.result?.claim).toMatchObject({ w: ada.uid, why: 'game', by: ada.uid });
     expect(m1.result?.applied).toBeUndefined();
 
     // Ada comes back to her win. Bram has not said yes, so it waits for him or the dispute window.
@@ -637,7 +637,7 @@ describe.skipIf(!ENABLED)(`between the features (${PROJECT})`, () => {
     await inLobby(wil.page);
 
     // A phone, Pia's, plays Wil: its account made on its side (as Bob's in the story), its board looked
-    // at upright ("Play anyway") and on its side while Wil has the priority, so that his name is in its bar.
+    // at upright (the hint's OK) and on its side while Wil has the priority, so that his name is in its bar.
     const pia = await cast.device(PHONE_SIDE, 'pia');
     await openLobby(pia, world.url);
     await account(pia, 'Pia');

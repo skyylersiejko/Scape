@@ -10,7 +10,7 @@ import { createInitialGameState, getPlayerState } from '../../src/game/engine';
 import { applyAction } from '../../src/game/reducer';
 import { GameScreen } from '../../src/screens/GameScreen';
 import { spread } from '../../src/screens/board/blockers';
-import { DESKTOP, FakeOnlineController, PHONE, SEED, T, mount, windowSize, withPlayer } from '../match/local/fakes';
+import { DESKTOP, FakeOnlineController, PHONE, SEED, T, TABLET, mount, windowSize, withPlayer } from '../match/local/fakes';
 
 const ANN = 'uid-ann-7f3';
 const BO = 'uid-bo-21c';
@@ -118,6 +118,18 @@ describe('a blocker on the wide board', () => {
     expect(row(el, '#my-being-zone')[0]).toBe('c100');
   });
 
+  it('stays in its row while the attacker it blocks lies in the player\'s ritual zone, which is no row, and the board is drawn on', () => {
+    const into = (s: GameState, uid: Uid, id: string) =>
+      withPlayer(s, uid, (p) => ({ ...p, battlefield: p.battlefield.filter((c) => c.id !== id), ritualZone: p.battlefield.filter((c) => c.id === id) }));
+    // Ann's Insect, which Bo's Pondus blocks. His Insect stands in front of her Merfolk as ever.
+    const mine = open(into(combat(ANN, 'pre-damage', { c200: 'c101', c201: 'c100' }), ANN, 'c101')).el;
+    expect(row(mine, '#opp-being-zone')).toEqual(['[c200]', '[c201]', 'c202']);
+    expect([mine.querySelector<HTMLElement>('.being-slot > [data-id="c200"]')!.style.translate, at(mine, 'c201')[0]]).toEqual(['', 300]);
+    screen!.destroy();
+    // What lies in the other player's ritual zone is drawn in their row.
+    expect(at(open(into(combat(BO, 'pre-damage', { c100: 'c202' }), BO, 'c202')).el, 'c100')).toEqual([700, 226]);
+  });
+
   it("the other player's stands right over the player's attacker in the attack zone", () => {
     const { el } = open(combat(ANN, 'pre-damage', { c200: 'c101' }));
     expect(row(el, '#opp-being-zone')).toEqual(['[c200]', 'c201', 'c202']);
@@ -133,9 +145,9 @@ describe('a blocker on the wide board', () => {
 
   it('never stands over the buttons, nor over whose turn it is', () => {
     buttonsAt = 720;
-    // Ten cards in Ann's yard: Last Breath in the line between the two sides. Done Blocking stands at the foot, apart.
+    // Ten cards in Ann's yard, before the damage: Last Breath in the line between the two sides. Pass Priority stands at the foot, apart.
     const yard = beings(900, ...Array<string>(10).fill('landscape'));
-    const { el } = open(withPlayer(combat(BO, 'blocks', { c100: 'c202', c102: 'c201' }), ANN, (p) => ({ ...p, yard })));
+    const { el } = open(withPlayer(combat(BO, 'pre-damage', { c100: 'c202', c102: 'c201' }), ANN, (p) => ({ ...p, yard })));
     expect([...el.querySelectorAll('.action-bar button')].map((b) => b.id)).toEqual(['btn-last-breath']);
     expect(at(el, 'c100')[0]).toBe(610); // 10 px left of the buttons
     expect(at(el, 'c102')[0]).toBe(500);
@@ -157,8 +169,8 @@ describe('a blocker on the wide board', () => {
     expect(at(open(combat(ANN, 'pre-damage', { c200: 'c101' })).el, 'c200')).toEqual([500, 44]);
   });
 
-  it('on a phone it stays in its row', () => {
-    windowSize(PHONE);
+  it.each([['on a phone', PHONE], ['on the small board', TABLET]])('%s it stays in its row', (_board, size) => {
+    windowSize(size);
     const { el } = open(combat(BO, 'blocks', { c100: 'c202' }));
     expect(row(el, '#my-being-zone')).toEqual(['c100', 'c101', 'c102']);
     expect(el.querySelector('[data-id="c100"]')!.classList.contains('blocker')).toBe(true);

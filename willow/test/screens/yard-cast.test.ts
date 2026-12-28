@@ -154,7 +154,7 @@ describe('a card pressed there', () => {
 
   it('a being that blocks is marked, and it says that it deals no damage; its idle twin is another way', async () => {
     const t = open({
-      turn: 'opp', at: 'blocks', me: { wp: 20, yard: ['grow'], field: ['pondus', 'pondus'] },
+      turn: 'opp', at: 'pre-damage', me: { wp: 20, yard: ['grow'], field: ['pondus', 'pondus'] },
       opp: { field: ['shroon'] }, attackers: ['shroon'], blocks: [['pondus', 'shroon']],
     });
     await click(t, '#btn-my-yard');
@@ -162,6 +162,29 @@ describe('a card pressed there', () => {
     expect([ticked(t), [...t.el.querySelectorAll('.give-doing')].map(d => d.textContent)]).toEqual([[], ['blocking']]);
     boxes(t)[0].click();
     expect(hint(t)).toContain('deals no damage once it is given up. Its attacker stays blocked.');
+  });
+
+  it('while the blockers are chosen nothing can be cast, and the card says when it can', async () => {
+    const t = open({
+      turn: 'opp', at: 'blocks', me: { wp: 20, yard: ['grow'], field: ['pondus', 'pondus'] },
+      opp: { field: ['shroon'] }, attackers: ['shroon'], blocks: [['pondus', 'shroon']],
+    });
+    await click(t, '#btn-my-yard');
+    await press(t, 'grow');
+    expect([overlays(t), q(t, '#yard-why')!.textContent]).toEqual([['graveyard-overlay'], 'Not while the blockers are chosen: cast it once they are.']);
+  });
+
+  it.each<[string, Spec]>([
+    ['while the blockers are chosen', { at: 'blocks', opp: { field: ['shroon'] }, attackers: ['shroon'] }],
+    ['while the other player has priority', { holder: 'opp' }],
+  ])('%s a being and a landscape don\'t say that they can be used once that is over: they come back only on one\'s own turn', async (_when, spec) => {
+    const t = open({ turn: 'opp', me: { yard: ['merfolk', 'landscape'], field: ['insect', 'insect'] }, ...spec });
+    await click(t, '#btn-my-yard');
+    for (const name of ['merfolk', 'landscape']) {
+      q(t, '#yard-why')!.textContent = '';
+      await press(t, name);
+      expect(q(t, '#yard-why')!.textContent, name).toBe('You can do that only on your own turn.');
+    }
   });
 
   it('warns before the last landscape goes, in either player\'s turn', async () => {

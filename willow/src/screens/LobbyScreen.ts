@@ -4,6 +4,7 @@
 // 'lobby'. From the top:
 //
 //   the bar      Back, Leaderboard; the player's picture and name with the connection, which open the profile
+//                (on a phone's side the tabs are in it too)
 //   the banner   the logo and the news (lobby/LobbyBanner.ts)
 //   the search   only while there is something to say: one line over everything, whatever is open
 //   the columns  who is online | the tabs, Play first | the chat and the past games (layout.ts)
@@ -56,12 +57,12 @@ import {
 import { clockText } from '../ui/clockText';
 import { el } from '../ui/dom';
 import type { LobbyPlacement, PlacementGame } from '../net/willowPlacement';
-import { iconEl } from '../ui/icons';
+import { iconEl, type IconName } from '../ui/icons';
 import { askFirst, mountFriendButton } from '../ui/friend-actions';
 import { picture, pictureOf, portrait } from '../ui/portrait';
 import { TabBar } from '../ui/TabBar';
 import { playCard } from './lobby/boxes';
-import { LOW_QUERY, NARROW_QUERY, WIDE_QUERY, onScreen, type LobbyLayout, type LobbyTabOrPeople } from './lobby/layout';
+import { LOW_QUERY, NARROW_QUERY, SIDEWAYS_QUERY, WIDE_QUERY, onScreen, type LobbyLayout, type LobbyTabOrPeople } from './lobby/layout';
 import { LobbyBanner, type LobbyBannerOptions, type NewsSource } from './lobby/LobbyBanner';
 import { LOBBY_SIDES, LOBBY_TABS, LobbyPanels, type LobbyPanel, type LobbySection, type LobbySide, type LobbyTab } from './lobby/panels';
 
@@ -128,8 +129,11 @@ const LESS_MOTION_QUERY = '(prefers-reduced-motion: reduce)';
 const TAB_LABELS: Readonly<Record<LobbyTabOrPeople, string>> = {
   play: 'Play', cup: 'Cup', profile: 'Profile', achievements: 'Achievements', skins: 'Skins', premium: 'Premium', people: 'People',
 };
-/** On a phone, where seven tabs share the width. */
+/** On a phone, where seven tabs share the width: a picture, and under it a short word. */
 const SHORT_TAB_LABELS: Partial<Record<LobbyTabOrPeople, string>> = { achievements: 'Badges' };
+const TAB_ICONS: Readonly<Record<LobbyTabOrPeople, IconName>> = {
+  play: 'attack', cup: 'trophy', profile: 'player', achievements: 'star', skins: 'deck', premium: 'crown', people: 'chat',
+};
 const SIDE_LABELS: Readonly<Record<LobbySide, string>> = { chat: 'Chat', past: 'Past games', friends: 'Friends', players: 'Online' };
 const UNREACHABLE_AFTER_MS = 15000;
 /** The faces in the bar and in the list, px wide: whole pixels of the painting (ui/portrait.ts). */
@@ -199,6 +203,7 @@ export class LobbyScreen implements AppScreen {
   private readonly sections = new Map<LobbySection, HTMLElement>();
   private layout: LobbyLayout = 'wide';
   private low = false;
+  private sideways = false;
   /** What the player opened last, with the tabs and with the switch. */
   private tab: LobbyTabOrPeople = 'play';
   private side: LobbySide = 'chat';
@@ -276,7 +281,7 @@ export class LobbyScreen implements AppScreen {
     });
     this.cleanups.push(() => this.banner.dispose());
     this.tabs = new TabBar<LobbyTabOrPeople>({
-      tabs: [...LOBBY_TABS, 'people' as const].map((id) => ({ id, label: TAB_LABELS[id], short: SHORT_TAB_LABELS[id], controls: id === 'people' ? undefined : `lobby-section-${id}` })),
+      tabs: [...LOBBY_TABS, 'people' as const].map((id) => ({ id, label: TAB_LABELS[id], short: SHORT_TAB_LABELS[id], icon: TAB_ICONS[id], controls: id === 'people' ? undefined : `lobby-section-${id}` })),
       selected: this.tab,
       onSelect: (tab) => this.showTab(tab),
       label: 'Lobby',
@@ -297,10 +302,11 @@ export class LobbyScreen implements AppScreen {
       this.tabs.focus(); // what was pressed is off screen now
     });
     this.cleanups.push(() => this.panels.dispose());
-    const [wide, narrow, low] = [WIDE_QUERY, NARROW_QUERY, LOW_QUERY].map((query) => media(query));
+    const [wide, narrow, low, sideways] = [WIDE_QUERY, NARROW_QUERY, LOW_QUERY, SIDEWAYS_QUERY].map((query) => media(query));
     const measure = () => {
       this.layout = narrow?.matches ? 'narrow' : wide === null || wide.matches ? 'wide' : 'medium';
       this.low = low?.matches === true;
+      this.sideways = sideways?.matches === true;
     };
     measure();
     this.panels.show(this.onScreen(new Set(LOBBY_SIDES.filter((side) => side === 'players' || listed.some(({ place }) => place === side)))).sections);
@@ -322,7 +328,7 @@ export class LobbyScreen implements AppScreen {
           class: 'navbar-btn',
           attrs: { id: 'btn-lobby-board', type: 'button' },
           on: { click: () => ctx.navigate({ name: 'leaderboard' }) },
-        }, 'Leaderboard'),
+        }, iconEl('ranks'), el('span', { class: 'lobby-bar-word' }, 'Leaderboard')),
         el('h1', { class: 'lobby-unseen', attrs: { id: 'lobby-title' } }, 'Online Lobby'),
         el('div', { class: 'lobby-bar-end' },
           this.panels.mount('bar'),
@@ -388,7 +394,7 @@ export class LobbyScreen implements AppScreen {
       measure();
       this.applySections();
     };
-    for (const watch of [wide, narrow, low]) {
+    for (const watch of [wide, narrow, low, sideways]) {
       watch?.addEventListener('change', onShape);
       this.cleanups.push(() => watch?.removeEventListener('change', onShape));
     }
@@ -824,6 +830,9 @@ export class LobbyScreen implements AppScreen {
     this.openTab = tab;
     Object.assign(this.root.dataset, { layout: this.layout, tab, low: String(this.low), chat: shared.includes('chat') ? 'shared' : 'own' });
     const narrow = this.layout === 'narrow';
+    // A phone on its side has the tabs in its bar: they would take a row of the little height there is.
+    const beside = this.root.querySelector(this.sideways ? '.lobby-bar-end' : '.lobby-pages')!;
+    if (this.tabs.el.nextElementSibling !== beside) beside.before(this.tabs.el);
     this.tabs.show([...LOBBY_TABS.filter((id) => this.sections.has(id)), ...(narrow && shared.length > 0 ? ['people' as const] : [])]);
     this.tabs.select(tab);
     this.sideTabs.show(narrow && tab !== 'people' ? [] : shared);

@@ -63,6 +63,7 @@ describe('imports', () => {
 
   it('keep everything but the start screen out of the first file', () => {
     expect(of('main.ts', /^(screens|game|match|admin|parts)\//)).toEqual(['parts/part.ts', 'screens/StartScreen.ts']);
+    expect(of('main.ts', /^ui\/Rul/)).toEqual(['ui/Rulebook.ts']); // its button; the book comes with the first press
   });
 
   it('keep online play out of Willow\'s part', () => {

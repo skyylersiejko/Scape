@@ -77,6 +77,9 @@ vi.mock('../../src/match/online/rejoin', () => ({
 }));
 
 const $ = (selector: string) => document.querySelector<HTMLElement>(selector);
+/** The code of a screen is fetched when it opens: with all the test files running at once that can take longer than vi.waitFor's own second. */
+const LOADED = { timeout: 15_000 };
+vi.setConfig({ testTimeout: 30_000 });
 const db = () => h.db!;
 const presence = () => h.presence!;
 /** The writes that take the player out of the queue: the entry's delete and its onDisconnect's cancel. */
@@ -96,9 +99,9 @@ beforeAll(async () => {
 
 /** Start screen → Play Online (a pushed #/lobby entry) → Play Online in the lobby → searching. */
 async function searchFromStart(): Promise<void> {
-  await vi.waitFor(() => expect($('#btn-play-online')).not.toBeNull());
+  await vi.waitFor(() => expect($('#btn-play-online')).not.toBeNull(), LOADED);
   $('#btn-play-online')!.click();
-  await vi.waitFor(() => expect($('#lobby-screen')).not.toBeNull());
+  await vi.waitFor(() => expect($('#lobby-screen')).not.toBeNull(), LOADED);
   $('#btn-lobby-play')!.click();
   // Up to QUEUE_JOIN_GAP_MS (2 s) later than the click: the test before this one has just searched.
   await vi.waitFor(() => expect($('#lobby-matchmaking')?.dataset.phase).toBe('searching'), { timeout: 4_000 });
@@ -111,7 +114,7 @@ describe('leaving a searching lobby (main.ts router)', () => {
     await searchFromStart();
     const before = leaveCalls().length;
     $('#btn-lobby-willow-wait')!.click();
-    await vi.waitFor(() => expect($('.game-screen')).not.toBeNull());
+    await vi.waitFor(() => expect($('.game-screen')).not.toBeNull(), LOADED);
     await new Promise((resolve) => setTimeout(resolve, 50));
     expect(location.hash).toBe('#/willow');
     expect(h.holds).toBe(1); // the matchmaker's
@@ -141,7 +144,7 @@ describe('leaving a searching lobby (main.ts router)', () => {
 
     // An ordinary Willow game from the start screen is not interrupted by a pairing any more.
     $('#btn-play')!.click();
-    await vi.waitFor(() => expect($('.game-screen')).not.toBeNull());
+    await vi.waitFor(() => expect($('.game-screen')).not.toBeNull(), LOADED);
     db().emit('active/u1', '-NmmMatch00000000001');
     await new Promise((resolve) => setTimeout(resolve, 50));
     expect($('#match-found-banner')?.hidden).toBe(true);
@@ -153,7 +156,7 @@ describe('leaving a searching lobby (main.ts router)', () => {
     await searchFromStart();
     const before = leaveCalls().length;
     location.hash = '#/willow';
-    await vi.waitFor(() => expect($('.game-screen')).not.toBeNull());
+    await vi.waitFor(() => expect($('.game-screen')).not.toBeNull(), LOADED);
     await vi.waitFor(() => expect(h.holds).toBe(0));
     expect(leaveCalls().slice(before)).toEqual([['remove', 'mm/q/u1'], ['onDisconnect.cancel', 'mm/q/u1']]);
     expect(presence().getStatus()).toBe('lobby');

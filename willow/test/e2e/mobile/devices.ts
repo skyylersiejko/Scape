@@ -3,8 +3,10 @@
 // Six emulated devices (isMobile, hasTouch, DPR 2 or 3), each a browser context of its own. A look
 // at a screen checks, as the plan asks: nothing scrolls sideways (scrollWidth <= innerWidth), every
 // control is 44x44 at least on a touch screen, every input's text is 16 px at least, no text is
-// under 11 px, and saves a picture as test-results/mobile/<screen>-<device>.png. What may break a
-// rule is in an allow-list, each entry with its reason; the report lists them.
+// under 11 px, no word and nothing pressable lies under the page's rulebook button, the words on a gold,
+// green or salmon button have a contrast of 4.5:1 at least, and saves a picture as
+// test-results/mobile/<screen>-<device>.png. What may break a rule is in an allow-list, each entry
+// with its reason; the report lists them.
 import { appendFileSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Browser, BrowserContext, Page } from 'playwright-core';
@@ -27,6 +29,25 @@ export const DEVICES: readonly Device[] = [
   { name: 'tablet-768x1024', width: 768, height: 1024, dpr: 2 },
   { name: 'tablet-1024x768', width: 1024, height: 768, dpr: 2 },
   { name: 'tablet-1180x820', width: 1180, height: 820, dpr: 2 },
+];
+
+/** A phone's board (GameScreen.ts, SMALL): what holds none of the others. */
+export const isPhone = (d: Device): boolean => d.width <= 600 || d.height < 600;
+export const isUpright = (d: Device): boolean => d.height > d.width;
+/** More phones for that board: a small and a large one on their side, and low ones, as a browser's bars leave them. */
+export const MORE_PHONES: readonly Device[] = [
+  { name: 'phone-667x375', width: 667, height: 375, dpr: 2 },
+  { name: 'phone-932x430', width: 932, height: 430, dpr: 3 },
+  { name: 'phone-844x340', width: 844, height: 340, dpr: 3 },
+  { name: 'phone-390x664', width: 390, height: 664, dpr: 3 },
+  { name: 'phone-360x640', width: 360, height: 640, dpr: 3 },
+];
+
+/** What a browser's bars leave of a phone, for the pages: what a player came for has to be in sight there too (outOfSight). */
+export const LOW_PHONES: readonly Device[] = [
+  { name: 'phone-844x340', width: 844, height: 340, dpr: 3 },
+  { name: 'phone-667x331', width: 667, height: 331, dpr: 2 },
+  { name: 'phone-390x664', width: 390, height: 664, dpr: 3 },
 ];
 
 /** The desktop sizes the plan keeps as they were (the golden's and the usual laptop's). */
@@ -101,8 +122,8 @@ export interface Findings {
 
 /**
  * Looks at the page as it is (in the page itself): sideways scrolling, controls under 44x44 on a
- * touch screen, inputs under 16 px, text under 11 px. Hidden things and things covered by the
- * rotate hint don't count.
+ * touch screen, inputs under 16 px, text under 11 px, controls and words under the rulebook button, faint
+ * words on coloured buttons. Hidden things don't count.
  */
 export async function inspect(page: Page): Promise<Findings> {
   return page.evaluate(() => {
@@ -125,16 +146,12 @@ export async function inspect(page: Page): Promise<Findings> {
       // Off screen to the side is a scrolling problem, counted apart; below the fold is fine.
       return rect.right > 0 && rect.left < innerWidth;
     };
-    // While the rotate hint covers the board, only the hint counts.
-    const hint = document.querySelector('.rotate-hint');
-    const hintUp = hint !== null && shown(hint);
-    const scope = (node: Element) => !hintUp || hint!.contains(node);
 
     // Controls, and the cards a finger presses on the board and in the hand (a tap plays or opens
     // the action sheet; touch and hold opens it on any card).
     const controls = 'button, a[href], input:not([type="hidden"]), select, textarea, [role="button"], [role="tab"], summary, .game-screen .card[data-id]';
     for (const node of document.querySelectorAll(controls)) {
-      if (!shown(node) || !scope(node)) continue;
+      if (!shown(node)) continue;
       // A box or a round button is pressed through its label, when it has one.
       const target = node.matches('input[type="checkbox"], input[type="radio"]') ? (node.closest('label') ?? node) : node;
       const rect = target.getBoundingClientRect();
@@ -143,9 +160,51 @@ export async function inspect(page: Page): Promise<Findings> {
         problems.push(`target ${name(node)}: ${Math.round(rect.width)}x${Math.round(rect.height)} ${what}`);
       }
     }
+    // The rulebook button stands over whatever a page shows (ui/Rulebook.ts): over nothing that is pressed or read.
+    const book = document.querySelector('#btn-rulebook');
+    if (book && shown(book)) {
+      const at = book.getBoundingClientRect();
+      /** Whether a part of `node`, at `rect`, comes next under the button. */
+      const under = (node: Element, rect: DOMRect) => {
+        const [left, right] = [Math.max(at.left, rect.left), Math.min(at.right, rect.right)];
+        const [top, bottom] = [Math.max(at.top, rect.top), Math.min(at.bottom, rect.bottom)];
+        if (book.contains(node) || !shown(node) || left >= right || top >= bottom) return false;
+        const layers = document.elementsFromPoint((left + right) / 2, (top + bottom) / 2);
+        return layers.includes(book) && node.contains(layers[layers.indexOf(book) + 1] ?? null);
+      };
+      for (const node of document.querySelectorAll(controls)) {
+        if (under(node, node.getBoundingClientRect())) problems.push(`under-the-rulebook ${name(node)}`);
+      }
+      const words = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+      const line = document.createRange();
+      for (let text = words.nextNode(); text; text = words.nextNode()) {
+        const owner = text.parentElement;
+        if (!owner || (text.textContent ?? '').trim() === '') continue;
+        line.selectNodeContents(text);
+        if ([...line.getClientRects()].some((rect) => under(owner, rect))) problems.push(`under-the-rulebook ${name(owner)}: "${(text.textContent ?? '').trim().slice(0, 30)}"`);
+      }
+    }
+    // On gold, green and salmon every word is dark. A disabled button may fade, but not in the Rituals window: what
+    // can't be formed now is read there too.
+    const pen = document.createElement('canvas').getContext('2d', { willReadFrequently: true })!;
+    const light = (color: string, filter: string) => {
+      pen.filter = filter;
+      pen.fillStyle = color;
+      pen.fillRect(0, 0, 1, 1);
+      const [r, g, b] = [...pen.getImageData(0, 0, 1, 1).data].map((v) => (v / 255 <= 0.04045 ? v / 255 / 12.92 : ((v / 255 + 0.055) / 1.055) ** 2.4));
+      return 0.2126 * r + 0.7152 * g + 0.0722 * b + 0.05;
+    };
+    for (const node of document.querySelectorAll('.rituals-menu button, :is(.btn-gold, .btn-green, .btn-danger, .is-player):not(:disabled)')) {
+      if (!shown(node)) continue;
+      const { backgroundColor, filter, opacity } = getComputedStyle(node);
+      for (const words of [node, ...node.querySelectorAll('span, b')]) {
+        const contrast = Number(opacity) * light(backgroundColor, filter) / light(getComputedStyle(words).color, filter);
+        if (contrast < 4.5) problems.push(`contrast ${name(words)}: ${contrast.toFixed(1)} "${(words.textContent ?? '').trim().slice(0, 30)}"`);
+      }
+    }
     // 16 px stops iOS zooming into a text field when it takes the focus; a range or a box has no text.
     for (const node of document.querySelectorAll('input:not([type="hidden"]):not([type="checkbox"]):not([type="radio"]):not([type="range"]), textarea, select')) {
-      if (!shown(node) || !scope(node)) continue;
+      if (!shown(node)) continue;
       const size = parseFloat(getComputedStyle(node).fontSize);
       if (size < 16) problems.push(`input ${name(node)}: ${size}px`);
     }
@@ -155,7 +214,7 @@ export async function inspect(page: Page): Promise<Findings> {
       const owner = text.parentElement;
       if (!owner || seen.has(owner) || (text.textContent ?? '').trim() === '') continue;
       seen.add(owner);
-      if (!shown(owner) || !scope(owner)) continue;
+      if (!shown(owner)) continue;
       const size = parseFloat(getComputedStyle(owner).fontSize);
       // A card's own face (its name, numbers and badges) is told apart: see EXCEPTIONS.
       const face = owner.closest('.card') !== null ? 'card-face ' : '';
@@ -164,6 +223,95 @@ export async function inspect(page: Page): Promise<Findings> {
     }
     return { scrollWidth: document.documentElement.scrollWidth, innerWidth, problems };
   });
+}
+
+/**
+ * What is wrong with where things lie on a phone's board, one line each: a button, a WP badge, the line between the
+ * sides, the stack or an online match's own item that lies on a card, a pile or the ritual zone; two of them on one
+ * another; a card or one of them that leaves the screen; and one that a finger can't reach. Of each counts what is to
+ * be seen of it: the hand, tucked in, cuts its cards off. What the player opens isn't looked at: the list behind the
+ * round button, a window, the rules. `handUp`: the hand is up, over the board: its cards, and the buttons beside them.
+ */
+export async function misplaced(page: Page, { handUp = false } = {}): Promise<string[]> {
+  return page.evaluate((up) => {
+    const found: string[] = [];
+    type Box = { left: number; top: number; right: number; bottom: number };
+    const both = (a: Box, b: Box): Box => ({ left: Math.max(a.left, b.left), top: Math.max(a.top, b.top), right: Math.min(a.right, b.right), bottom: Math.min(a.bottom, b.bottom) });
+    const large = (b: Box) => b.right - b.left > 1.5 && b.bottom - b.top > 1.5;
+    /** The part of `node` that nothing around it cuts off; null: it isn't to be seen. */
+    const seen = (node: Element): Box | null => {
+      const { left, top, right, bottom } = node.getBoundingClientRect();
+      let box: Box = { left, top, right, bottom };
+      for (let at: Element | null = node; at; at = at.parentElement) {
+        const style = getComputedStyle(at);
+        if (style.display === 'none' || style.visibility === 'hidden') return null;
+        if (at !== node && at !== document.documentElement && style.display !== 'contents' && (style.overflowX !== 'visible' || style.overflowY !== 'visible')) box = both(box, at.getBoundingClientRect());
+      }
+      return large(box) ? box : null;
+    };
+    const name = (node: Element) => (node.matches('.card[data-id]') ? `${node.getAttribute('data-def')} in ${node.closest('[id]:not(.card)')?.id || node.parentElement?.className}`
+      : node.id ? `#${node.id}` : `.${node.classList[0]}`);
+    const all = (sel: string) => [...document.querySelectorAll(sel)].filter((node) => !node.closest('.overlay, .rules-tab, .more-list, #match-chat-panel'))
+      .flatMap((node) => { const box = seen(node); return box ? [{ node, box, name: name(node) }] : []; });
+    const things = all(up ? `.game-info-bar button${innerWidth > innerHeight ? ', .next-steps button' : ''}`
+      : '.game-screen button:not(.pile), .my-wp-circle, .opp-wp-circle, .wp-label-opp, .hand-count, .center-phase-text, .center-turn-label, .priority-mine, .priority-theirs, #priority-timer, .what-now, .stack-popup, .rotate-hint, .match-chrome button, .match-chrome-top .match-notice, .match-window-notice, .auto-pass-hint');
+    const cards = all(up ? '.hand-area .card' : '.game-screen .card[data-id], .pile, .card-back, #ritual-zone');
+
+    for (const a of things) {
+      for (const card of cards) if (!a.node.contains(card.node) && !card.node.contains(a.node) && large(both(a.box, card.box))) found.push(`${a.name} lies on ${card.name}`);
+      for (const b of things) if (a !== b && !b.node.contains(a.node) && !a.node.contains(b.node) && a.name < b.name && large(both(a.box, b.box))) found.push(`${a.name} and ${b.name} lie on one another`);
+    }
+    for (const { node, name: what } of [...things, ...cards]) {
+      // A card of the hand hangs out of its foot: that far it is tucked in.
+      const { left, top, right, bottom } = node.getBoundingClientRect();
+      if (left < -1 || top < -1 || right > innerWidth + 1 || (bottom > innerHeight + 1 && !node.closest('.hand-area'))) found.push(`${what} leaves the screen`);
+    }
+    // A finger reaches what comes up at some place of it, 12 px wide: in a row whose cards overlap, the part in view.
+    // (8 px of a landscape: they are all one card, and whichever the finger finds will do.)
+    const pressed = (node: Element) => node.matches('button, .card[data-id]');
+    for (const { node, box, name: what } of [...things, ...cards].filter((a) => pressed(a.node))) {
+      const at = (x: number, y: number) => { const hit = document.elementFromPoint(x, y); return hit !== null && node.contains(hit); };
+      let widest = 0;
+      for (const part of [.25, .5, .75]) {
+        let run = 0;
+        for (let x = box.left + 1; x < box.right; x += 2) {
+          run = at(x, box.top + (box.bottom - box.top) * part) ? run + 2 : 0;
+          widest = Math.max(widest, run);
+        }
+      }
+      if (widest < (node.closest('.landscape-zone') ? 8 : 12)) found.push(`${what} can be touched on ${widest} px only`);
+    }
+    return [...new Set(found)];
+  }, handUp);
+}
+
+/**
+ * What of `selector` isn't whole in sight as the page stands, one line each: cut off by what scrolls around it or by
+ * the window, or under something that lies over it. For what a player came to a page for, before anybody scrolls.
+ */
+export function outOfSight(page: Page, selector: string): Promise<string[]> {
+  return page.evaluate((sel) => {
+    const nodes = [...document.querySelectorAll(sel)];
+    if (nodes.length === 0) return [`${sel} isn't there`];
+    return nodes.flatMap((node) => {
+      const { left, top, right, bottom } = node.getBoundingClientRect();
+      const [width, height] = [Math.round(right - left), Math.round(bottom - top)];
+      let [across, down] = [0, 0];
+      for (let x = left + 0.5; x < right; x += 1) if (node.contains(document.elementFromPoint(x, (top + bottom) / 2))) across += 1;
+      for (let y = top + 0.5; y < bottom; y += 1) if (node.contains(document.elementFromPoint((left + right) / 2, y))) down += 1;
+      if (width > 0 && height > 0 && across >= width - 1 && down >= height - 1) return [];
+      return [`${node.id ? `#${node.id}` : `.${node.classList[0]}`} "${(node.textContent ?? '').trim().slice(0, 30)}": ${across}x${down} of ${width}x${height} px in sight`];
+    });
+  }, selector);
+}
+
+/** The ways to the rules that a finger reaches on this page: its rulebook button, or the board's own tab or button. */
+export function rulesWays(page: Page): Promise<string[]> {
+  return page.evaluate(() => [...document.querySelectorAll('#btn-rulebook, #btn-rules, #btn-rules-tab')].filter((node) => {
+    const { x, y, width, height } = node.getBoundingClientRect();
+    const top = document.elementFromPoint(x + width / 2, y + height / 2);
+    return top !== null && node.contains(top);
+  }).map((node) => node.id));
 }
 
 /** Problems that no exception explains. */

@@ -14,11 +14,11 @@ interface Mark { readonly x: number; readonly y: number; readonly size: number; 
 
 const PLACES: Readonly<Record<Who, Readonly<Record<Spot['zone'], string>>>> = {
   me: {
-    deck: '#my-deck', hand: '#hand-cards', yard: '#btn-my-yard', exile: '#btn-my-yard', stack: '.stack-pile, .stack-popup, .center-phase-banner',
+    deck: '#my-deck', hand: '#hand-cards', yard: '#btn-my-yard', exile: '#btn-my-yard', stack: '.stack-pile, .stack-card-preview, .stack-popup, .center-phase-banner',
     play: '#my-being-zone', ritual: '#ritual-zone', ancient: '.player-area .ancient-col',
   },
   them: {
-    deck: '#opp-deck', hand: '.opp-hand-cards', yard: '#btn-opp-yard', exile: '#btn-opp-yard', stack: '.stack-pile, .stack-popup, .center-phase-banner',
+    deck: '#opp-deck', hand: '.opp-hand-cards', yard: '#btn-opp-yard', exile: '#btn-opp-yard', stack: '.stack-pile, .stack-card-preview, .stack-popup, .center-phase-banner',
     play: '#opp-being-zone', ritual: '.opponent-area', ancient: '.opponent-area .ancient-col',
   },
 };
@@ -29,12 +29,19 @@ export class Motion {
   /** The cards of the board that wait unseen for their picture to land, and until when. */
   private readonly unseen = new Map<string, number>();
 
+  /** Where a card of the hand lay when the player played it: by the time the move is made the hand is tucked in. */
+  private left: { readonly id: string; readonly mark: Mark | null } | null = null;
+
   constructor(private readonly board: HTMLElement) {}
+
+  leaves(id: string): void {
+    this.left = { id, mark: this.mark({ who: 'me', zone: 'hand', id }) };
+  }
 
   /** Call before the board is drawn anew, with what is about to happen; and what it returns once it has been. */
   prepare(fx: readonly Fx[]): () => void {
     if (typeof this.board.animate !== 'function' || document.hidden) return () => {};
-    const was = fx.map(f => (f.k === 'fly' ? this.mark(f.from) : f.k === 'die' || f.k === 'number' ? this.mark(f.on) : f.k === 'clash' ? this.mark(f.attacker) : null));
+    const was = fx.map(f => (f.k === 'fly' ? this.start(f.from) : f.k === 'die' || f.k === 'number' ? this.mark(f.on) : f.k === 'clash' ? this.mark(f.attacker) : null));
     const against = fx.map(f => (f.k === 'clash' ? this.mark(f.against) : null));
     return () => {
       const lunging = new Map(fx.flatMap((f, i) => (f.k === 'clash' && was[i] && against[i] ? [[f.attacker.id, f.at + LUNGE] as const] : [])));
@@ -165,9 +172,25 @@ export class Motion {
     return [...this.board.querySelectorAll<HTMLElement>(`.card[data-id="${id}"]`)].find(c => !c.closest('.overlay')) ?? null;
   }
 
+  private start(from: Spot): Mark | null {
+    const left = this.left;
+    if (left === null || from.id !== left.id || from.zone !== 'hand') return this.mark(from);
+    this.left = null;
+    return left.mark;
+  }
+
+  /** The first of `selectors` that is there, in their order. */
+  private place(selectors: string): HTMLElement | null {
+    for (const one of selectors.split(', ')) {
+      const node = this.board.querySelector<HTMLElement>(one);
+      if (node) return node;
+    }
+    return null;
+  }
+
   private mark(spot: Spot | Who): Mark | null {
     const node = typeof spot === 'string' ? this.board.querySelector<HTMLElement>(WILL_POWER[spot])
-      : (spot.id !== undefined ? this.card(spot.id) : null) ?? this.board.querySelector<HTMLElement>(PLACES[spot.who][spot.zone]);
+      : (spot.id !== undefined ? this.card(spot.id) : null) ?? this.place(PLACES[spot.who][spot.zone]);
     if (!node) return null;
     const { left, top, width: w, height: h } = node.getBoundingClientRect();
     const [x, y] = [left + w / 2, top + h / 2];

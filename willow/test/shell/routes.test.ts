@@ -181,6 +181,9 @@ let main: Main;
 
 const $ = (selector: string) => document.querySelector<HTMLElement>(selector);
 const flush = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
+/** The code of a screen is fetched when it opens: with all the test files running at once that can take longer than vi.waitFor's own second. */
+const waitFor = (check: () => void) => vi.waitFor(check, { timeout: 15_000 });
+vi.setConfig({ testTimeout: 30_000 });
 
 function setHash(hash: string): void {
   location.hash = hash;
@@ -190,7 +193,7 @@ function setHash(hash: string): void {
 /** Opens a route and waits for its (fake) screen. */
 async function open(hash: string, name: string): Promise<void> {
   setHash(hash);
-  await vi.waitFor(() => expect($(`#fake-${name}`)).not.toBeNull());
+  await waitFor(() => expect($(`#fake-${name}`)).not.toBeNull());
 }
 
 const onStart = () => $('#btn-play') !== null;
@@ -242,7 +245,7 @@ describe('while the page connects', () => {
     state.connect = () => Promise.reject(Object.assign(new Error('offline'), { code: 'auth/network-request-failed' }));
     setHash('#/account');
     expect($('#online-message')!.textContent).toBe('Connecting…');
-    await vi.waitFor(() => expect($('#online-message')!.textContent).toContain('auth/network-request-failed'));
+    await waitFor(() => expect($('#online-message')!.textContent).toContain('auth/network-request-failed'));
     expect(state.built).toEqual([]);
     expect(warnings).toHaveBeenCalled();
     $('#btn-online-back')!.click();
@@ -259,7 +262,7 @@ describe('while the page connects', () => {
     setHash('#/');
     expect(state.holds).toBe(0);
     connection.resolve({});
-    await vi.waitFor(() => expect(state.mm).not.toBeNull()); // the session is open
+    await waitFor(() => expect(state.mm).not.toBeNull()); // the session is open
     expect(state.achievementsOf).toEqual(['me1']); // whatever screen opens next
     await flush();
     expect(state.built).toEqual([]);
@@ -273,7 +276,7 @@ describe('while a screen\'s code is on its way', () => {
     const warnings = vi.spyOn(console, 'warn').mockImplementation(() => {});
     state.friendsCode = () => Promise.reject(new TypeError('Failed to fetch dynamically imported module'));
     setHash('#/friends');
-    await vi.waitFor(() => expect($('#online-message')!.textContent).toContain('Reload the app and try again.'));
+    await waitFor(() => expect($('#online-message')!.textContent).toContain('Reload the app and try again.'));
     expect($('#online-title')!.textContent).toBe('Friends');
     expect(warnings).toHaveBeenCalledTimes(1);
     $('#btn-online-back')!.click();
@@ -318,10 +321,20 @@ describe('each route', () => {
     expect(state.log).toEqual([`build ${name}`, `destroy ${name}`]); // and presence was left alone
   });
 
+  it.each(['#/account', '#/profile', '#/profile/opp1', '#/leaderboard', '#/friends', '#/admin', '#/lobby', `#/match/${MID}`, '#/'])('%s has one rulebook button', async (hash) => {
+    const buttons = () => document.querySelectorAll('#btn-rulebook').length;
+    setHash(hash);
+    await flush();
+    expect(buttons()).toBe(1); // while it connects, too
+    await waitFor(() => expect($('#online-message')).toBeNull());
+    await flush();
+    expect(buttons()).toBe(1);
+  });
+
   it('goes from one player\'s profile to another\'s with a screen of its own', async () => {
     await open('#/profile/opp1', 'profile');
     state.built[0].ctx.navigate({ name: 'profile', uid: 'opp2' });
-    await vi.waitFor(() => expect(state.built).toHaveLength(2));
+    await waitFor(() => expect(state.built).toHaveLength(2));
     expect(state.built[1].args).toEqual(['opp2']);
     expect(state.log).toEqual(['build profile', 'destroy profile', 'build profile']);
     expect(state.holds).toBe(1);
@@ -333,7 +346,7 @@ describe('each route', () => {
     expect($('#match-found-banner')!.hidden).toBe(false);
     $('#btn-match-found-join')!.click();
     expect(location.hash).toBe(`#/match/${MID}`);
-    await vi.waitFor(() => expect($('#online-match')).not.toBeNull());
+    await waitFor(() => expect($('#online-match')).not.toBeNull());
   });
 });
 
@@ -342,7 +355,7 @@ describe('a screen that fails or leaves', () => {
     const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
     state.onBuild = () => { throw new Error('boom'); };
     setHash('#/account');
-    await vi.waitFor(() => expect($('#online-message')!.textContent).toBe('This screen could not be opened.'));
+    await waitFor(() => expect($('#online-message')!.textContent).toBe('This screen could not be opened.'));
     expect(errors).toHaveBeenCalledTimes(1);
     state.onBuild = null;
     await open('#/leaderboard', 'leaderboard');
@@ -364,7 +377,7 @@ describe('a screen that fails or leaves', () => {
       ctx.navigate({ name: 'leaderboard' }, { replace: true });
     };
     setHash('#/account');
-    await vi.waitFor(() => expect($('#fake-leaderboard')).not.toBeNull());
+    await waitFor(() => expect($('#fake-leaderboard')).not.toBeNull());
     expect(location.hash).toBe('#/leaderboard');
     expect($('#fake-account')).toBeNull();
     expect(state.log).toEqual(['build account', 'destroy account', 'build leaderboard']);
@@ -373,9 +386,9 @@ describe('a screen that fails or leaves', () => {
 
 it('the lobby gets the listed panels, the match screen the listed chrome items', async () => {
   setHash('#/lobby');
-  await vi.waitFor(() => expect($('#lobby-screen [data-item="listed"]')).not.toBeNull());
+  await waitFor(() => expect($('#lobby-screen [data-item="listed"]')).not.toBeNull());
   setHash(`#/match/${MID}`);
-  await vi.waitFor(() => expect($('#online-match')).not.toBeNull());
+  await waitFor(() => expect($('#online-match')).not.toBeNull());
   expect(state.chromeItems).toEqual([{ id: 'a chrome item' }]);
 });
 
@@ -406,14 +419,16 @@ describe("Play Online's window (N20.11)", () => {
     expect([behind.hasAttribute('inert'), behind.getAttribute('aria-hidden'), behind.querySelectorAll('.start-screen > button').length]).toEqual([true, 'true', 2]);
     expect([onStart(), $('#btn-play-online')]).toEqual([false, null]);
 
-    await vi.waitFor(() => expect($('#fake-account')).not.toBeNull());
+    await waitFor(() => expect($('#fake-account')).not.toBeNull());
     expect(state.built).toEqual([{ name: 'account', ctx: expect.objectContaining({ uid: 'me1' }), args: [undefined, { window: { onContinue: expect.any(Function), onClose: expect.any(Function) } }] }]);
     expect($('.signin-behind .start-screen')).not.toBeNull(); // the start screen is still behind it
+    await flush();
+    expect(document.querySelectorAll('#btn-rulebook')).toHaveLength(1);
     expect(state.holds).toBe(1);
 
     windowOf(state.built[0]).onContinue();
     expect(location.hash).toBe('#/lobby');
-    await vi.waitFor(() => expect($('#lobby-screen')).not.toBeNull());
+    await waitFor(() => expect($('#lobby-screen')).not.toBeNull());
     expect(state.log).toEqual(['build account', 'destroy account']);
   });
 
@@ -421,7 +436,7 @@ describe("Play Online's window (N20.11)", () => {
     $('#btn-play-online')!.click();
     $('#btn-signin-continue')!.click();
     expect(location.hash).toBe('#/lobby');
-    await vi.waitFor(() => expect($('#lobby-screen')).not.toBeNull());
+    await waitFor(() => expect($('#lobby-screen')).not.toBeNull());
     await flush();
     expect(state.built).toEqual([]);
   });
@@ -430,13 +445,13 @@ describe("Play Online's window (N20.11)", () => {
     const back = vi.spyOn(history, 'back');
     $('#btn-play-online')!.click();
     document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
-    await vi.waitFor(() => expect(inWindow()).toBeNull()); // history.back(): the entry it was opened from
+    await waitFor(() => expect(inWindow()).toBeNull()); // history.back(): the entry it was opened from
     expect([location.hash, onStart()]).toEqual(['#/', true]);
 
     $('#btn-play-online')!.click();
-    await vi.waitFor(() => expect($('#fake-account')).not.toBeNull());
+    await waitFor(() => expect($('#fake-account')).not.toBeNull());
     windowOf(state.built[0]).onClose();
-    await vi.waitFor(() => expect($('#fake-account')).toBeNull());
+    await waitFor(() => expect($('#fake-account')).toBeNull());
     expect([location.hash, onStart(), back.mock.calls.length]).toEqual(['#/', true, 2]);
   });
 
@@ -451,15 +466,15 @@ describe("Play Online's window (N20.11)", () => {
     localStorage.setItem(MARK, '1');
     $('#btn-play-online')!.click();
     expect(location.hash).toBe('#/lobby');
-    await vi.waitFor(() => expect($('#lobby-screen')).not.toBeNull());
+    await waitFor(() => expect($('#lobby-screen')).not.toBeNull());
     expect(inWindow()).toBeNull();
   });
 
   it('an account that comes to the window goes on to the lobby: the page that loads again after signing in there', async () => {
     state.accountStep = 'loading';
     setHash('#/signin');
-    await vi.waitFor(() => expect(location.hash).toBe('#/lobby'));
-    await vi.waitFor(() => expect($('#lobby-screen')).not.toBeNull());
+    await waitFor(() => expect(location.hash).toBe('#/lobby'));
+    await waitFor(() => expect($('#lobby-screen')).not.toBeNull());
     expect(state.built).toEqual([]);
   });
 });

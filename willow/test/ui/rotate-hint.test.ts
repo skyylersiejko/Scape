@@ -1,10 +1,11 @@
 // @vitest-environment happy-dom
 // The board on a phone: the hint to turn a phone held upright and the zoom lock.
-// Whether the hint shows is the stylesheet's (portrait, at most 600 px wide): the browser suite
+// Whether the hint shows is the stylesheet's (a phone's board, held upright): the browser suite
 // (test/e2e/mobile) sees it on the devices; here, what the screen does with it.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { GameState } from '../../src/types';
 import { LocalController } from '../../src/match/LocalController';
+import { QUIET_PASS_DELAY_MS } from '../../src/match/autoPassSetting';
 import { GameScreen } from '../../src/screens/GameScreen';
 import { PLAY_ANYWAY_KEY, lockZoom } from '../../src/ui/RotateHint';
 import { WILLOW, HUMAN, T, genesis, mount } from '../match/local/fakes';
@@ -44,7 +45,7 @@ afterEach(() => {
 });
 
 describe('the rotate hint', () => {
-  it('is over the board, not over the Ancient picker, and stays through renders', () => {
+  it('is on the board, not on the Ancient picker, and stays through renders', () => {
     const { el } = open(genesis());
     vi.advanceTimersByTime(0); // Willow has chosen hers.
     expect(hint(el)).toBeNull();
@@ -52,6 +53,7 @@ describe('the rotate hint', () => {
     expect(el.querySelector('.center-turn-label')).not.toBeNull();
     const shown = hint(el)!;
     expect(shown.hidden).toBe(false);
+    expect(shown.getAttribute('role')).toBe('note'); // a line on the board, no dialog over it
     expect(shown.textContent).toContain('Turn your phone sideways');
     expect(shown.textContent).toContain('your clock keeps running');
     // The next render draws the board anew: the same hint is back on it.
@@ -59,13 +61,16 @@ describe('the rotate hint', () => {
     expect(hint(el)).toBe(shown);
   });
 
-  it('never pauses: the player\'s 30 s window runs out under it', () => {
+  it('never pauses: the player\'s 30 s window runs out beside it', () => {
     const { ctl, el } = open(humanMainPhase());
     expect(hint(el)!.hidden).toBe(false);
     expect(el.querySelector('#priority-timer')!.textContent).toBe('30s · you');
     vi.advanceTimersByTime(29_999);
-    expect(ctl.state.phase).toBe('play1');
+    expect([ctl.state.phase, ctl.state.priorityPlayer]).toEqual(['play1', HUMAN]);
+    // The pass is made for the player, and the phase moves on once Willow has passed too.
     vi.advanceTimersByTime(1);
+    expect(ctl.state.priorityPlayer).toBe(WILLOW);
+    vi.advanceTimersByTime(QUIET_PASS_DELAY_MS);
     expect(ctl.state.phase).not.toBe('play1');
   });
 
@@ -76,9 +81,11 @@ describe('the rotate hint', () => {
     expect([el.querySelector('#win-overlay') !== null, hint(el)]).toEqual([true, null]);
   });
 
-  it('"Play anyway" hides it, for the next board of the session too', () => {
+  it('its OK hides it, for the next board of the session too', () => {
     const { el } = open(humanMainPhase());
-    el.querySelector<HTMLElement>('#btn-rotate-anyway')!.click();
+    const ok = el.querySelector<HTMLElement>('#btn-rotate-anyway')!;
+    expect(ok.textContent).toBe('OK');
+    ok.click();
     expect(hint(el)!.hidden).toBe(true);
     expect(sessionStorage.getItem(PLAY_ANYWAY_KEY)).toBe('anyway');
     el.querySelector<HTMLElement>('#btn-settings')!.click();

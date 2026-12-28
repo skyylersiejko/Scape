@@ -16,12 +16,17 @@
 //                  (Pass Priority alone on the right)
 //   attackers      online, the player's combat: one being declared (the attack zone), one more free
 //   blocks         online, the opponent attacks with its Merfolk; the player blocks (the block hint)
+//   crowd          local, the player's attackers step with ten beings and nine landscapes a side, some of
+//                  them tapped, three beings picked to attack and ten cards in the hand
+//   stack          online, the opponent's turn, four cards on the stack, the player's priority
+//   ritual-ready   local, the player's play 1, two Wasps in the ritual zone: both of its gold buttons, and Undo
 //   online-picker  online, the Ancient picker (Leave match)
 //   nocontest      online, a match that ended as no contest
 //
 // window.__mobileHarness: ready, the view, and the player's WP and Ancient as the state has them.
 import '../../../src/style.css';
 import { createInitialGameState, getPlayerState } from '../../../src/game/engine';
+import { computeDeadline, isStarted } from '../../../src/game/pending';
 import { applyAction } from '../../../src/game/reducer';
 import { LocalController } from '../../../src/match/LocalController';
 import { GameScreen } from '../../../src/screens/GameScreen';
@@ -76,6 +81,16 @@ function mainPhase(s: GameState, me: string, them: string): GameState {
   return { ...s, currentTurn: me, priorityPlayer: me, phase: 'play1', combatStep: 'none' };
 }
 
+/** `n` more cards like the first `defId` of the zone, each with an id of its own; the last `tapped` of them lie. */
+function more(s: GameState, uid: string, defId: string, zone: Zone, n: number, tapped = 0): GameState {
+  return withPlayer(s, uid, p => {
+    const like = [...p[zone], ...p.deck].find(c => c.defId === defId);
+    if (!like) throw new Error(`harness: no ${defId}`);
+    const copies = Array.from({ length: n }, (_, i) => ({ ...like, id: `${like.id}-${zone}-${i}`, exhausted: i >= n - tapped }));
+    return { ...p, [zone]: [...p[zone], ...copies] };
+  });
+}
+
 const harness: Harness = { ready: false, view, wp: () => 0, ancient: () => null, acts: () => [] };
 (window as unknown as { __mobileHarness: Harness }).__mobileHarness = harness;
 
@@ -95,6 +110,8 @@ function local(state: GameState): void {
 }
 
 function online(state: GameState, noContest?: string): void {
+  // The clock runs for whom the game waits for in the position as it was set.
+  if (isStarted(state)) state = { ...state, deadline: computeDeadline(state, { now: Date.now(), online: true }) };
   const ctl = new FakeOnlineController(state, ANN);
   harness.acts = () => ctl.acts.map(a => a.t);
   show(new GameScreen(() => {}, { controller: ctl, opponentName: 'Bo' }), () => ctl.state, ANN);
@@ -135,7 +152,10 @@ switch (view) {
     s = { ...s, p2State: { ...s.p2State, willPower: Math.max(s.p2State.willPower, 5) } };
     const cast = applyAction(s, BO, { t: 'playCard', cardId: ignite.id, target: 'opponent' }, { now: Date.now(), online: true });
     if (!cast.ok) throw new Error(`harness: ${cast.reason}`);
-    online(cast.state);
+    // Who casts keeps priority: it is the player's once the opponent has passed.
+    const passed = applyAction(cast.state, BO, { t: 'passPriority' }, { now: Date.now(), online: true });
+    if (!passed.ok) throw new Error(`harness: ${passed.reason}`);
+    online(passed.state);
     break;
   }
   case 'attackers': {
@@ -148,6 +168,33 @@ switch (view) {
     const s = mainPhase(picked(ANN, BO, ancient, 'misty_isle', true), BO, ANN);
     const merfolk = s.p2State.battlefield.find(c => c.defId === 'merfolk')!;
     online({ ...s, phase: 'combat', combatStep: 'blocks', priorityPlayer: ANN, p2State: { ...s.p2State, attackers: [merfolk.id] } });
+    break;
+  }
+  case 'crowd': {
+    let s = mainPhase(picked(HUMAN, WILLOW, ancient, 'misty_isle', false), HUMAN, WILLOW);
+    for (const uid of [HUMAN, WILLOW]) {
+      for (const [defId, n, tapped] of [['merfolk', 3, 1], ['wasp', 2, 0], ['insect', 2, 1], ['pondus', 1, 0]] as const) s = more(s, uid, defId, 'battlefield', n, tapped);
+      s = more(s, uid, 'landscape', 'battlefield', 6, 3);
+    }
+    s = more(more(s, HUMAN, 'ignite', 'hand', 2), HUMAN, 'grow', 'hand', 1);
+    const free = s.p1State.battlefield.filter(c => !c.exhausted && c.defId !== 'landscape');
+    local({ ...s, phase: 'combat', combatStep: 'attackers', p1State: { ...s.p1State, attackers: free.slice(1, 4).map(c => c.id) } });
+    break;
+  }
+  case 'stack': {
+    let s = mainPhase(picked(ANN, BO, ancient, 'misty_isle', true), BO, ANN);
+    for (const [by, defId, target] of [[BO, 'ignite', ANN], [BO, 'grow', undefined], [ANN, 'ignite', BO], [BO, 'spike', ANN]] as const) {
+      let card: CardInstance;
+      [s, card] = take(s, by, defId, 'hand');
+      s = withPlayer(s, by, p => ({ ...p, hand: p.hand.filter(c => c.id !== card.id) }));
+      s = { ...s, stack: [...s.stack, { id: `stack-${card.id}`, playerId: by, cardDefId: defId, cardInstanceId: card.id, target, paid: 1 }] };
+    }
+    online({ ...s, priorityPlayer: ANN });
+    break;
+  }
+  case 'ritual-ready': {
+    const s = withPlayer(mainPhase(picked(HUMAN, WILLOW, ancient, 'misty_isle', false), HUMAN, WILLOW), HUMAN, p => ({ ...p, ritualZone: [] }));
+    local(put(s, HUMAN, [['wasp', 'ritualZone'], ['wasp', 'ritualZone']]));
     break;
   }
   case 'online-picker':

@@ -162,6 +162,11 @@ describe('the scripted player', () => {
     expect(labels(two)).toEqual(['attack with all (2)', 'done declaring attackers']);
   });
 
+  it('before the attackers it presses what the board offers: on to them, or a pass when nobody is left to attack', () => {
+    expect(labels(view({ phase: 'COMBAT · PRE', buttons: btn('btn-next-phase') }))).toEqual(['enter the attackers step']);
+    expect(labels(view({ phase: 'COMBAT · PRE', buttons: btn('btn-pass-priority') }))).toEqual(['pass priority with nobody to attack']);
+  });
+
   it('passes before the damage, in either turn, and waits while the button is disabled', () => {
     // The wide board's button says only "Pass Priority": its line says the rest.
     const pass = (disabled: boolean) => ({ 'btn-pass-priority': { text: '[bolt] Pass Priority', disabled } });
@@ -172,7 +177,47 @@ describe('the scripted player', () => {
     expect(labels({ ...attack, buttons: { ...attack.buttons, 'btn-attack-all': { text: 'btn-attack-all', disabled: true } } })).toEqual(['done declaring attackers']);
   });
 
-  it('waits through replenish and draw', () => {
+  it("casts Ignite before the damage at the strongest being of the fight that it kills, on either turn, and once a turn", () => {
+    const attacker = being('Merfolk', 2, 2, { attacker: true });
+    const hurt = being('Pondus', 3, 3, { attacker: true, damage: 1 });
+    const bystander = being('Shroon', 5, 5, { damage: 4 });
+    const v = view({
+      turn: 'them', phase: 'COMBAT · PRE-DAMAGE', them: side({ beings: [attacker, hurt, bystander] }), buttons: btn('btn-pass-priority'),
+      hand: [inHand('Spike', 'spell', 3), inHand('Ignite', 'spell', 2), inHand('Grow', 'spell', 3)],
+    });
+    const mem = newTurnMemory();
+    const [cast, pass] = decide(v, mem);
+    expect([cast.label, pass.label]).toEqual(["cast Ignite at Willow's Pondus before the damage", 'pass priority before damage']);
+    cast.remember?.(mem);
+    expect(mem.pendingTarget?.target).toBe(hurt.id);
+    expect(labels(v, mem)).toEqual(['pass priority before damage']);
+    // Nobody of the fight dies of it: the being at home is left alone.
+    expect(labels({ ...v, them: side({ beings: [being('Pondus', 3, 3, { attacker: true }), bystander] }) })).toEqual(['pass priority before damage']);
+    const mine = { ...v, turn: 'you' as const, them: side({ beings: [being('Merfolk', 2, 2, { blocker: true })] }) };
+    expect(labels(mine)).toEqual(["cast Ignite at Willow's Merfolk before the damage", 'pass priority before damage']);
+  });
+
+  it("passes in every step of Willow's turn that stops for it, and casts nothing there", () => {
+    const hand = [inHand('Ignite', 'spell', 2)];
+    const them = side({ beings: [being('Merfolk', 2, 2)] });
+    const at = (phase: string, extra: Partial<GameView> = {}) => labels(view({ turn: 'them', phase, hand, them, buttons: btn('btn-pass-priority'), ...extra }));
+    expect(at('COMBAT · PRE')).toEqual(["pass priority before Willow's attackers"]);
+    expect(at('COMBAT · ATTACKED')).toEqual(['pass priority after the attack is declared']);
+    expect(at('END')).toEqual(["pass priority at the end of Willow's turn"]);
+    expect(at('PLAY 1')).toEqual(['pass priority in play 1']);
+    expect(at('COMBAT · AFTER')).toEqual(['pass priority after damage']);
+    expect(at('END', { priority: 'them' })).toEqual([]);
+    expect(at('END', { buttons: {} })).toEqual([]);
+  });
+
+  it('in its own turn it passes where auto-pass stopped in a step that only answers, and waits where the board offers no pass', () => {
+    for (const [phase, when] of [['DRAW', 'in the draw step'], ['COMBAT · ATTACKED', 'after the attack is declared'], ['COMBAT · AFTER', 'after damage']]) {
+      expect(labels(view({ phase, buttons: btn('btn-pass-priority') }))).toEqual([`pass priority ${when}`]);
+      expect(labels(view({ phase, priority: 'them' }))).toEqual([]);
+    }
+  });
+
+  it('waits through replenish', () => {
     expect(labels(view({ phase: 'REPLENISH', buttons: btn('btn-next-phase', 'btn-end-turn', 'btn-pass-priority') }))).toEqual([]);
   });
 });

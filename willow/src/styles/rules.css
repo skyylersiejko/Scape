@@ -1,7 +1,7 @@
 /* The Rules tab (ui/RulesTab.ts). On the wide board (board.css) it is a tab at the left edge of the play area,
    under the bar at the top, and its panel opens beside it, over the left of the board down to the hand's foot:
    the stack's column and Pass Priority, at the right, stay in view. The sides' rows and Discard 3, draw 1 begin
-   to the right of the tab. The small board (a phone, a small window) has no tab: the book button in its top bar
+   to the right of the tab. The other boards (a phone, a small window) have no tab: the book button in their top bar
    opens the panel over the whole screen. The panel lies over the board and the cards' tips, under a dialog and
    under what passes over the board for a moment (a ritual's message, the turn's). An online match's Chats tab
    (ui/ChatDock.ts) has its handle under this one and its panel in the same place: chats.css. */
@@ -91,7 +91,7 @@
 /* A finger has no Esc key: its close button is at the top. */
 @media (pointer: coarse) { .rules-esc { display: none; } }
 
-/* The small board: the panel over the whole screen, clear of a phone's rounded corners and its notch. It covers an
+/* The other boards: the panel over the whole screen, clear of a phone's rounded corners and its notch. It covers an
    online match's controls too (the chat, auto-pass: 600, screens/match/chrome.ts), and stays under a ritual's
    message (700) and the turn's (800). */
 .game-screen:not(.wide) > .rules-tab:has(> .side-panel:not([hidden])) { display: block; position: fixed; inset: 0; z-index: 650; }

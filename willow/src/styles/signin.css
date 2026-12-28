@@ -23,3 +23,15 @@
   .signin-behind > .start-screen { height: 100dvh; }
 }
 @media (max-width: 599.98px) { .dialog.signin-window { padding: 16px 14px 14px; } }
+/* A phone on its side: as wide as its form (account.css). The two tabs say what the heading says, so it goes; the way
+   on without an account is one row. */
+@media (min-width: 600px) and (max-height: 500px) {
+  .signin-layer { padding: 6px; }
+  .dialog.signin-window { gap: 8px; width: min(760px, 100%); padding: 10px 18px; }
+  .signin-window:has(.account-tabs) > h1 { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); }
+  .signin-window .account-tabs { margin-right: 52px; } /* the rulebook's corner */
+  .signin-window:has(> #btn-rulebook):not(:has(.account-tabs)) > h1 { min-height: 40px; } /* and without tabs */
+  .signin-foot { flex-direction: row; align-items: center; padding-top: 6px; }
+  .signin-foot-text { flex: 1; text-align: left; }
+  .signin-foot button { width: auto; flex: 1; }
+}

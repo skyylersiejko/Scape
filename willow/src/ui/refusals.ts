@@ -2,7 +2,7 @@
 // are written for the code that calls it: "that card cannot be played now", "you do not hold priority".
 // Every text here is plain text, not HTML.
 import type { CardInstance, GameState } from '../types';
-import { mainActionError } from '../game/actions/abilities';
+import { castError, mainActionError } from '../game/actions/plays';
 import type { Uid } from '../game/actions/types';
 import { CARD_DEFS } from '../game/constants';
 import { getPlayerState } from '../game/engine';
@@ -41,8 +41,12 @@ export const SENTENCES: Readonly<Record<string, string>> = {
   'no blocker changed': "That being can't block this attacker.",
   'not the blocks step': 'There is nothing to block now.',
   'cannot end the turn during combat': "You can't end the turn during combat.",
-  'choose the combat damage mode first': 'First choose how the damage counts.',
+  'choose the combat damage mode first': 'First the attacker chooses how the damage counts.',
+  'not while the attackers are chosen': 'Not while the attackers are chosen: cast it before or after that.',
+  'not while the blockers are chosen': 'Not while the blockers are chosen: cast it once they are.',
+  'not in the replenish phase': 'Nobody casts anything while the cards stand up again.',
   'a discard is still pending': 'First choose the card to discard.',
+  'the other player chooses a card of your hand first': 'First the other player chooses a card of your hand.',
 
   'those beings cannot cultivate that yard being': 'The beings you give up need exactly the power of the one in your yard.',
   'that spell cannot be studied with those sacrifices': 'Give up exactly what the spell costs: a being counts its power, a landscape 1.',
@@ -72,6 +76,10 @@ export function refusalText(reason: string, opponent: string): string {
 const notYet = (opponent: string): string => `Not yet: ${opponent} has priority.`;
 const landscapes = (n: number): string => `${n} landscape${n === 1 ? '' : 's'}`;
 
+/** A being or a landscape, of the hand or the yard, on the other player's turn. It waits for the player's own, so a reason that ends with the step or the priority would promise too much. */
+const waitsForOwnTurn = (state: GameState, uid: Uid, card: CardInstance): boolean =>
+  state.currentTurn !== uid && CARD_DEFS[card.defId].type !== 'spell';
+
 /**
  * Why `card`, in `uid`'s hand, can't be played now: the engine's conditions (playCard) in words, the
  * first that fails. Null when they all hold. What a card is aimed at is not looked at.
@@ -79,13 +87,15 @@ const landscapes = (n: number): string => `${n} landscape${n === 1 ? '' : 's'}`;
 export function whyNotPlay(state: GameState, uid: Uid, card: CardInstance, opponent: string): string | null {
   const def = CARD_DEFS[card.defId];
   if (!def) return null;
-  if (state.priorityPlayer !== uid) return notYet(opponent);
+  if (waitsForOwnTurn(state, uid, card)) return `On ${opponent}'s turn you can only cast spells.`;
+  const notNow = castError(state, uid);
+  if (notNow) return refusalText(notNow, opponent);
 
   const { cost, have } = priceOf(getPlayerState(state, uid), card);
   if (def.type === 'spell') return have < cost ? `${def.name} costs ${cost} WP, and you have ${Math.max(0, have)}.` : null;
 
-  if (state.currentTurn !== uid) return `On ${opponent}'s turn you can only cast spells.`;
   if (state.phase !== 'play1' && state.phase !== 'play2') return 'Landscapes and beings are played in a play phase.';
+  if (state.stack.length > 0) return 'Landscapes and beings are played with nothing on the stack. Pass until it is empty.';
   if (def.type === 'landscape') {
     const { most, left } = landscapesOf(state, uid);
     return left <= 0 ? `You can play ${landscapes(most)} this turn, and you have.` : null;
@@ -98,7 +108,8 @@ export function whyNotFromYard(state: GameState, uid: Uid, card: CardInstance, o
   const def = CARD_DEFS[card.defId];
   const no = `${def?.name ?? 'That card'} can't be used now.`;
   if (!def) return no;
-  if (state.priorityPlayer !== uid) return notYet(opponent);
+  const notNow = castError(state, uid);
+  if (notNow) return refusalText(waitsForOwnTurn(state, uid, card) ? 'only on your own turn' : notNow, opponent);
   if (finalBlowStriker(state) !== null) return 'During a final blow only an Ignite or a Spike from the hand can be cast.';
   if (def.type === 'spell') {
     if (def.spellType === 'cancel' && state.stack.length === 0) return SENTENCES['there is no card on the stack to cancel'];
