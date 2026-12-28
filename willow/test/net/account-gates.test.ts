@@ -19,8 +19,9 @@ import { FakeWorld } from './account-fakes';
 
 const RAW_CONFIG = JSON.parse(readFileSync(new URL('../../tools/config/config.prod.json', import.meta.url), 'utf8')) as Record<string, any>;
 const CONFIG = readConfig(RAW_CONFIG);
-const FEATURES: Feature[] = ['ranked', 'chat', 'dm', 'matchText', 'friends', 'report'];
-const LIMITS_OF = { ranked: 'ranked', chat: 'chat', dm: 'dm', matchText: 'mchat', friends: 'fr', report: 'rep' } as const satisfies Record<Feature, keyof typeof FEATURE_LIMITS>;
+const FEATURES: Feature[] = ['ranked', 'cup', 'chat', 'dm', 'matchText', 'friends', 'report'];
+/** Signing up for the cup has none. */
+const LIMITS_OF = [['ranked', 'ranked'], ['chat', 'chat'], ['dm', 'dm'], ['matchText', 'mchat'], ['friends', 'fr'], ['report', 'rep']] as const satisfies ReadonlyArray<readonly [Feature, keyof typeof FEATURE_LIMITS]>;
 const NOW = Date.UTC(2026, 11, 17, 12, 0);
 const HOUR = 3_600_000;
 
@@ -93,6 +94,7 @@ describe('firstMissing', () => {
     });
     expect(table).toEqual({
       ranked: row({ banned: 'ban' }),
+      cup: row({ banned: 'ban' }),
       chat: row({ muted: 'mute' }),
       dm: row({ muted: 'mute' }),
       // Typed words to the opponent are for premium members; muted, a member is muted all the same.
@@ -104,8 +106,8 @@ describe('firstMissing', () => {
 
   it.each<[Feature, string[]]>([
     ['ranked', ['flags', 'ranked']], ['ranked', ['elo', 'rows', 'r16']], ['ranked', ['season']], ['ranked', ['sp', 'game']],
-    ['chat', ['flags', 'chat']], ['dm', ['flags', 'dm']],
-    ...FEATURES.flatMap((feature) => FEATURE_LIMITS[LIMITS_OF[feature]].map((name): [Feature, string[]] => [feature, ['limits', name]])),
+    ['cup', ['cup']], ['chat', ['flags', 'chat']], ['dm', ['flags', 'dm']],
+    ...LIMITS_OF.flatMap(([feature, limits]) => FEATURE_LIMITS[limits].map((name): [Feature, string[]] => [feature, ['limits', name]])),
   ])('%s is closed when %j is missing in /config, and nothing else is', (feature, path) => {
     const config = without(...path);
     expect(what(feature, { config })).toBe('closed');
@@ -167,6 +169,7 @@ describe('firstMissing', () => {
       new Date(ms).toLocaleString(undefined, { hour: '2-digit', minute: '2-digit', ...options }).replaceAll('\u202f', ' ');
     expect(text('ranked', { account: guest })).toBe('Create an account to play ranked');
     expect(text('ranked', { account: { ...guest, signedOut: true } })).toBe('Sign in again to play ranked');
+    expect(text('cup', { account: guest })).toBe('Create an account to sign up for the cup');
     expect(text('chat', { account: noName })).toBe('Choose a username to chat');
     expect(text('dm', { account: notVerified })).toBe('Verify your email to write messages');
     expect(text('friends', { account: refused })).toBe("You can't add friends with this email address");

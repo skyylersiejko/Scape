@@ -108,8 +108,11 @@ const isPoster = (account: Account): boolean => account.verified && account.inbo
 
 // ── What a player may do ──────────────────────────────────────────────────────
 
-/** `chat`: posts in the lobby. `matchText`: typed text in a match, for premium members (emotes are for everybody). */
-export type Feature = 'ranked' | 'chat' | 'dm' | 'matchText' | 'friends' | 'report';
+/**
+ * `cup`: signing up for the Saturday Cup. `chat`: posts in the lobby. `matchText`: typed text in a match, for premium
+ * members (emotes are for everybody).
+ */
+export type Feature = 'ranked' | 'cup' | 'chat' | 'dm' | 'matchText' | 'friends' | 'report';
 
 /** The first thing that is missing, in the player's words. */
 export interface Missing {
@@ -165,6 +168,12 @@ const FEATURES: Readonly<Record<Feature, FeatureRules>> = {
     open: (c) => c.flags.ranked && applyConfigOf(c) !== null
       && limitsOf(c, ...FEATURE_LIMITS.ranked) !== null,
     needs: ['account', 'username', 'verify', 'inbox', 'ban', 'disputes', 'pending', 'limit'],
+  },
+  cup: {
+    to: 'sign up for the cup',
+    closed: 'There is no cup right now',
+    open: (c) => c.cups !== null,
+    needs: ['account', 'username', 'verify', 'inbox', 'ban'],
   },
   chat: {
     to: 'chat',

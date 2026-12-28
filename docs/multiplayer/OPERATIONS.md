@@ -49,6 +49,7 @@ measured; the TLS handshake of a new connection (about 5 KB) is an estimate.
 | The own profile and another player's (20 games each) | 2.2 KB and 2.8 KB, when they are opened; within a minute nothing more |
 | Leaderboard (100 rows) | 3.6 KB |
 | The Saturday Cup's table | 1.1 KB with 13 players, about 4 KB with the 50 it shows at most; 110 bytes for each result that comes in while it is open |
+| How many have signed up for the cup | 0.15 KB for a guest and 0.35 KB for an account each time the Play tab or the Cup tab opens, then 83 bytes for each sign-up while one of them is open (worked out from the length of the messages) |
 | Friends panel with 20 friends online; a friend's message | 5.7 KB when the lobby opens; about 200 bytes |
 | A message in a match | about 285 bytes to the opponent |
 
@@ -57,7 +58,7 @@ measured; the TLS handshake of a new connection (about 5 KB) is an estimate.
 | A finished match | 1.0 KB plus 105 bytes per action: about **22 KB** for 200 actions, with its chat |
 | A ranked game, besides its match | two history rows of 115 bytes, never deleted: about 25 MB a year at 50 players online. Ratings, SP, board rows are overwritten, not added |
 | An account's picture, card back, purchases and achievements | under 1 KB in all, once |
-| A player's points in one Saturday Cup | about 0.1 KB |
+| A player's sign-up and points in one Saturday Cup | about 0.15 KB |
 | The lobby chat, private messages, match chat | bounded by design: the lobby keeps its last 500 messages, a pair of friends their last 100, a match its last 32 |
 
 | Hosting (the web page itself) | Size |
@@ -354,6 +355,9 @@ Every Saturday from noon to 3 PM in Los Angeles every ranked game counts, and th
 the crown for a week. It runs by itself: nobody starts it, ends it or counts points. What it needs
 is a calendar with the next Saturdays, and that one you renew.
 
+Players can sign up for it, and everybody in the lobby sees how many have. That only says who is
+coming: every ranked game in the hours counts, and the first one signs its player up.
+
 **Every three months, the calendar.** From `willow/`:
 
 ```
@@ -390,7 +394,8 @@ points) and the crown (12) ask for is part of the game and its rules, and needs 
    reads. Without `why` the ban counts all the same, but the player reads only until when. A ban
    from the console has no entry in the Log, but it stands in the tab's list of ranked bans, where
    you can lift it.
-2. In the console, delete `cup/<day>/s/<player id>`, their row in the table.
+2. In the console, delete `cup/<day>/s/<player id>`, their row in the table, and their sign-up,
+   `cup/<day>/in/<player id>`. Then make the number `cup/<day>/n` one smaller.
 3. If `cup/<day>/top` names them: set its `u`, `n` and `p` to the player id, the name and the points
    of the best row that is left; of several with as many points, the one with the smallest `at`. If
    nobody is left, delete `top`.
@@ -399,8 +404,8 @@ points) and the crown (12) ask for is part of the game and its rules, and needs 
 
 Players who have the game open see a new champion when they open it the next time.
 
-The points of past cups stay in the database, about 0.1 KB for each player and cup, and nothing
-shows them. You may delete `cup/<day>` of a cup that is more than a month old.
+The points and sign-ups of past cups stay in the database, about 0.15 KB for each player and cup, and
+nothing shows them. You may delete `cup/<day>` of a cup that is more than a month old.
 
 ## Making somebody admin or moderator
 
@@ -441,7 +446,7 @@ needs the player's name). The table of the last Saturday Cup shows the old name 
 matters, change `n` in `cup/<day>/s/<player id>`, and in `cup/<day>/top` if they won.
 
 To remove a person completely, also delete their user in Authentication, Users. Their other rows
-(ratings, history, wallet, purchases, achievements, points in the cups, friends, messages) stay under
+(ratings, history, wallet, purchases, achievements, points and sign-ups in the cups, friends, messages) stay under
 the player id; the full list of top-level names is in `CONTRACT.md` §3.
 
 ## An account made with somebody else's address
