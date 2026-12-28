@@ -697,7 +697,7 @@
           ],
           "$uid": {
             ".read": "auth != null",
-            ".write": "auth != null && auth.uid === $uid && root.child('ratings/' + $uid + '/m').isString() && root.child('ratings/' + $uid + '/m').val().matches(/^[-0-9A-Za-z_]{20}$/) && root.child('matches/' + root.child('ratings/' + $uid + '/m').val() + '/meta/at').val() >= root.child('config/cups/' + $k + '/from').val() && root.child('matches/' + root.child('ratings/' + $uid + '/m').val() + '/meta/at').val() < root.child('config/cups/' + $k + '/to').val() && now <= root.child('config/cups/' + $k + '/end').val() && newData.child('g').val() === root.child('ratings/' + $uid + '/g').val() && (data.exists() ? data.child('g').val() : 0) < root.child('ratings/' + $uid + '/g').val() && ((root.child('ratings/' + $uid + '/st').val() > 0 && newData.child('w').val() === (data.exists() ? data.child('w').val() : 0) + 1 && newData.child('l').val() === (data.exists() ? data.child('l').val() : 0) + 0 && newData.child('p').val() === (data.exists() ? data.child('p').val() : 0) + ((root.child('ratings/' + $uid + '/st').val() >= 3 && (data.exists() ? data.child('w').val() : 0) >= 2) ? root.child('config/cup/run').val() : root.child('config/cup/win').val())) || (root.child('ratings/' + $uid + '/st').val() < 0 && root.child('history/' + $uid + '/' + root.child('ratings/' + $uid + '/m').val() + '/why').val() === 'game' && newData.child('w').val() === (data.exists() ? data.child('w').val() : 0) + 0 && newData.child('l').val() === (data.exists() ? data.child('l').val() : 0) + 1 && newData.child('p').val() === (data.exists() ? data.child('p').val() : 0) + root.child('config/cup/loss').val())) && newData.child('n').val() === root.child('profiles/' + $uid + '/n').val() && newData.child('at').val() === now && !(root.child('mod/rb/' + $uid + '/until').isNumber() && root.child('mod/rb/' + $uid + '/until').val() > now) && newData.parent().parent().parent().parent().child('cup/' + $k + '/top/p').val() >= newData.child('p').val()",
+            ".write": "auth != null && auth.uid === $uid && root.child('ratings/' + $uid + '/m').isString() && root.child('ratings/' + $uid + '/m').val().matches(/^[-0-9A-Za-z_]{20}$/) && root.child('matches/' + root.child('ratings/' + $uid + '/m').val() + '/meta/at').val() >= root.child('config/cups/' + $k + '/from').val() && root.child('matches/' + root.child('ratings/' + $uid + '/m').val() + '/meta/at').val() < root.child('config/cups/' + $k + '/to').val() && now <= root.child('config/cups/' + $k + '/end').val() && newData.child('g').val() === root.child('ratings/' + $uid + '/g').val() && (data.exists() ? data.child('g').val() : 0) < root.child('ratings/' + $uid + '/g').val() && ((root.child('ratings/' + $uid + '/st').val() > 0 && newData.child('w').val() === (data.exists() ? data.child('w').val() : 0) + 1 && newData.child('l').val() === (data.exists() ? data.child('l').val() : 0) + 0 && newData.child('p').val() === (data.exists() ? data.child('p').val() : 0) + ((root.child('ratings/' + $uid + '/st').val() >= 3 && (data.exists() ? data.child('w').val() : 0) >= 2) ? root.child('config/cup/run').val() : root.child('config/cup/win').val())) || (root.child('ratings/' + $uid + '/st').val() < 0 && root.child('history/' + $uid + '/' + root.child('ratings/' + $uid + '/m').val() + '/why').val() === 'game' && newData.child('w').val() === (data.exists() ? data.child('w').val() : 0) + 0 && newData.child('l').val() === (data.exists() ? data.child('l').val() : 0) + 1 && newData.child('p').val() === (data.exists() ? data.child('p').val() : 0) + root.child('config/cup/loss').val())) && newData.child('n').val() === root.child('profiles/' + $uid + '/n').val() && newData.child('at').val() === now && !(root.child('mod/rb/' + $uid + '/until').isNumber() && root.child('mod/rb/' + $uid + '/until').val() > now) && newData.parent().parent().parent().parent().child('cup/' + $k + '/top/p').val() >= newData.child('p').val() && newData.parent().parent().parent().parent().child('cup/' + $k + '/in/' + $uid).exists()",
             ".validate": "newData.getPriority() === root.getPriority() && newData.hasChildren(['n', 'p', 'w', 'l', 'g', 'at'])",
             "n": {
               ".validate": "newData.getPriority() === root.getPriority() && newData.isString()"
@@ -738,6 +738,18 @@
           "$other": {
             ".validate": false
           }
+        },
+        "in": {
+          "$uid": {
+            ".read": "auth != null && auth.uid === $uid",
+            ".write": "auth != null && auth.uid === $uid && ((!data.exists() && newData.parent().parent().parent().parent().child('cup/' + $k + '/n').val() === (root.child('cup/' + $k + '/n').exists() ? (root.child('cup/' + $k + '/n').val() + 1) : 1) && (newData.parent().parent().parent().parent().child('cup/' + $k + '/s/' + $uid).child('at').val() === now || (now < root.child('config/cups/' + $k + '/to').val() && auth.token.firebase.sign_in_provider === 'password' && auth.token.email_verified === true && auth.token.email != null && root.child('em/' + (auth.token.email.toLowerCase().replace('@googlemail.com', '@gmail.com').endsWith('@gmail.com') ? (auth.token.email.toLowerCase().replace('@googlemail.com', '@gmail.com').replace('@gmail.com', '').replace('.', '') + '@gmail,com') : auth.token.email.toLowerCase().replace('@googlemail.com', '@gmail.com').replace('.', ','))).val() === auth.uid && root.child('profiles/' + $uid + '/n').isString() && !(root.child('mod/rb/' + $uid + '/until').isNumber() && root.child('mod/rb/' + $uid + '/until').val() > now) && newData.parent().parent().parent().parent().child('rate/' + $uid + '/cup/at').val() === now && root.child('rate/' + $uid + '/cup/at').val() !== now))) || (!newData.exists() && newData.parent().parent().parent().parent().child('cup/' + $k + '/n').val() === root.child('cup/' + $k + '/n').val() - 1 && now < root.child('config/cups/' + $k + '/to').val() && !newData.parent().parent().parent().parent().child('cup/' + $k + '/s/' + $uid).exists()))",
+            ".validate": "newData.getPriority() === root.getPriority() && newData.val() === now"
+          }
+        },
+        "n": {
+          ".read": "auth != null",
+          ".write": "auth != null && root.child('cup/' + $k + '/in/' + auth.uid).exists() !== newData.parent().parent().parent().child('cup/' + $k + '/in/' + auth.uid).exists()",
+          ".validate": "newData.getPriority() === root.getPriority() && newData.isNumber()"
         }
       }
     },
@@ -844,6 +856,16 @@
         "q": {
           ".write": "auth != null && auth.uid === $uid && newData.exists()",
           ".validate": "newData.getPriority() === root.getPriority() && newData.hasChildren(['at']) && newData.child('at').val() === now && (!data.exists() || (data.child('at').isNumber() && now - data.child('at').val() >= 2000))",
+          "at": {
+            ".validate": "newData.getPriority() === root.getPriority() && newData.val() === now"
+          },
+          "$other": {
+            ".validate": false
+          }
+        },
+        "cup": {
+          ".write": "auth != null && auth.uid === $uid && newData.exists()",
+          ".validate": "newData.getPriority() === root.getPriority() && newData.hasChildren(['at']) && newData.child('at').val() === now && (!data.exists() || (data.child('at').isNumber() && now - data.child('at').val() >= 60000))",
           "at": {
             ".validate": "newData.getPriority() === root.getPriority() && newData.val() === now"
           },

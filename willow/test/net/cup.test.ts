@@ -7,6 +7,7 @@ import type { Cup } from '../../src/net/config';
 import { newCupRow } from '../../src/net/contract';
 import { CUP_TRIES, cupOf, cupRowOf, cupsAt } from '../../src/net/cup';
 import { FakeWorld } from './account-fakes';
+import { serverValue } from './fakes';
 
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
@@ -59,10 +60,10 @@ describe('a row', () => {
 
 // ── The page ──────────────────────────────────────────────────────────────────
 
-/** As the database: what holds the server's time gets it. */
+/** As the database: the server's time and what is added to a number are worked out. */
 class World extends FakeWorld {
   override put(writes: Record<string, unknown>): void {
-    super.put(JSON.parse(JSON.stringify(writes), (_key, value) => (value !== null && typeof value === 'object' && '.sv' in value ? Date.now() : value)));
+    super.put(Object.fromEntries(Object.entries(writes).map(([path, value]) => [path, serverValue(value, this.value(path), Date.now())])));
   }
 }
 const M = (n: number) => `-Nabcdefghijklmnop${String(n).padStart(2, '0')}`;
@@ -93,6 +94,8 @@ async function page(rows: Record<string, unknown> = {}, player: { email?: string
 }
 const later = (ms = 0) => vi.advanceTimersByTimeAsync(ms);
 const [ROW, TOP] = ['cup/2026-12-19/s/me1', 'cup/2026-12-19/top'];
+/** The player's sign-up and how many have signed up. */
+const [ENTRY, COUNT] = ['cup/2026-12-19/in/me1', 'cup/2026-12-19/n'];
 
 beforeEach(() => { vi.useFakeTimers({ now: DEC19 + HOUR }); });
 afterEach(() => {
@@ -208,7 +211,7 @@ describe('what the page knows', () => {
 
 describe('handing a game in', () => {
   it('right after it was applied: the points and the first place, in one update', async () => {
-    const p = await page(FOX);
+    const p = await page({ ...FOX, [ENTRY]: 5, [COUNT]: 4 });
     const cup = await p.open();
     p.world.put(game(1, 1));
     await later();
@@ -216,6 +219,29 @@ describe('handing a game in', () => {
     expect(p.row()).toEqual({ n: 'Fox', p: 3, w: 1, l: 0, g: 13, at: DEC19 + HOUR });
     expect(p.world.value(TOP)).toEqual({ u: 'me1', n: 'Fox', p: 3 });
     expect(cup.mine?.p).toBe(3);
+  });
+
+  it('the first one signs up a player who has not done so, and nobody twice', async () => {
+    const p = await page({ ...FOX, [COUNT]: 4 });
+    await p.open();
+    p.world.put(game(1, 1));
+    await later();
+    expect([p.sent(), p.world.value(ENTRY), p.world.value(COUNT)]).toEqual([[[ROW, TOP, ENTRY, COUNT]], DEC19 + HOUR, 5]);
+    p.world.put(game(2, 2, { g: 14 }));
+    await later();
+    expect([p.sent().slice(1), p.world.value(COUNT)]).toEqual([[[ROW, TOP]], 5]);
+  });
+
+  it('signed up in another tab at the same moment: it reads again, and then only the points are missing', async () => {
+    const p = await page(FOX);
+    await p.open();
+    p.world.rule = (writes) => {
+      p.world.taken = { [ENTRY]: 7, [COUNT]: 1 };
+      return !(ENTRY in writes);
+    };
+    p.world.put(game(1, 1));
+    await later(1_000);
+    expect([p.sent(), p.world.value(ENTRY), p.world.value(COUNT)]).toEqual([[[ROW, TOP, ENTRY, COUNT], [ROW, TOP]], 7, 1]);
   });
 
   it('each game once; the next one counts on', async () => {
@@ -235,7 +261,7 @@ describe('handing a game in', () => {
   });
 
   it('the first place stays with somebody who has as many points', async () => {
-    const p = await page({ ...FOX, [TOP]: { u: 'u7', n: 'Thistle', p: 3 } });
+    const p = await page({ ...FOX, [ENTRY]: 5, [TOP]: { u: 'u7', n: 'Thistle', p: 3 } });
     await p.open();
     p.world.put(game(1, 1));
     await later();
@@ -308,7 +334,7 @@ describe('handing a game in', () => {
 
   it('another player takes the first place at the same moment: it reads again and tries again', async () => {
     vi.spyOn(Math, 'random').mockReturnValue(0.5);
-    const p = await page(FOX);
+    const p = await page({ ...FOX, [ENTRY]: 5 });
     await p.open();
     let refused = 0;
     p.world.rule = (writes) => {

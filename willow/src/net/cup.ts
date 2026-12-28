@@ -4,11 +4,13 @@
 // It also hands in the player's games. Every ranked game that was paired in a cup's hours counts, and
 // the page finds it in the own rating, whoever applied it: right after the game, or when the page is
 // opened again before the cup's end. The server takes a game once, so two pages of one player do no harm.
+// The first one signs up a player who has not done so (cupSignUp.ts).
 
 import type { OnlineContext } from '../main';
 import { accountOf } from './account';
 import { configOf, type Cup } from './config';
 import {
+  cupEntryPath,
   cupRowPath,
   cupScoreUpdate,
   cupTopPath,
@@ -182,11 +184,11 @@ function openCup({ client, uid }: Pick<OnlineContext, 'client' | 'uid'>): PageCu
       return;
     }
     for (let left = CUP_TRIES - 1; ; left -= 1) {
-      const [row, top] = await Promise.all([one(cupRowPath(cup.k, uid)), one(cupTopPath(cup.k))]);
+      const [row, top, entry] = await Promise.all([one(cupRowPath(cup.k, uid)), one(cupTopPath(cup.k)), one(cupEntryPath(cup.k, uid))]);
       const before = cupRowOf(row);
       if (before !== null && before.g >= last.g) return; // another page of the player was faster
       try {
-        await update(ref(client.db), cupScoreUpdate({ k: cup.k, uid, name, row: before, top: cupTopOf(top), rating: last, points }, serverTimestamp()));
+        await update(ref(client.db), cupScoreUpdate({ k: cup.k, uid, name, row: before, top: cupTopOf(top), signedUp: entry !== null, rating: last, points }, serverTimestamp()));
         return;
       } catch (error) {
         if (!isLast()) return;

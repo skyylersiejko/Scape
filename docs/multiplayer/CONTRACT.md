@@ -137,6 +137,7 @@ Tests use the **test values** (`TEST_LIMITS`): the emulator's `now` is real time
 | `GIANT_GAIN` | 20 | 20 | points | rules, clients | Rating points of one win that `giant` asks for. |
 | `CUP_CROWN_MIN` | 12 | 12 | points | rules, clients | Points of a cup's first place that `champion` and the crown ask for (§4.17). |
 | `CUP_RUN` | 3 | 3 | wins | rules, clients | From this win in a row on, all of them in the cup, a win brings `config/cup/run`. |
+| `CUP_SIGN_UP_GAP_MS` | 60000 | 60000 | ms | rules, clients | Shortest time between two sign-ups of one player for a cup; taking one back is free (§4.17). |
 | `DEBUG_LOGS_KEPT` | 5 | 5 | logs | clients | Debug logs a client keeps on the device (§9). |
 <!-- contract-constants:end -->
 
@@ -227,6 +228,9 @@ All paths are from the database root. **NR** means the database as it will be af
 | `cup/{k}/s` | `cupRowsPath(k)` | everybody's points in that cup | (container) |
 | `cup/{k}/s/{uid}` | `cupRowPath(k, uid)` | `{n, p, w, l, g, at}` | the account, once for each game of the cup (§4.17) |
 | `cup/{k}/top` | `cupTopPath(k)` | `{u, n, p}` | who takes the first place |
+| `cup/{k}/in/{uid}` | `cupEntryPath(k, uid)` | number: when the player signed up | the account, for itself; deleted when it takes that back (§4.17) |
+| `cup/{k}/n` | `cupCountPath(k)` | number: how many have signed up | who signs up or takes it back, by one |
+| `rate/{uid}/cup` | `cupStampPath(uid)` | `{at}` | the account, with each sign-up |
 | `past/{uid}` | `pastPath(uid)` | the player's last `PAST_RING` online games | (container) |
 | `past/{uid}/{slot}` | `pastRowPath(uid, n)` | `{s, m, k, c?, o, n?, r, a?, b?, t, l, d?, at}` | the owner, after the game's result (§4.18) |
 | `lineage/{uid}` | `lineagePath(uid)` | `{on, v, at, e?}`; `e/{slot}` = `{k, m, n, g, u, at}` | the owner, a verified account with its inbox, one version more at each write, `LINEAGE_GAP_MS` apart; the owner deletes it at any time (§4.19) |
@@ -417,7 +421,7 @@ Signed in means any user, guests included. A single read is one key, never the l
 - `matches/{mid}` and everything under it: the two participants, and admins, who replay disputed games.
 - `usernames/{key}`, `profiles/{uid}`, `ratings/{uid}`, `wallet/{uid}`: signed in, single reads. Either player needs both players' rows to build an apply.
 - `ach/{uid}`: signed in, the whole node of one player. `shop/{uid}`: the owner.
-- `cup/{k}/s`: signed in, as `orderByChild('p').limitToLast(n)`, `n ≤ CUP_QUERY_MAX` (50) (`.indexOn: ["p"]`), and single rows. `cup/{k}/top`: signed in.
+- `cup/{k}/s`: signed in, as `orderByChild('p').limitToLast(n)`, `n ≤ CUP_QUERY_MAX` (50) (`.indexOn: ["p"]`), and single rows. `cup/{k}/top` and `cup/{k}/n`, how many have signed up: signed in. `cup/{k}/in/{uid}`: the owner, so nobody can look up who has.
 - `em/{ekey}`: only the account that claimed it, so nobody can probe for addresses.
 - `history/{uid}`: signed in, as `orderByChild('at').limitToLast(n)`, `n ≤ HISTORY_QUERY_MAX` (50) (`.indexOn: ["at"]`), and single rows.
 - `lb/{season}`: signed in, as `orderByChild('r').limitToLast(n)`, `n ≤ LB_QUERY_MAX` (100) (`.indexOn: ["r"]`). The highest rating comes last.
@@ -672,13 +676,24 @@ Every ranked game that is paired in a cup's hours (`config/cups/{k}`, §4.14) br
   - **A loss** (`st < 0`): only with `root history/{uid}/{m}/why === 'game'`, so one that was played to its end; `l` one more, `w` the same, `p` more by `config/cup/loss`. A conceded game, a timeout, a game that was left and a ruling bring the loser nothing.
   - `n === root profiles/{uid}/n`; `at === now`; no ranked ban (`RBAN`, §4.11).
   - **The first place keeps up:** NR `cup/{k}/top/p >= p`.
+  - **Who plays has signed up:** NR `cup/{k}/in/{uid}` exists (below).
 - A game has to be handed in before the player's next one is applied, because `ratings/{uid}/m` names only the last. A result that comes in after `end` doesn't count.
 
 **`cup/{k}/top`** = `{u, n, p}`: the first place. It is written by `u` itself, with `n` and `p` as they are in its own row NR, and only with more points than before. So it is always the true best, and of several players with the same points the one who got there first. Once `now > end`, whoever stands there has won the cup. Never deleted by a client: taking a cheater out is a correction in the console (OPERATIONS.md).
 
-`newCupRow(old, rating, points)` computes the row, `cupScoreUpdate(input, ts)` the update: the row, and the first place when that has fewer points.
+**`cup/{k}/in/{uid}`** = when the player signed up, **`cup/{k}/n`** = how many have. Signing up says that a player is coming, no more: every ranked game in the hours counts, signed up or not, and the first one that is handed in signs its player up. So while a cup is on, the number is also the number of those who play. Row and number change in one update:
+
+- **A new row:** `auth.uid === $uid`; root has none; `=== now`; NR `n` is root `n + 1`, or 1 when there was no number; and one of two things comes with it:
+  - **The player signs up:** `now < to` of `config/cups/{k}`, also long before the hours begin; `POSTER`; a username; not `RBAN`; and the stamp `rate/{uid}/cup`, NR `at === now` and root `at !== now`. Its own rule keeps a minute between two of them (`CUP_SIGN_UP_GAP_MS`), because everybody who looks at the cup hears of each.
+  - **A game is handed in:** NR `cup/{k}/s/{uid}/at === now`, which the rule above proves, until `end`.
+- **Taking it back:** the own row goes; NR `n` is root `n - 1`; `now < to`; and the player has no points in this cup, NR. It needs no stamp: the way back in does.
+- **`n`** changes only together with the writer's own row: root and NR differ in whether `cup/{k}/in/{auth.uid}` exists. By how much is that row's rule. So it is always the number of rows, and a page that shows it reads one value, never the rows. One account counts once; who has several inboxes can count several times.
+
+`newCupRow(old, rating, points)` computes the row, `cupScoreUpdate(input, ts)` the update: the row, the first place when that has fewer points, and the sign-up of a player without one. `cupSignUpUpdate(k, uid, ts)` signs up, `cupTakeBackUpdate(k, uid)` takes it back. All three let the server add to the number (`increment`), so of two players at the same moment both are in, and nobody has to read it first; a number that is out of date is refused.
 
 **The client** (`src/net/cup.ts`, one for each page). `cupsAt(calendar, now)` says which cup is on, which one comes and which was the last, and when that changes. The page listens to the own row of the cup that began last and reads the first place of the last one that is over: the champion, when it has at least `CUP_CROWN_MIN` points, wears a crown beside the name until the next cup is over (`src/ui/crown.ts`). It looks at the own rating, which the page follows anyway, and hands in what belongs to the cup that is on, also a game that another page applied while this one was closed. When the update is refused because another player took the first place in between, it reads both rows again and tries again, up to five times. A result of the page's own that the server takes back is let go, and handed in once it is there for good. The table (`src/screens/lobby/CupPanel.ts`) is followed while its tab is on screen.
+
+`src/net/cupSignUp.ts`, also one for each page, is about the cup that is on until its hours are over, and then about the next one. While the box on Play or the Cup tab is on screen it listens to that cup's `n`, and for an account to its own row. Before it signs a player up it reads the stamp, and within the minute it sends nothing; without a connection neither, because the SDK would keep the update and send it when nobody expects it any more.
 
 ### 4.18 Past games: `past/{uid}`
 
@@ -1113,7 +1128,7 @@ Every client of this version decides winners this way. One that doesn't would di
 - **Seven of the achievements** (`REPORTED_ACHIEVEMENTS`, §4.15) are the player's own word. They unlock looks only: parts of a card back (§4.16).
 - **Placement games against Willow** (§4.12) are the player's own word: the rules check that the game began from a ranked search nobody had paired, in placement, and count it once, but they never see the game. Ten such games place a player at its rating without one real opponent, and a second account gets placed as fast. They move no rating, win, loss or streak, bring no SP, cup points or achievement about ranked games, and are counted in `g − w − l`.
 - **Willow's lineage** (§4.19) is the player's own word: a player can put any well-formed lessons into its own row. They change only that player's own games against Willow.
-- **Floods.** The rules can't limit reads: a script can burn the Spark download quota. 100 connections is Spark's cap. What one player sends to everybody is limited: one write that leaves its lobby row online and one casual join every 2 s (§4.1, §4.2). That counts per player, and guests are free.
+- **Floods.** The rules can't limit reads: a script can burn the Spark download quota. 100 connections is Spark's cap. What one player sends to everybody is limited: one write that leaves its lobby row online and one casual join every 2 s (§4.1, §4.2), and one sign-up for a cup every minute (§4.17). That counts per player, and guests are free; a sign-up takes an account.
 
 ## 11. Changing this contract
 
@@ -1214,3 +1229,4 @@ Chat, friends, direct messages, blocks, reports, mutes, ranked bans and the mode
   - **Auto-pass** (§6.8) is held only for a player who may have left, no longer for one whose time ran out while they were playing.
   - **Gone:** the 30 s for each decision, the turn window of version 2 and three timeouts as a loss, with the limits `turnShownMs`, `turnMs`, `afkLimit`, `windowMs` and `windowShownMs`. A game against Willow still has 30 s for each decision, and its pause.
   - **Unchanged:** everything else: the moves and their encoding, the log, the default of each timeout, abandon, results and ranked play.
+- **The lobby's numbers** (Sun 27 Dec 2026, N27; the owner: "lets make sure we have a public lobby number diaplying how many players are logged on. and how many people are signed up for a specific tournament in the lobby dashboard"; §3, §4, §4.1, §4.10, §4.17, §6.1, §10): signing up for the Saturday Cup, `cup/{k}/in/{uid}`, `cup/{k}/n` and `rate/{uid}/cup`, and a row in `cup/{k}/s` asks for the player's sign-up in the same update. The lobby follows the players online on every tab and up to 101 of them. Nothing is played differently, so the protocol version stays; it comes with the release of version 9. A page from before it can't hand in a game of a player who has not signed up.

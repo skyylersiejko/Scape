@@ -1137,6 +1137,8 @@ export function locksOf(skin: string): SkinLock[] {
 
 /** From this win in a row on, all of them in the cup, a win brings config/cup/run instead of config/cup/win. */
 export const CUP_RUN = 3;
+/** The shortest time between two sign-ups of one player: everybody who looks at the cup hears of each. Taking one back is free. */
+export const CUP_SIGN_UP_GAP_MS = 60_000;
 /**
  * cup/{k}/s/{uid}: n username, p points, w won, l lost. g is the player's count of ranked games
  * (ratings/{uid}/g) with the last one that was handed in, so that none counts twice.
@@ -1434,6 +1436,18 @@ export function cupRowPath(k: string, uid: Uid): string {
 /** Its first place. */
 export function cupTopPath(k: string): string {
   return `${CUP_ROOT}/${seg('cup key', CUP_KEY_RE, k)}/top`;
+}
+/** When the player signed up for it. Only the player reads it. */
+export function cupEntryPath(k: string, uid: Uid): string {
+  return `${CUP_ROOT}/${seg('cup key', CUP_KEY_RE, k)}/in/${uidSeg(uid)}`;
+}
+/** How many have. */
+export function cupCountPath(k: string): string {
+  return `${CUP_ROOT}/${seg('cup key', CUP_KEY_RE, k)}/n`;
+}
+/** When the player last signed up for a cup: {at}, for CUP_SIGN_UP_GAP_MS. */
+export function cupStampPath(uid: Uid): string {
+  return `rate/${uidSeg(uid)}/cup`;
 }
 
 /** The slot of the player's game number n in past/{uid}: k{n % PAST_RING}. */
@@ -1930,6 +1944,8 @@ export interface CupScoreInput {
   /** The player's row and the first place of the cup so far. */
   row: CupRow | null;
   top: CupTop | null;
+  /** The player has signed up. If not, the game does it. */
+  signedUp: boolean;
   rating: Pick<RatingRow, 'g' | 'st'>;
   points: ConfigCup;
 }
@@ -1942,7 +1958,19 @@ export function cupScoreUpdate(i: CupScoreInput, ts: ServerStamp): Record<string
     const top: CupTop = { u: i.uid, n: i.name, p: row.p };
     out[cupTopPath(i.k)] = top;
   }
-  return out;
+  return i.signedUp ? out : { ...out, ...cupEntry(i.k, i.uid, ts) };
+}
+
+/** The player's row and the number go together. The server counts, so of two players at the same moment both are in. */
+const cupEntry = (k: string, uid: Uid, ts: ServerStamp) => ({ [cupEntryPath(k, uid)]: ts, [cupCountPath(k)]: PLUS_ONE });
+
+/** Signs the player up for a cup, which only says that they are coming: every ranked game in its hours counts. */
+export function cupSignUpUpdate(k: string, uid: Uid, ts: ServerStamp): Record<string, unknown> {
+  return { ...cupEntry(k, uid, ts), [cupStampPath(uid)]: { at: ts } };
+}
+/** Takes that back. Nobody can who has points in the cup. */
+export function cupTakeBackUpdate(k: string, uid: Uid): Record<string, unknown> {
+  return { [cupEntryPath(k, uid)]: null, [cupCountPath(k)]: MINUS_ONE };
 }
 
 // Willow's lineage.
@@ -1985,10 +2013,11 @@ export interface RankedDisputeInput extends LockClears {
 }
 
 /**
- * firebase's increment(1), spelled out because this file imports nothing at
- * runtime (a test keeps them equal). The rules see the resulting number.
+ * firebase's increment(1) and increment(-1), spelled out because this file imports
+ * nothing at runtime (a test keeps them equal). The rules see the resulting number.
  */
 const PLUS_ONE: ServerStamp = Object.freeze({ '.sv': Object.freeze({ increment: 1 }) });
+const MINUS_ONE: ServerStamp = Object.freeze({ '.sv': Object.freeze({ increment: -1 }) });
 
 /**
  * What a player writes at disputePath(). It names the version that replayed the match: an older app

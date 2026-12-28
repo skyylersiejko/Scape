@@ -1,7 +1,8 @@
 // Lobby-side rules: presence/{uid}, the casual queue mm/q/{uid} with its stamp
 // rate/{uid}/q, and the one-match lock active/{uid}. CONTRACT.md §4.1–§4.3.
+// The stamp of a sign-up for the cup (cup.mjs) is the same with another gap.
 // With them the parts that the ranked queue and the ranked lock share (ranked.mjs).
-import { PRESENCE_GAP_MS, QUEUE_JOIN_GAP_MS } from '../../../src/net/contract.ts';
+import { PRESENCE_GAP_MS } from '../../../src/net/contract.ts';
 import { AUTH, IS_NOW, IS_NUMBER, IS_STRING, MID, NAME, NEW, NR, OLD, OTHER_FALSE, and, enumCheck, formatCheck, or, queryFirst, re } from './expr.mjs';
 
 /** presence/{uid} = {on, at, n, st?, i?}: lobby presence. */
@@ -138,16 +139,17 @@ export function queueRules(p) {
 
 /**
  * rate/{uid}/q = {at}: when the player last wrote a casual queue entry (queueRules
- * asks for it in the same update). Mounted beside the rate kinds (social.mjs
- * rateRules). The owner only, never deleted: deleting it would skip the gap.
+ * asks for it in the same update), and rate/{uid}/cup = {at}: when it last signed up
+ * for a cup (cup.mjs). Mounted beside the rate kinds (social.mjs rateRules).
+ * The owner only, never deleted: deleting it would skip the gap.
  */
-export function queueStampRules() {
+export function stampRules(gapMs) {
   return {
     '.write': and(AUTH, 'auth.uid === $uid', 'newData.exists()'),
     '.validate': and(
       "newData.hasChildren(['at'])",
       `${NEW('at')} === now`,
-      or('!data.exists()', and("data.child('at').isNumber()", `now - ${OLD('at')} >= ${QUEUE_JOIN_GAP_MS}`)),
+      or('!data.exists()', and("data.child('at').isNumber()", `now - ${OLD('at')} >= ${gapMs}`)),
     ),
     at: IS_NOW,
     $other: OTHER_FALSE,

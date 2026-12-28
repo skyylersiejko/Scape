@@ -5,6 +5,14 @@ import type { FirebaseClient } from '../../src/net/firebase';
 
 export const SERVER_TS = { '.sv': 'timestamp' };
 
+/** What the server makes of a written value: its own time, and the old number with something added to it. */
+export function serverValue(value: unknown, old: unknown, now: number): unknown {
+  if (value === null || typeof value !== 'object') return value;
+  if (!('.sv' in value)) return Object.fromEntries(Object.entries(value).map(([key, inner]) => [key, serverValue(inner, (old as Record<string, unknown> | null)?.[key], now)]));
+  const what = value['.sv'] as 'timestamp' | { readonly increment: number };
+  return what === 'timestamp' ? now : (typeof old === 'number' ? old : 0) + what.increment;
+}
+
 type Listener = { cb: (snap: FakeSnapshot) => void; err?: (e: Error) => void };
 
 export interface FakeSnapshot {
