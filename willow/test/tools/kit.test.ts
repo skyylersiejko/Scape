@@ -1,19 +1,24 @@
 // The print-and-play kit that scapecg.com offers (src/res/Scape_Kit.zip, made by tools/kit/build.mjs: npm run kit): the
 // rule book, the deck list and the pictures in cards/ and nothing else; the pictures are the website's; the deck list
-// is the game's deck; its rule book shows the website's words; and it was made from the files as they are now.
-import { readFileSync } from 'node:fs';
+// is the game's deck; its rule book shows the website's words, all but those about games online; and it was made from
+// the files as they are now.
+import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import rulebook from '../../../src/rulebook.json';
 import { ANCIENTS, CARD_DEFS, buildStandardDeck } from '../../src/game/constants';
 import { CARDS, DECK_TO_MTG, HOW_TO, PICTURES, RITUALS, TAGLINE, TERMS, deckList, expectedWords } from '../../tools/kit/lib/content.mjs';
-import { fingerprint, printIn } from '../../tools/kit/lib/fingerprint.mjs';
+import { SOURCES, fingerprint, printIn } from '../../tools/kit/lib/fingerprint.mjs';
+import { NOT_PRINTED, printed } from '../../tools/kit/lib/rulebook.mjs';
 import { readZip, writeZip } from '../../tools/kit/lib/zip.mjs';
 
 const REPO = join(__dirname, '../../..');
 const { entries, comment } = readZip(readFileSync(join(REPO, 'src/res/Scape_Kit.zip')));
 const inKit = (name: string): Buffer | undefined => entries.find((entry) => entry.name === `Scape_Kit/${name}`)?.data;
-const book = rulebook as Record<string, string[]>;
+const website = rulebook as Record<string, string[]>;
+/** What the kit shows of the rule book. */
+const book: Record<string, string[]> = printed(website);
 
 describe('the print-and-play kit', () => {
   it('holds the rule book, the deck list and every picture in cards/, and nothing else', () => {
@@ -47,7 +52,47 @@ describe('the print-and-play kit', () => {
     expect(printIn(comment), 'the kit is out of date: run npm run kit in willow').toBe(fingerprint(REPO, PICTURES.map(([, source]) => source)));
   });
 
-  it("shows every line of the rule book, every ritual, card and term, and the Deck Proxy, in the website's words", () => {
+  it('is out of date after a change to a line that it shows, and not after one to a part that it leaves out', () => {
+    const repo = mkdtempSync(join(tmpdir(), 'scape-kit-'));
+    try {
+      for (const file of SOURCES) cpSync(join(REPO, file), join(repo, file));
+      const made = fingerprint(repo, []);
+      const after = (edit: (rules: Record<string, string[]>) => void): string => {
+        const rules = structuredClone(website);
+        edit(rules);
+        writeFileSync(join(repo, 'src/rulebook.json'), `${JSON.stringify(rules, null, 2)}\n`);
+        return fingerprint(repo, []);
+      };
+      for (const part of NOT_PRINTED) {
+        expect(after((rules) => rules[part].push('One line more.')), part).toBe(made);
+        expect(after((rules) => { delete rules[part]; }), part).toBe(made);
+      }
+      for (const part of Object.keys(book)) expect(after((rules) => rules[part].push('One line more.')), part).not.toBe(made);
+      // The rule book as it is again. Then one line more in each of the other files.
+      expect(after(() => undefined)).toBe(made);
+      for (const file of SOURCES.filter((name) => name !== 'src/rulebook.json')) {
+        const text = readFileSync(join(repo, file), 'utf8');
+        writeFileSync(join(repo, file), `${text}\n`);
+        expect(fingerprint(repo, []), file).not.toBe(made);
+        writeFileSync(join(repo, file), text);
+      }
+      expect(fingerprint(repo, [])).toBe(made);
+    } finally {
+      rmSync(repo, { recursive: true });
+    }
+  });
+
+  it('leaves out what the rule book says of games online, and nothing else: its table has no computer', () => {
+    expect(NOT_PRINTED).toEqual(['TIME_IN_ONLINE_GAMES']);
+    expect(Object.keys(website).filter((part) => !(part in book))).toEqual(NOT_PRINTED);
+    const words = expectedWords();
+    for (const part of NOT_PRINTED) {
+      expect(HOW_TO).not.toContain(part);
+      expect(website[part].filter((line) => words.includes(line))).toEqual([]);
+    }
+  });
+
+  it("shows every other line of the rule book, every ritual, card and term, and the Deck Proxy, in the website's words", () => {
     // Each line of the rule book in How to play, or leading the rituals, or standing with its ritual.
     const shown = new Set([
       ...HOW_TO.flatMap((section) => book[section].map((_, i) => `${section} ${i}`)),

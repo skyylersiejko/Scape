@@ -85,5 +85,14 @@
     "You need no being of your own: only your opponent's beings count. When your opponent has three or more beings with the same name in play, for example three Insects, cast an Ignite or a Spike at one of them on your own turn. The one you aim at takes no damage. Every other being of your opponent's with that name takes the full damage. They are counted when the spell resolves: if fewer than three are left by then, only the one you aimed at is hit. With three or more it always works this way, so you can't hit just one of them. Your own beings are never hit.",
     "On your turn, put two flyers you control into your ritual zone. Both go to your yard. You take control of a being of your choice that your opponent controls, and draw a card.",
     "On your turn, with five or more cards in your yard, put a Cancel from your hand into your ritual zone and pay for it: your opponent's whole yard is exiled. A Cancel you cast on the stack on your turn does this too, besides countering its target."
+  ],
+  "TIME_IN_ONLINE_GAMES": [
+    "Each player has a game clock: 15 minutes for the whole game. It runs only while the game waits for you. At zero you lose.",
+    "You also have about a minute for each turn of yours, and 45 seconds in the other player's turn. The cards you play give you more time, and so does combat.",
+    "In the last 30 seconds you see the rope.",
+    "Three turns of yours that end before the rope shows give you 30 seconds of extra time. You can keep up to four of these, and one is used by itself when your time for the turn runs out.",
+    "When your time for the turn is up and you have no extra time left, the game passes for you.",
+    "If the game has waited 150 seconds for you and you have not answered at all, you lose when your time for the turn runs out.",
+    "Against Willow there is no game clock: you have 30 seconds for each decision, and you can pause."
   ]
 }

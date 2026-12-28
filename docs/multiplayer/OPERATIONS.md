@@ -559,6 +559,40 @@ it), switch it off until step 4.
       player's list of who is online.
 8. **Then the weekly check begins.** Look at the numbers after the first evening with players.
 
+## A release with a new protocol version
+
+Some releases change how a game is played or what the database accepts: `PROTOCOL_VERSION` in
+`willow/src/net/contract.ts` goes up. An older game and the new one can't play with each other then,
+and a match that is running can't go on under the new rules. So the switch comes first and the new
+files come last. Not in the hours of a Saturday Cup.
+
+1. **Before it:** rule on every dispute that waits (the new staff page can't replay a game of the
+   older version), and keep a copy of the live rules.
+2. **`./release.sh <version> --notes <file>`, up to its question "Publish release … now?".** Leave
+   it there, and never use `--deploy` for such a release.
+3. **`config/version/engine`: the new number,** that one value and nothing else of `/config`. From
+   then on nobody begins an online game with the older version: the lobby says that there is a new
+   one, and whoever was searching is taken out of the queue. Matches that are running go on.
+4. **Wait for those.** Everybody in a match has a row in `active`, with the match's id. Wait while
+   that match has no `result` and its `head/at` is recent. A match that nobody has moved in for long
+   belongs to somebody who is gone; the new version lets both players go when they come back.
+5. **Deploy the rules.**
+6. **Answer `y` in `release.sh`.** The release is public now. The installed apps get it by
+   themselves: at their next start, within four hours, or within five minutes where a player waits
+   for it.
+7. **Deploy the website.**
+8. **Look:** two players find each other, play and end a match.
+
+In another order players lose by it. With the rules before the switch, two players who have just
+been paired sit in front of a board that stands still, and nothing says why. With the new app or
+page before the rules, whoever opens it in the middle of a ranked match can't move, and loses it.
+
+**If something is wrong afterwards,** set `config/version/engine` one higher than the new version.
+That closes online play for everybody, and running matches still come to their end. Then make
+another release that repairs it. If it has to be the way back: wait for the running matches, then
+the older rules, the older website and the older number, and make the release on GitHub a draft
+again. The apps that have updated themselves meanwhile can't play online until the next release.
+
 ## How the numbers were measured, and measuring again
 
 - `willow/test/tools/budget.probe.ts` is the probe; `willow/tools/budget/vitest.probe.config.ts`
