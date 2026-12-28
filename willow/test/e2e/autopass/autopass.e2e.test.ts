@@ -98,11 +98,12 @@ describe.skipIf(!suiteEnabled(PROJECT, 'production'))(`auto-pass in two browsers
     return m;
   }
 
-  /** The windows `p` answered, those auto-pass passed, and those it may pass. */
+  /** The windows `p` answered, those auto-pass passed, those it may pass, and those of them that they passed. (With nothing new to see it may pass a window that they cast a spell in.) */
   function windowsOf(p: Person, log: readonly Answered[]) {
     const mine = log.filter((move) => move.window !== null && move.by === p.player.uid);
-    const byHand = (move: Answered) => p.passed.includes(move.seq - 1) || !['passPriority', 'finishBlocks'].includes(move.t);
-    return { mine, automatic: mine.filter((move) => !byHand(move)), passable: mine.filter((move) => move.reasons.length === 0) };
+    const isPass = (move: Answered) => ['passPriority', 'finishBlocks'].includes(move.t);
+    const passable = mine.filter((move) => move.reasons.length === 0);
+    return { mine, automatic: mine.filter((move) => isPass(move) && !p.passed.includes(move.seq - 1)), passable, passed: passable.filter(isPass) };
   }
   const brief = (move: Answered) => `seq ${move.seq}: ${move.t} after ${move.after} ms`;
   const times = (moves: readonly Answered[]) => moves.map((move) => move.after).join(', ') || '-';
@@ -226,16 +227,16 @@ describe.skipIf(!suiteEnabled(PROJECT, 'production'))(`auto-pass in two browsers
         await playTogether(off, async () => {
           await sleep(1_500);
           const log = await readLog(ns, mid);
-          return off.flatMap((p) => windowsOf(p, log).passable).length >= 3;
+          return off.flatMap((p) => windowsOf(p, log).passed).length >= 3;
         });
         const log = await readLog(ns, mid);
         for (const p of off) {
-          const { mine, automatic, passable } = windowsOf(p, log);
+          const { mine, automatic, passable, passed } = windowsOf(p, log);
           expect(automatic.map(brief), `${p.player.name}: passed automatically`).toEqual([]);
           expect(p.notices).toEqual([]);
-          for (const move of passable) expect(move.after, brief(move)).toBeGreaterThanOrEqual(PATIENCE_MS - 100);
+          for (const move of passed) expect(move.after, brief(move)).toBeGreaterThanOrEqual(PATIENCE_MS - 100);
           console.log(`[autopass] switched off, match ${round}, ${p.player.name}: nothing to do in ${passable.length} of ${mine.length} windows; `
-            + `passed by hand after ${times(passable)} ms`);
+            + `passed by hand after ${times(passed)} ms`);
         }
 
         if (off.every((p) => p.result === null)) {
