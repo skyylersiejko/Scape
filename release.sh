@@ -190,7 +190,7 @@ for f in "${FILES[@]}"; do
 done
 STAGE=drafted
 say_switch "\nBefore you publish:" " This question waits."
-print -n "Publish release v$VERSION now? Every installed app from v1.6.0 on takes it by itself within hours. [y/N] "
+print -n "Publish release v$VERSION now? Every installed app from v1.5.2 on takes it by itself within hours. [y/N] "
 read -r answer || answer=""
 [[ "$answer" == y ]] || die "left as a draft"
 gh release edit "v$VERSION" --repo "$REPO" --draft=false

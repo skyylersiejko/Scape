@@ -594,11 +594,11 @@ games may still come in.
    their Ancients, and `meta/at` says how recent it is. A match that nobody has moved in for long
    belongs to somebody who is gone; the new version lets both players go when they come back.
 5. **Deploy the rules.**
-6. **Answer `y` in `release.sh`.** The release is public now. The installed apps from 1.6.0 on get
+6. **Answer `y` in `release.sh`.** The release is public now. The installed apps from 1.5.2 on get
    it by themselves: at their next start, within four hours, or within five minutes where a player
    waits for it.
 7. **Deploy the website,** at once: until then scapecg.com offers the older installers, and that is
-   where the apps before 1.6.0 send their players.
+   where the apps before 1.5.2 send their players.
 8. **Look:** two players find each other, play and end a match.
 
 In another order players lose by it. With the rules before the switch, two players who have just

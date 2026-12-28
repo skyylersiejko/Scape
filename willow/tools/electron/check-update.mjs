@@ -8,7 +8,7 @@
 //   with the checksum that they have. One left over from an earlier build would offer an old version, or a file
 //   that every app refuses.
 // - Both packages look for their own updates at the releases that package.json names.
-// - The new Mac app fits what the last one asks of its updates: from 1.6.0 on a certificate of the same Apple
+// - The new Mac app fits what the last one asks of its updates: from 1.5.2 on a certificate of the same Apple
 //   team (build/mac-requirements.txt), before that one of the same name. Every installed app would refuse any
 //   other, and its player would have to download the new one by hand. Names of certificates are never printed.
 // - The new Mac app itself asks for the team. One that asked for the name of its certificate would refuse
