@@ -33,13 +33,14 @@ const session = Object.assign(new EventEmitter(), {
 });
 const app = Object.assign(new EventEmitter(), {
   ...recorded('exit', 'quit', 'setName', 'setPath', 'setAppLogsPath', 'setActivationPolicy'),
+  getPath: () => process.env.SCAPE_CHECK_PROFILE,
   commandLine: recorded('appendSwitch'),
   whenReady: () => Promise.resolve(),
   requestSingleInstanceLock: () => true,
 });
 const Menu = { ...recorded('setApplicationMenu'), buildFromTemplate: (template) => template };
 const protocol = recorded('registerSchemesAsPrivileged', 'handle');
-const electron = { app, BrowserWindow, Menu, net: recorded('fetch'), protocol, session: { defaultSession: session }, shell: recorded('openExternal') };
+const electron = { app, BrowserWindow, ipcMain: { handle: () => {} }, Menu, net: recorded('fetch'), protocol, session: { defaultSession: session }, shell: recorded('openExternal') };
 
 const load = Module._load;
 Module._load = function loadStandIn(request, ...rest) {

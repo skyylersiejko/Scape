@@ -27,8 +27,7 @@ let profile = '';
 
 beforeAll(() => {
   dir = realpathSync(mkdtempSync(join(tmpdir(), 'scape-wrapper-')));
-  mkdirSync(join(dir, 'electron'));
-  for (const file of ['main.cjs', 'preload.cjs']) cpSync(here(`../../electron/${file}`), join(dir, 'electron', file));
+  cpSync(here('../../electron'), join(dir, 'electron'), { recursive: true });
   for (const file of ['wrapper.cjs', 'guard.cjs']) cpSync(here(`../../tools/electron/lib/${file}`), join(dir, 'electron', file));
   profile = join(dir, 'profile');
   mkdirSync(profile);
