@@ -8,9 +8,11 @@
 //   with the checksum that they have. One left over from an earlier build would offer an old version, or a file
 //   that every app refuses.
 // - Both packages look for their own updates at the releases that package.json names.
-// - The new Mac app fits the last one's signature. macOS replaces an app only with one of the same id whose
-//   certificate has the same name; with another certificate every installed app would refuse the update, and
-//   its player would have to download the new one by hand. Names of certificates are never printed.
+// - The new Mac app fits what the last one asks of its updates: from 1.6.0 on a certificate of the same Apple
+//   team (build/mac-requirements.txt), before that one of the same name. Every installed app would refuse any
+//   other, and its player would have to download the new one by hand. Names of certificates are never printed.
+// - The new Mac app itself asks for the team. One that asked for the name of its certificate would refuse
+//   everything that is signed with the next one.
 // - The new Mac app runs on every macOS that the last one runs on. After a step to a newer Electron it may not,
 //   and an app on an older Mac would replace itself with one that can't be opened there.
 //
@@ -57,13 +59,19 @@ export function fileProblems(dir, version, publish) {
   return problems;
 }
 
-/** Whether an app signed as `last` takes `next` for its update. It is what macOS's updater asks (Squirrel.Mac, SQRLCodeSignature). */
-export function fitsSignature(last, next) {
-  const { stdout } = spawnSync('/usr/bin/codesign', ['-d', '-r-', last], { encoding: 'utf8' });
-  const [, wanted] = /^(?:# )?designated => (.+)$/m.exec(stdout) ?? [];
-  if (!wanted) throw new Error(`${last} is not signed.`);
-  return spawnSync('/usr/bin/codesign', ['--verify', '--deep', '--strict', `-R=${wanted}`, next], { stdio: 'ignore' }).status === 0;
+/** What an app asks of its updates (Squirrel.Mac, SQRLCodeSignature). It can hold the name of a certificate. */
+function askedBy(app) {
+  const { stdout } = spawnSync('/usr/bin/codesign', ['-d', '-r-', app], { encoding: 'utf8' });
+  const [, asked] = /^(?:# )?designated => (.+)$/m.exec(stdout) ?? [];
+  if (!asked) throw new Error(`${app} is not signed.`);
+  return asked;
 }
+
+/** Whether an app signed as `last` takes `next` for its update. */
+export const fitsSignature = (last, next) => spawnSync('/usr/bin/codesign', ['--verify', '--deep', '--strict', `-R=${askedBy(last)}`, next], { stdio: 'ignore' }).status === 0;
+
+/** Whether `app` takes an update that is signed with another certificate of its team. */
+export const asksForTeam = (app) => /^anchor apple generic and certificate leaf\[subject\.OU\] = "?\w+"?$/.test(askedBy(app));
 
 const infoOf = (app, key) => spawnSync('/usr/libexec/PlistBuddy', ['-c', `Print :${key}`, join(app, 'Contents', 'Info.plist')], { encoding: 'utf8' }).stdout.trim();
 const versionOf = (app) => infoOf(app, 'CFBundleShortVersionString');
@@ -95,9 +103,10 @@ async function main([version, last]) {
   const dir = join(GAME_DIR, 'release');
   const problems = fileProblems(dir, version, publish);
   const app = join(dir, process.arch === 'arm64' ? 'mac-arm64' : 'mac', 'Scape.app');
+  if (!asksForTeam(app)) problems.push('The Mac app asks its updates for more than the same Apple team (build/mac-requirements.txt): with the next certificate it would take none.');
   await withLastApp(last, publish, (lastApp, which) => {
     if (fitsSignature(lastApp, app)) console.log(`The Mac app fits the signature of ${which}.`);
-    else problems.push(`The Mac app does not fit the signature of ${which}: no installed app would take it. It must be signed with the same certificate, or a renewed one of the same name; CSC_NAME in the environment says which one electron-builder takes.`);
+    else problems.push(`The Mac app does not fit the signature of ${which}: no installed app would take it. It must be signed with a certificate of the same Apple team; CSC_NAME in the environment says which one electron-builder takes.`);
     if (!runsWhere(lastApp, app)) problems.push(`The Mac app needs macOS ${infoOf(app, 'LSMinimumSystemVersion')}, ${which} only ${infoOf(lastApp, 'LSMinimumSystemVersion')}: on an older Mac it would replace itself with an app that can't be opened there. Those apps have to be told to stay as they are (minimumSystemVersion in latest-mac.yml) before this can be released.`);
   });
   if (problems.length > 0) throw new Error(problems.join('\n'));

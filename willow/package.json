@@ -97,6 +97,7 @@
         "dmg",
         "zip"
       ],
+      "requirements": "mac-requirements.txt",
       "artifactName": "Scape-${version}-mac.${ext}"
     },
     "win": {

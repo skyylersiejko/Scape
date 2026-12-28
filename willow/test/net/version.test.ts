@@ -52,7 +52,7 @@ describe('what the player can do about it', () => {
     ['fetches it', { state: 'loading', percent: 37, version: '1.6.1' }, 'downloading the new one', null],
     ['has it', { state: 'ready', version: '1.6.1' }, 'Once Scape has restarted, you can play online again', null],
     ['could not get it', { state: 'failed' }, 'could not download the new one itself. Get it from scapecg.com', 'Open scapecg.com'],
-    ['found none', { state: 'none' }, 'could not download the new one itself. Get it from scapecg.com', 'Open scapecg.com'],
+    ['found none', { state: 'none' }, "the new one isn't out yet. Scape gets it by itself as soon as it is", null],
     ['could not install it', { state: 'stuck' }, 'could not install the new one itself. Get it from scapecg.com', 'Open scapecg.com'],
   ])('the desktop app %s: it says so, and has a button only where the player must do it', (_what, app, words, button) => {
     const help = updateHelp(NEXT, app);

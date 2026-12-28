@@ -1,0 +1,3 @@
+/* What the installed Mac app asks of its updates: signed by the same Apple team, with whichever certificate. Without this
+   file it would ask for the name of the certificate, and a new one could lock every installed app out (README.md). */
+designated => anchor apple generic and certificate leaf[subject.OU] = "GMPH29SP8K"

@@ -17,7 +17,9 @@
 # The installers are not notarized. The Mac app carries only the build Mac's Apple Development
 # signature (not Developer ID), and the Windows installer is unsigned. Before the commit it is
 # checked that the installed apps will take the new one as their update: on a Mac they do only
-# while the certificate has the same name (willow/tools/electron/check-update.mjs).
+# while the certificate is of the same Apple team (willow/tools/electron/check-update.mjs).
+# With a new PROTOCOL_VERSION the servers have to be switched before the release is published and the
+# website after it (docs/multiplayer/OPERATIONS.md): the script says so, and takes no --deploy then.
 set -euo pipefail
 
 REPO="skyylersiejko/Scape"
@@ -113,6 +115,17 @@ done
 # The game goes online only with the live project's settings; the live builds check them in full (willow/tools/live.ts).
 [[ -f "$LIVE_SETTINGS" ]] || die "$LIVE_SETTINGS is missing: without the live project's settings the game has no online play"
 [[ "$(count_matches "$LIVE_SETTINGS" "^VITE_FB_PROJECT_ID=$FIREBASE_PROJECT\$")" == 1 ]] || die "$LIVE_SETTINGS is not for $FIREBASE_PROJECT"
+# With another protocol version the order matters: a player whose app or page is ahead of the servers, or behind them, can lose a match by it.
+protocol_of() { git show "$1:willow/src/net/contract.ts" 2>/dev/null | sed -nE 's/^export const PROTOCOL_VERSION = ([0-9]+);.*/\1/p'; }
+PROTOCOL="$(protocol_of HEAD)"
+[[ -n "$PROTOCOL" ]] || die "willow/src/net/contract.ts: PROTOCOL_VERSION not found"
+LAST_PROTOCOL="$(protocol_of "refs/tags/v$CURRENT" || true)"
+SWITCH=""
+if [[ "$PROTOCOL" != "$LAST_PROTOCOL" ]]; then
+  SWITCH="\"A release with a new protocol version\" in docs/multiplayer/OPERATIONS.md"
+  (( ! DEPLOY )) || die "protocol version ${LAST_PROTOCOL:-unknown} -> $PROTOCOL: no --deploy. The website goes live last, by hand: $SWITCH"
+  print "Protocol version ${LAST_PROTOCOL:-unknown} -> $PROTOCOL: follow $SWITCH"
+fi
 print "Preflight OK: v$CURRENT -> v$VERSION from $(git rev-parse --short HEAD)"
 if (( CHECK_ONLY )); then exit 0; fi
 [[ -n "$NOTES" && -f "$NOTES" ]] || die "pass --notes <file> with the release notes"
@@ -165,6 +178,7 @@ for f in "${FILES[@]}"; do
   [[ "$remote_size" == "$(stat -f %z "$f")" ]] || die "uploaded size differs for ${f:t}"
 done
 STAGE=drafted
+if [[ -n "$SWITCH" ]]; then print -- "\nBefore you publish: switch the servers to protocol version $PROTOCOL, steps 3 to 5 of\n$SWITCH. This question waits."; fi
 print -n "Publish release v$VERSION now? Every installed app takes it by itself within hours. [y/N] "
 read -r answer || answer=""
 [[ "$answer" == y ]] || die "left as a draft"

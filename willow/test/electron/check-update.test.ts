@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { fileProblems, fitsSignature, runsWhere } from '../../tools/electron/check-update.mjs';
+import { asksForTeam, fileProblems, fitsSignature, runsWhere } from '../../tools/electron/check-update.mjs';
 
 /** What release.sh asks before a release leaves the Mac (tools/electron/check-update.mjs), and the settings behind it. */
 
@@ -72,6 +72,11 @@ describe('the build settings', () => {
     expect(own.build.nsis).toEqual({ packElevateHelper: false });
   });
 
+  it('let the Mac app ask its updates for the Apple team, not for the name of one certificate', () => {
+    const asked = readFileSync(fileURLToPath(new URL(`../../build/${own.build.mac.requirements}`, import.meta.url)), 'utf8');
+    expect(asked.replace(/\/\*[^]*?\*\//g, '').trim()).toMatch(/^designated => anchor apple generic and certificate leaf\[subject\.OU\] = "[A-Z0-9]{10}"$/);
+  });
+
   it('ship the updater in its exact version and nothing else', () => {
     expect(own.dependencies).toEqual({ 'electron-updater': '6.8.11' });
   });
@@ -84,22 +89,35 @@ describe('the build settings', () => {
   });
 });
 
-it.runIf(process.platform === 'darwin')('an app takes an update that is signed as it is, and no other', () => {
-  const app = (name: string) => {
+describe.runIf(process.platform === 'darwin')('signatures', () => {
+  /** `asks`: what it asks of its updates; without it macOS says that for itself. No certificate: then it stands for itself alone. */
+  const app = (name: string, asks?: string) => {
     const at = join(dir, name);
     put(`${name}/Contents/Info.plist`, '<?xml version="1.0"?><plist version="1.0"><dict><key>CFBundleExecutable</key><string>x</string><key>CFBundleIdentifier</key><string>com.example.x</string></dict></plist>');
     put(`${name}/Contents/Resources/what.txt`, name);
     mkdirSync(join(at, 'Contents', 'MacOS'));
     cpSync('/usr/bin/true', join(at, 'Contents', 'MacOS', 'x'));
-    execFileSync('/usr/bin/codesign', ['--force', '--sign', '-', at], { stdio: 'ignore' }); // no certificate: it stands for itself alone
+    execFileSync('/usr/bin/codesign', ['--force', '--sign', '-', ...(asks ? [`-r=designated => ${asks}`] : []), at], { stdio: 'ignore' });
     return at;
   };
-  const [one, other] = [app('one.app'), app('other.app')];
-  expect(fitsSignature(one, one)).toBe(true);
-  expect(fitsSignature(one, other)).toBe(false);
-  appendFileSync(join(one, 'Contents', 'Resources', 'what.txt'), '!'); // changed after it was signed
-  expect(fitsSignature(one, one)).toBe(false);
-  expect(() => fitsSignature(dir, one)).toThrow(/is not signed/);
+
+  it('an app takes an update that is signed as it is, and no other', () => {
+    const [one, other] = [app('one.app'), app('other.app')];
+    expect(fitsSignature(one, one)).toBe(true);
+    expect(fitsSignature(one, other)).toBe(false);
+    appendFileSync(join(one, 'Contents', 'Resources', 'what.txt'), '!'); // changed after it was signed
+    expect(fitsSignature(one, one)).toBe(false);
+    expect(() => fitsSignature(dir, one)).toThrow(/is not signed/);
+  });
+
+  it.each<[string, string | undefined, boolean]>([
+    ['its team', 'anchor apple generic and certificate leaf[subject.OU] = "ABCDE12345"', true],
+    ['the name of a certificate', 'identifier "com.example.x" and anchor apple generic and certificate leaf[subject.CN] = "Somebody (ABCDE12345)"', false],
+    ['its team and one kind of certificate', 'anchor apple generic and certificate leaf[subject.OU] = "ABCDE12345" and certificate leaf[subject.CN] = "Somebody"', false],
+    ['itself', undefined, false],
+  ])('an app that asks for %s', (_what, asks, team) => {
+    expect(asksForTeam(app('asks.app', asks))).toBe(team);
+  });
 });
 
 it.runIf(process.platform === 'darwin').each([

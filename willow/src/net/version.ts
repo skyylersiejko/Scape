@@ -43,7 +43,8 @@ function appHelp({ state }: AppUpdate): UpdateHelp {
       return { text: "This one can't play online any more. Scape is downloading the new one. You can play Willow meanwhile.", button: null };
     case 'ready':
       return { text: 'Once Scape has restarted, you can play online again.', button: null };
-    case 'none': // it has looked, and found none
+    case 'none': // it has looked: the servers have moved on already, and the release comes last (OPERATIONS.md)
+      return { text: "This one can't play online any more, and the new one isn't out yet. Scape gets it by itself as soon as it is. You can play Willow meanwhile.", button: null };
     case 'failed':
     case 'stuck':
       return {
