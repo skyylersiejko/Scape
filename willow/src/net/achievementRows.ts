@@ -281,7 +281,7 @@ export class AccountAchievements {
       return true;
     } catch (error) {
       console.warn(`[scape] achievements: ${path} was refused:`, error);
-      this.stale = true; // perhaps another device of the player was first
+      this.stale = this.again = true; // perhaps another device of the player was first: what is there is read once more
       return false;
     }
   }

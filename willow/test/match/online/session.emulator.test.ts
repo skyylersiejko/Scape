@@ -584,7 +584,8 @@ describe.skipIf(!DB_HOST)(`OnlineMatchSession on the emulators (${PROJECT_ID})`,
   }, 120_000);
 
   // With nothing written after the lie no page can see it: the one who goes by the log has their next write refused,
-  // which reads the stored head.
+  // which reads the stored head. The answer waits for that, and says what it showed.
+  const NO_CONTEST = { ok: false, code: 'not-playing', reason: expect.stringContaining('no contest') };
   for (const next of ['her next move', 'the claim of her own timeout'] as const) {
     it(`the same lie to a connected client, and then silence: ${next} is refused, and the stored head shows why (toAct)`, async () => {
       const { mid, sA, sB, n, state } = await untilBobHandsOver();
@@ -601,7 +602,7 @@ describe.skipIf(!DB_HOST)(`OnlineMatchSession on the emulators (${PROJECT_ID})`,
         await until('her time is up', () => alice.now() > due, Boolean, 10_000);
         action = { t: 'claimTimeout' };
       }
-      expect(await sA.submit(action)).toMatchObject({ ok: false, code: 'refused' });
+      expect(await sA.submit(action)).toMatchObject(NO_CONTEST);
       await until('alice disputes', () => sA.outcome.kind === 'nocontest');
       expect(sA.finding).toMatchObject({ seq: n + 1, why: 'toAct' });
       expect(sA.seq()).toBe(n + 1);
@@ -646,7 +647,7 @@ describe.skipIf(!DB_HOST)(`OnlineMatchSession on the emulators (${PROJECT_ID})`,
         await sA.dispose();
         hers = session(alice, mid);
         await hers.start();
-      } else expect(await sA.submit(nextMove(sA).action)).toMatchObject({ ok: false, code: 'refused' });
+      } else expect(await sA.submit(nextMove(sA).action)).toMatchObject(NO_CONTEST);
       await until('alice disputes', () => hers.outcome.kind === 'nocontest');
       expect(hers.finding).toMatchObject({ seq: n + 2, why: 'toAct' });
       expect(hers.finding!.detail).toContain(`ws ${head!.ws}, expected ${own.ws}`);

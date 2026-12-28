@@ -161,10 +161,12 @@ describe.skipIf(!DB_HOST)(`ranked results on the emulators (${PROJECT})`, { time
   }
 
   /**
-   * The pending player times itself out (it may at any time), and loses. Its claim names the other
-   * player and is not final until that player's ok, or disputeWindowMs.
+   * The pending player's time runs out, their own page says so, and they lose. Its claim names the
+   * other player and is not final until that player's ok, or disputeWindowMs.
    */
   async function timeOut(P: OnlineMatchSession, why: 'afk' | 'time' = 'afk'): Promise<void> {
+    const due = P.state()!.deadline!.at + DEADLINE_MARGIN_MS;
+    await until('their time is up', () => player(P.viewerUid).now() > due);
     await send(P, 'claimTimeout');
     expect(P.result()?.claim).toMatchObject({ why, by: P.viewerUid });
   }
