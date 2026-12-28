@@ -69,6 +69,8 @@ export const SENTENCES: Readonly<Record<string, string>> = {
 /** `reason`, as the reducer or the online match gave it. `opponent`: what the other player is called. */
 export function refusalText(reason: string, opponent: string): string {
   if (reason === 'you do not hold priority') return notYet(opponent);
+  // The match has just ended without a winner (raiseDispute() in match/online/session.ts); its window says so in a moment. What follows is for the log.
+  if (reason.startsWith('no contest')) return 'The two devices do not agree on what happened in the game.';
   const known = Object.hasOwn(SENTENCES, reason) ? SENTENCES[reason] : undefined;
   return known ?? `That did not work: ${reason.replace(/[.\s]+$/, '')}.`;
 }

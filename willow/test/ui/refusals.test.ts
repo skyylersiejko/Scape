@@ -38,6 +38,12 @@ describe('the reasons in plain words', () => {
     expect(refusalText(FIFTH_IMAGINATION_NEEDS_WP, 'Bo')).toBe('You need at least 1 WP for the fifth Field of Imagination.');
   });
 
+  it('a match that the two pages see differently: what they found is for the log, with its ids, and not for the player', () => {
+    expect(SOURCE).toContain('reason: `no contest: ${f.detail}`');
+    expect(refusalText('no contest: head toAct WkHv7JmdddTvXmstyC8pBqXhj8fd, expected xFGp7iVvYxPxQ2Ck7RmnXqwxdKFh', 'Bo'))
+      .toBe('The two devices do not agree on what happened in the game.');
+  });
+
   it('who has priority is told by name; a reason without a sentence is still told', () => {
     expect(refusalText('you do not hold priority', 'Bo')).toBe('Not yet: Bo has priority.');
     expect(refusalText('network down', 'Bo')).toBe('That did not work: network down.');

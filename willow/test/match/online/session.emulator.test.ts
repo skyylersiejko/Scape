@@ -29,7 +29,7 @@ import {
 } from '../../../src/net/contract';
 import { CATCH_UP_AFTER_MS, START_FALLBACK_MS, type OnlineMatchSession, type OnlineMatchSessionOptions } from '../../../src/match/online/session';
 import { LEAVE_WAIT_MS } from '../../../src/match/online/matchPresence';
-import { DEADLINE_MARGIN_MS } from '../../../src/match/online/times';
+import { DEADLINE_MARGIN_MS, DEADLINE_RETRY_MS } from '../../../src/match/online/times';
 import type { SessionUpdate } from '../../../src/match/online/types';
 import type { DigestProvider } from '../../../src/match/online/sha256';
 import { deriveSeed } from '../../../src/match/online/handshake';
@@ -867,6 +867,21 @@ describe.skipIf(!DB_HOST)(`OnlineMatchSession on the emulators (${PROJECT_ID})`,
     expect((await next.sA.concede()).ok).toBe(true);
   }, 120_000);
 
+  it('a match of another version whose heads look like this one\'s: whoever opens it again isn\'t kept waiting for a board', async () => {
+    const { mid, sA, sB } = await startMatch();
+    await play(sA, sB, 4, { seed: 3 });
+    await Promise.all([sA.dispose(), sB.dispose()]);
+    await rest(`matches/${mid}/meta/v`, 'PUT', PROTOCOL_VERSION + 1);
+    for (const p of [bob, alice]) {
+      const s = session(p, mid);
+      const ready = OnlineMatchController.whenReady(s, NO_CLAIMS);
+      await s.start();
+      expect(await Promise.race([ready, sleep(5_000).then(() => 'still waiting')])).toBeNull();
+      expect([s.outcome, s.head() !== null, s.rebuilding]).toEqual([{ kind: 'nocontest', why: 'version' }, true, false]);
+    }
+    await cleanedUp(mid);
+  }, 60_000);
+
   it('a lost secret (missing or mismatched) after the commit: no reveal is possible, so the match is voided as stale, never before', async () => {
     // Both commit by hand, then lose the secret: alice's store has none (another
     // device), bob's holds a different one. Neither can reveal, so no setup
@@ -1472,6 +1487,23 @@ describe.skipIf(!DB_HOST)(`OnlineMatchSession on the emulators (${PROJECT_ID})`,
       // The clocks of both go by the stored time, too.
       await inSync(a.s, b.s);
       expect(a.s.state()).toEqual(b.s.state());
+    }, 60_000);
+
+    it('a start marker that the server takes from neither page: each tries again after a while, not at once', async () => {
+      const mid = await pair(alice, bob);
+      const refuse = (values: object) => Object.keys(values).some((path) => path.startsWith(`matches/${mid}/head`));
+      const [a, b] = [alice, bob].map((p) => watched(p, mid, { refuse }, { setupDeadlines: false }));
+      await Promise.all([a.s.start(), b.s.start()]);
+      await until('both picking', () => a.s.phase === 'picking' && b.s.phase === 'picking');
+      expect(await a.s.pick('misty_isle')).toEqual({ ok: true });
+      expect(await b.s.pick('nest_of_swarm')).toEqual({ ok: true });
+      const ms = START_FALLBACK_MS + 2 * DEADLINE_RETRY_MS + 200;
+      await sleep(ms);
+      for (const { s, refused } of [a, b]) {
+        expect(s.phase).toBe('picking');
+        expect(refused.length).toBeGreaterThanOrEqual(2);
+        expect(refused.length).toBeLessThanOrEqual(3 + ms / DEADLINE_RETRY_MS); // one of them with a pick
+      }
     }, 60_000);
 
     it('a start marker sent from offline: the game goes on from the head the server stored', async () => {

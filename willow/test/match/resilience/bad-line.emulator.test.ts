@@ -152,6 +152,31 @@ describe.skipIf(!DB_HOST)('a match on a bad line', () => {
       expect((await readMatch(mid)).result).toBeUndefined();
     }, 60_000);
 
+    it('a move made while the page still reads the log after a break, and whose own answer is lost with the next break: it counts', async () => {
+      /** What a reading of the log waits for once the server has answered it: it is from before the move. */
+      let slow: Promise<void> | null = null;
+      let answers = 0;
+      const watched = Object.fromEntries([alice, bob].map((p) => [p.uid, instrument(p.client, {
+        delayGet: { path: /\/actions$/, until: () => { answers += 1; return slow; } },
+      })]));
+      const { mid, mover, sM, sW } = await started(({ uid }) => ({ client: watched[uid].client }));
+      let goOn!: () => void;
+      slow = new Promise((done) => { goOn = done; });
+      const already = answers;
+      await broken(mover, sM);
+      await until('the log as it is now', () => answers > already);
+      slow = null;
+      lines[mover.uid].set('down', 'lose');
+      const move = sM.submit({ t: 'advancePhase' });
+      await onServer('the move', mid, (m) => m.head!.seq === 1);
+      await broken(mover, sM);
+      await until('sent again, it was refused', () => watched[mover.uid].refused.length > 0);
+      await sleep(50);
+      goOn();
+      expect(await move).toMatchObject({ ok: true, seq: 1 });
+      await inSync(sM, sW, 1);
+    }, 60_000);
+
     it.each([['the first pick', 0], ['the second pick, with the start marker', 1]] as const)('%s, its answer lost with the connection: it counts', async (_what, place) => {
       const { mid, sessions } = await atThePicks();
       const picks: ReadonlyArray<readonly [Player, AncientId]> = [[alice, 'misty_isle'], [bob, 'nest_of_swarm']];

@@ -229,6 +229,8 @@ export class OnlineMatchSession {
   // Tasks: one-shot writes and async checks, by name.
   private readonly busy = new Set<string>();
   private readonly done = new Set<string>();
+  private startTries = 0;
+  private startRetryAt = 0;
   private deadlineTries = 0;
   private deadlineRetryAt = 0;
 
@@ -313,12 +315,13 @@ export class OnlineMatchSession {
    * so that it checks the claim (ok or dispute) and shows the outcome. With all
    * of these read, the state or a finding comes. False once the state exists,
    * or when it cannot be built (a finding, an error, dispose, a match that
-   * ended before it started). whenReady() waits for the state while this is
-   * true.
+   * ended before it started, or one of another version). whenReady() waits for
+   * the state while this is true.
    */
   get rebuilding(): boolean {
     const meta = this._meta;
     if (!this.joined || this._error || this.disposed || this.current || this._finding || !this._head || !meta) return false;
+    if (meta.v !== PROTOCOL_VERSION) return false;
     const r = this._setup.r ?? {};
     const anc = this._setup.anc ?? {};
     return !!r[meta.a] && !!r[meta.b] && !!anc[meta.a] && !!anc[meta.b];
@@ -990,7 +993,7 @@ export class OnlineMatchSession {
       }
       // Neither pick carried it so far as we know: the later picker writes it,
       // the earlier one only after START_FALLBACK_MS (schedule() wakes us then).
-      if (this.clock() < this.startWriteAt(picks)) return;
+      if (this.clock() < this.startWriteAt(picks) || performance.now() < this.startRetryAt) return;
       void this.task('start', async () => {
         // Ask the server first, so that the normal flow never writes a marker
         // the rules refuse: a head on the server is on its way to our listener.
@@ -1013,7 +1016,10 @@ export class OnlineMatchSession {
           this.handshakeWrites -= 1;
         }
       }, () => {
-        // Refused: the other client wrote the marker first (or a result exists).
+        // Refused: the other client wrote the marker first, or a result exists; either is on its way here. If it is
+        // neither, the server takes no marker of this page's: not again at once.
+        this.startTries += 1;
+        this.startRetryAt = performance.now() + retryAfter(this.startTries);
       });
       return;
     }
@@ -1238,7 +1244,7 @@ export class OnlineMatchSession {
     // A start marker neither pick carried: wake when this client may write it.
     if (!this._head && !this.startState && this.seed && !hasResult(this._result)) {
       const picks = this.bothPicks();
-      const at = picks ? this.startWriteAt(picks) : 0;
+      const at = picks ? Math.max(this.startWriteAt(picks), now + this.startRetryAt - performance.now()) : 0;
       if (at > now) wake = Math.min(wake, at);
     }
 
@@ -1366,7 +1372,10 @@ export class OnlineMatchSession {
       this.evaluate();
       // Whatever is sent next waits for what the server has: on a slow line the next claim would be on its way
       // before the stored head is here, and a head is compared only with nothing in flight (readLog()).
+      const before = this.catchingUp !== null;
       await this.catchUp();
+      // That one had begun before the move was refused, as on a line that has just come back: it can't show the move.
+      if (before && this.waiters.some((w) => w.seq === seq)) await this.catchUp();
       // Answered meanwhile: the move is in the log. The connection ended before the server's answer came, and
       // the SDK sent the move again.
       if (!this.waiters.some((w) => w.seq === seq)) return applied;

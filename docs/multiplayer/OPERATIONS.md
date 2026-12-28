@@ -590,7 +590,8 @@ games may still come in.
    then on nobody begins an online game with the older version: the lobby says that there is a new
    one, and whoever was searching is taken out of the queue. Matches that are running go on.
 4. **Wait for those.** Everybody in a match has a row in `active`, with the match's id. Wait while
-   that match has no `result` and its `head/at` is recent. A match that nobody has moved in for long
+   that match has no `result` and its `head/at` is recent; without a `head` its players still choose
+   their Ancients, and `meta/at` says how recent it is. A match that nobody has moved in for long
    belongs to somebody who is gone; the new version lets both players go when they come back.
 5. **Deploy the rules.**
 6. **Answer `y` in `release.sh`.** The release is public now. The installed apps from 1.6.0 on get
