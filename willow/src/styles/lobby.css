@@ -61,6 +61,12 @@
 @media (min-width: 600px) and (max-width: 959.98px) and (min-height: 500.02px) {
   .lobby-number-word { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 }
+/* Narrower than a tablet: the leaderboard as its picture too, as on a phone. */
+@media (min-width: 600px) and (max-width: 767.98px) and (min-height: 500.02px) {
+  .lobby-number { padding-inline: 0; background: none; }
+  .lobby-bar-word { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .lobby-online #btn-lobby-board > .ico { display: block; }
+}
 
 /* ── The banner: the logo in the middle, the cup's clock and the news beside it ── */
 

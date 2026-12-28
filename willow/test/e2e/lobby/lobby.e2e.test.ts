@@ -414,6 +414,21 @@ describe('online lobby harness', () => {
     });
   }
 
+  // Between a phone and a tablet (a foldable phone, a narrow window) the bar has the least room: the name in it stays whole.
+  it('the bar in windows from 600 to 767 px wide', async (ctx) => {
+    if (!available) ctx.skip();
+    await look('lobby-bar-between', 'tablet', 'idle', '&full=1&online=150&news=1', async (page) => {
+      for (const width of [767, 673, 600]) {
+        await page.setViewportSize({ width, height: 960 });
+        await checkNumber(page, true);
+        expect(await onScreen(page, '#btn-lobby-board .ico'), `${width}: the picture on the way to the leaderboard`).toBe(true);
+        expect(await page.locator('#lobby-you').evaluate((name) => name.scrollWidth <= name.clientWidth), `${width}: the whole name`).toBe(true);
+        expect(await sidewaysOverflow(page, LOBBY_PARTS), String(width)).toEqual([]);
+        expect(await cutWords(page), String(width)).toEqual([]);
+      }
+    });
+  });
+
   // The owner, 24 Dec 2026: the lobby's chat "a bit taller", "about 50px". Where it has a place of its own it has 50 px
   // more (162 and 252-294 px before), and Play Online still lies whole in the open tab, also while searching.
   const CHAT_AT_LEAST: ReadonlyArray<readonly [SizeName, number]> = [['app', 210], ['middle', 300]];
