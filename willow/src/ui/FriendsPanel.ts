@@ -144,7 +144,7 @@ export function mountFriendsPanel(ctx: LobbyPanelContext, options: FriendsPanelO
   return {
     el: root,
     update() {
-      statuses.setOnline(ctx.online, ctx.readsOnline);
+      statuses.setOnline(ctx.online);
       render();
     },
     dispose() {

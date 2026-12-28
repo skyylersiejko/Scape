@@ -55,6 +55,12 @@
 .lobby-connection.is-unreachable { color: #e9a294; }
 .lobby-online .online-dot { flex: none; }
 .lobby-online .online-dot.is-offline { background: var(--text-dim); box-shadow: none; animation: none; }
+/* How many players are online, on every tab: neon on black, as over the list. On a phone it is at the foot of the screen. */
+.lobby-number { display: flex; flex: none; align-items: center; gap: 8px; padding: 5px 10px; font-size: 14px; line-height: 1.3; white-space: nowrap; color: var(--neon-green); background: var(--ink); }
+/* "12 online": the bar needs its room for the player's name. */
+@media (min-width: 600px) and (max-width: 959.98px) and (min-height: 500.02px) {
+  .lobby-number-word { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+}
 
 /* ── The banner: the logo in the middle, the cup's clock and the news beside it ── */
 
@@ -328,6 +334,11 @@
   .lobby-online .lobby-me { position: relative; flex: none; padding: 0; }
   .lobby-me-text, .lobby-bar-word { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
   .lobby-online:not([data-connection='connected']) .lobby-me::after { content: ''; position: absolute; right: -3px; bottom: -3px; width: 12px; height: 12px; background: var(--red); border: 2px solid var(--bg2); }
+  /* The bar is full: beside the version, in the 20 px that the page leaves at its foot. */
+  .lobby-number {
+    position: fixed; z-index: 1; bottom: env(safe-area-inset-bottom); left: calc(10px + env(safe-area-inset-left)); height: 20px; padding: 0;
+    font-size: 13px; background: none;
+  }
   :is(.lobby-tab, #btn-lobby-board) > .ico { display: block; }
   .lobby-tab-long { display: none; }
   .lobby-tab-short { display: inline; }

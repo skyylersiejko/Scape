@@ -759,12 +759,11 @@ export class FriendStatuses {
     this.sync();
   }
 
-  /** The lobby's list as it is now; null while it has none. One that the lobby doesn't read (`reads`) isn't waited for. */
-  setOnline(snapshot: OnlineSnapshot | null, reads = true): void {
+  /** The lobby's list as it is now; null while it has none. */
+  setOnline(snapshot: OnlineSnapshot | null): void {
     const before = this.snapshot;
-    if (snapshot === before && (reads || this.waitedFor)) return;
-    if (!reads) this.stopWaiting();
-    else if (snapshot === null) this.startWaiting();
+    if (snapshot === before) return;
+    if (snapshot === null) this.startWaiting();
     this.snapshot = snapshot;
     this.sync(before);
     this.listeners.tell();
@@ -800,11 +799,6 @@ export class FriendStatuses {
       this.waitedFor = true;
       this.sync();
     }, LIST_WAIT_MS);
-  }
-
-  private stopWaiting(): void {
-    this.waitedFor = true;
-    clearTimeout(this.waitTimer);
   }
 
   private wanted(): Set<Uid> {

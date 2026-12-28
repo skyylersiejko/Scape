@@ -11,8 +11,8 @@ Everything here is done in the Firebase console (the Scape project), on the game
 
 **The free plan carries about 40 players online at the same time, on average, around the clock,
 and 100 at the evening's peak.** The 100 connections that may be open at once run out first: with a
-peak of 2.5 times the average, that is 40 on average. Only when the peak is less than 1.3 times the
-average do the month's 10 GB of downloads run out before them, at 78 players online on average:
+peak of 2.5 times the average, that is 40 on average. Only when the peak is less than 1.4 times the
+average do the month's 10 GB of downloads run out before them, at 71 players online on average:
 measured, one player online for an hour downloads about 170 KB from the database.
 Storage is not the limit while old matches are pruned (about 300 MB at 50 players).
 
@@ -41,7 +41,7 @@ measured; the TLS handshake of a new connection (about 5 KB) is an estimate.
 | A connection that comes back in a match | 2.3 KB, plus about 95 bytes for each move that was missed |
 | A ranked result | 3.3 KB for the winner and 2.0 KB for the loser when the winner's ok carries the rating change (2.6 KB each on average); 3.3 KB for the player who applies it alone after the 3-minute window, and nothing while it waits. While a Saturday Cup is on 3.8 and 2.1 KB, with the cup's points. The start of a ranked match (queue, pairing, picks) is 7.8 KB, about the same as a casual one's |
 | Entering the lobby (21 players online, 20 chat messages) | 11.1 KB as a guest, 12.6 KB as an account; 4.5 KB of it (the sign-in and the settings in `/config`, with the cup's calendar and three pieces of news) only once per connection |
-| The list of who is online | 106 bytes per player on entering the lobby, at most 50 players, then 146 to 177 bytes per change (somebody comes, goes, searches or plays) |
+| Who is online: the number on every tab of the lobby, and the list | 106 bytes per player on entering the lobby, at most 101 players, then 146 to 177 bytes per change (somebody comes, goes, searches or plays) for as long as the lobby is open. An hour in the lobby comes to about 27 KB with 20 players online, 68 KB with 50 and 135 KB with 100, on a phone as on a computer |
 | A search for an opponent (counted in the match it leads to) | 1.0 KB with one other player in the queue. Of everybody in the queue it asks for one thing, whether they are there: 0.2 KB each, however many players are online |
 | A lobby chat message | 242 bytes for 60 characters, 462 for 280, to each player who has the chat open |
 | Opening the lobby chat (its newest 20 messages) | 3.3 KB with short messages, 7.8 KB with 280-character ones |
@@ -72,7 +72,7 @@ measured; the TLS handshake of a new connection (about 5 KB) is an estimate.
 
 PLAN §8.4's table again, with the measured numbers. N players online on average, all month.
 How players use the game is the plan's assumption, not measured: 1.5 matches per player-hour,
-half the players watching the list of who is online, 8 presence changes
+half the players in the lobby, which follows who is online, 8 presence changes
 per player-hour, 2 lobby posts per player-hour (60 characters) with half of the players reading,
 6 private messages received an hour, 5 friends, 6 match messages from the opponent per match, one
 leaderboard and one profile view an hour, a third of the matches ranked, one new connection an
@@ -84,13 +84,13 @@ month.
 | Monthly download | N = 20 | N = 50 | N = 100 |
 |---|---|---|---|
 | Matches | 1.27 GB | 3.18 GB | 6.37 GB |
-| Presence list (cap 50) | 0.24 GB | 1.50 GB | 3.01 GB |
+| Who is online (at most 101) | 0.24 GB | 1.50 GB | 6.02 GB |
 | Lobby chat (slow mode bounds it) | 0.17 GB | 0.57 GB | 1.26 GB |
 | DMs, in-match chat, friends | 0.11 GB | 0.28 GB | 0.56 GB |
 | Leaderboard and profile views | 0.09 GB | 0.23 GB | 0.46 GB |
 | Connections, /config, lobby entries, ranked results | 0.23 GB | 0.57 GB | 1.14 GB |
-| **Total (of 10 GB)** | **2.11 GB (21 %)** | **6.34 GB (63 %)** | **12.79 GB (128 %)** |
-| Per online player-hour | 146.6 KB | 176.1 KB | 177.6 KB |
+| **Total (of 10 GB)** | **2.11 GB (21 %)** | **6.34 GB (63 %)** | **15.80 GB (158 %)** |
+| Per online player-hour | 146.6 KB | 176.1 KB | 219.4 KB |
 
 | Storage, 14 days kept | N = 20 | N = 50 | N = 100 |
 |---|---|---|---|
@@ -99,16 +99,16 @@ month.
 | Without pruning, 1 GB after | 119 days | 47 days | 24 days |
 <!-- budget:end -->
 
-**The free month's 10 GB carries 78 players online on average.** The lobby shows at most 50 of
-the players online.
+**The free month's 10 GB carries 71 players online on average.** The lobby follows everybody who is
+online, up to 101 players: so its number is exact up to 100, and its list shows 50 of them.
 
 **Compared with the plan's estimate** (PLAN §8.4): 2.1 GB at 20 players (the plan said 3.4),
-6.3 GB at 50 (9.2), 12.8 GB at 100 (18 to 20). A match costs a player 59 KB, where the plan
+6.3 GB at 50 (9.2), 15.8 GB at 100 (18 to 20). A match costs a player 59 KB, where the plan
 assumed 0.1 to 0.15 MB, and is stored in 22 KB (the plan's 30 KB; D2's 120 KB was too high).
 
 **How sure is this?** The bytes per event are measured; how often players do each thing is a
-guess. A match of 150 actions instead of 200 carries 88 players, one of 300 carries 64; one
-match an hour instead of 1.5 carries 94, two carry 66. The weekly check measures the real month.
+guess. A match of 150 actions instead of 200 carries 77 players, one of 300 carries 61; one
+match an hour instead of 1.5 carries 80, two carry 63. The weekly check measures the real month.
 
 **What browsers keep** (`firebase.json`): scripts and styles for a year, because a new version's have
 new names; the pictures and typefaces in `public/arena`, `public/cards` and `public/fonts` for a week,
@@ -121,7 +121,7 @@ it a new name. The page is asked for at every visit: a new version shows at once
 |---|---|
 | Up to 40 | Nothing is needed: 2.1 GB at 20, 3.4 GB at 30, 4.8 GB at 40. |
 | 40 to 80 | The 100 open connections are reached at the evening's peak, and no saving changes that: only the paid plan has more. The 6 GB mark is reached at about 47. Matches are half of the month, and nearly all of a match is the moves themselves, so nothing big is left to save there. The list of who is online is the next (1.5 GB at 50). The two savings the friends feature left out are small: one list of message heads for the whole page, and names taken from the lobby's list, save less than 0.1 GB a month at 50. |
-| 80 to 100 | The lobby shows at most 50 of the players online, so from 50 on its list no longer grows with the square of the players: 3.0 GB a month at 100 players, not 6.0. Even so, 100 players online on average need the paid plan. |
+| 80 to 100 | The lobby follows everybody who is online, so that its number is exact, and that part grows with the square of the players: 6.0 GB a month at 100. `LOBBY_ONLINE_LIMIT` (`src/net/presence.ts`) caps it: with 51 it is 3.0 GB, and the number stops at "50+". Even so, 100 players online on average need the paid plan. |
 | Any size, in an emergency | Switch the lobby chat's readers to Nobody (see "Switching something off quickly"): its download stops at once. |
 | Hosting | Not a limit at these sizes. Browsers keep the scripts and styles for a year: they have a name of their own in every version, and the page, which is asked for each time, names the new ones (`firebase.json`). |
 
@@ -218,11 +218,12 @@ the database: sign in again with an account that owns the project. This command 
 against the real database while it was built (see "Not checked yet").
 
 **The presence sweep.** The list of who is online shows every player whose row says online. The
-game sets its row offline when the player leaves, but a script can leave a row online for good,
-and enough of them fill everybody's list. The sweep sets offline each row that has said online
-for 12 hours or more. It changes only `on` and `at`, never the name or the status, and the
-game of a player who is really online turns the row back on by itself about 2 seconds later (until
-then the player shows as offline). Run it with the prune, from `willow/`:
+game sets its row offline when the player leaves, but a script can leave a row online for good:
+each makes the number of players online one too many, and enough of them fill everybody's list.
+The sweep sets offline each row that has said online for 12 hours or more. It changes only `on`
+and `at`, never the name or the status, and the game of a player who is really online turns the
+row back on by itself about 2 seconds later (until then the player shows as offline). Run it with
+the prune, from `willow/`:
 
 ```
 node tools/prune/sweep.mjs            # says how many rows it would set offline; writes nothing
@@ -307,12 +308,12 @@ for everybody):
 
 **The list of who is online and the search for an opponent have no switch:** without them nobody
 finds a match. What the rules do instead is slow a script down, because each change of a player's
-row goes to everybody who has the list open, and each change of the casual queue to everybody who
+row goes to everybody in the lobby, and each change of the casual queue to everybody who
 searches in it. One player can come online or change its status at most once every 2 seconds, and
 start a casual search at most once every 2 seconds. Going offline and ending a search are never
 held back, so whoever closes the game always goes.
 
-- At 50 players online with half of them watching the list, one script account can now cost about
+- At 50 players online with half of them in the lobby, one script account can now cost about
   0.35 GB a day this way. Before, 10 changes a second cost 3 GB a day, and 100 a second the whole
   month in about 8 hours.
 - It counts per player: somebody who makes ten guests gets ten times as much through. And no rule

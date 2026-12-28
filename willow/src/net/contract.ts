@@ -146,7 +146,7 @@ export const TEST_LIMITS: Limits = Object.freeze({
 
 /**
  * The shortest time between two writes that leave a lobby presence row online. Each one reaches
- * everybody who has the list of who is online on screen, and every searcher. An honest player
+ * everybody in the lobby, and every searcher. An honest player
  * changes its status some eight times an hour.
  */
 export const PRESENCE_GAP_MS = 2_000;

@@ -7,7 +7,7 @@
 // below says `name` and `picture`; the stored fields are `n` and `i`.
 //
 // The rules refuse a write that leaves the row online sooner than PRESENCE_GAP_MS after
-// the row's last `at`: each such write reaches everybody who has the list on screen. So the page
+// the row's last `at`: each such write reaches everybody in the lobby. So the page
 // writes at most once a gap: status, name and picture changes made meanwhile go out together, in
 // one write, once it has passed. The row may be younger than a
 // gap when a connection starts (the page before a reload just left it), so each connection
@@ -43,10 +43,15 @@ import { serverNow } from './serverTime';
 export const PRESENCE_PATH = PRESENCE_ROOT;
 /** Upper bound for the online query: contract.ts LOBBY_QUERY_MAX, 200 (the rules allow no more). */
 export const ONLINE_QUERY_LIMIT = LOBBY_QUERY_MAX;
+/** So many can be connected at once on the database's free plan: up to there the number of players online is exact. */
+export const ONLINE_EXACT_MAX = 100;
 /**
- * Most rows the lobby's list of who is online shows, and (by default) asks the server for. The chat
- * dock's list asks for as many, so that in the lobby both are one query, downloaded once.
+ * What the lobby asks the server for: one more than that, which says that there are more. The number on
+ * every tab and the list of who is online are this one query, and so is the chat dock's list, so in the
+ * lobby it is downloaded once.
  */
+export const LOBBY_ONLINE_LIMIT = ONLINE_EXACT_MAX + 1;
+/** Most rows the lobby's list of who is online draws. */
 export const LOBBY_LIST_LIMIT = 50;
 /**
  * Added to every wait for PRESENCE_GAP_MS, against timers that fire a little early. The gap counts

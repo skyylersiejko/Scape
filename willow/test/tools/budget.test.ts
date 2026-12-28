@@ -8,7 +8,7 @@ import {
   matchPerPlayer, month, perPlayerHour, storage, storedPerMatch, tables, wireOf,
 } from '../../tools/budget/budget.mjs';
 
-import { LOBBY_LIST_LIMIT } from '../../src/screens/LobbyScreen';
+import { LOBBY_ONLINE_LIMIT } from '../../src/net/presence';
 
 const area = (inBytes: number, frames = 1) => ({ in: inBytes, out: 10, frames });
 const player = (matchOnly: number, wire: number, images = 0) => ({ matchOnly: area(matchOnly), matchOnlyWire: area(wire), images: { n: 1, bytes: images } });
@@ -159,11 +159,11 @@ describe('the month', () => {
       .toBeCloseTo(1.5 * ASSUMPTIONS.rankedShare * (5_000 - wireOf(RANKED_ESTIMATE)), 9);
   });
 
-  it('the list grows with the players it shows, up to its cap', () => {
-    expect(ASSUMPTIONS.listCap).toBe(LOBBY_LIST_LIMIT);
-    expect(perPlayerHour(m, 40).rows.list).toBe(2 * perPlayerHour(m, 20).rows.list);
-    expect(perPlayerHour(m, 100).rows.list).toBe(perPlayerHour(m, 50).rows.list);
-    expect(perPlayerHour(m, 100, { ...ASSUMPTIONS, listCap: 200 }).rows.list).toBe(2 * perPlayerHour(m, 50).rows.list);
+  it('who is online grows with the players there are, up to its cap', () => {
+    expect(ASSUMPTIONS.listCap).toBe(LOBBY_ONLINE_LIMIT);
+    expect(perPlayerHour(m, 100).rows.list).toBe(5 * perPlayerHour(m, 20).rows.list);
+    expect(perPlayerHour(m, 200).rows.list).toBe(perPlayerHour(m, LOBBY_ONLINE_LIMIT).rows.list);
+    expect(perPlayerHour(m, 200, { ...ASSUMPTIONS, listCap: 200 }).rows.list).toBe(2 * perPlayerHour(m, 100).rows.list);
   });
 
   it('a match costs its players the same, however many are online: its search asks only about the queue', () => {
@@ -210,7 +210,7 @@ describe('the month', () => {
   it('the tables: three sizes, every row, the total in GB and percent', () => {
     const lines = tables(m);
     expect(lines[0]).toBe('| Monthly download | N = 20 | N = 50 | N = 100 |');
-    expect(lines.filter((l) => l.startsWith('| Presence list (cap 50) |'))).toHaveLength(1);
+    expect(lines.filter((l) => l.startsWith('| Who is online (at most 101) |'))).toHaveLength(1);
 
     const total = lines.find((l) => l.startsWith('| **Total'));
     expect(total).toMatch(/^\| \*\*Total \(of 10 GB\)\*\* \| \*\*\d+\.\d\d GB \(\d+ %\)\*\* \| .+ \| .+ \|$/);

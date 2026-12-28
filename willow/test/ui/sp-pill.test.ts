@@ -24,7 +24,7 @@ const zone = process.env.TZ;
 
 /** Both parts of `page`'s player, mounted and on the page, as the lobby does it. */
 async function pill(page: FakePage): Promise<{ root: HTMLElement; update(): void; dispose(): void }> {
-  const items: MountedItem[] = [spPill, firstWinTile].map((panel) => panel.mount({ ...page.ctx, mm: new FakeMatchmaker(), online: null, readsOnline: false, visible: true, openTab: () => {} }));
+  const items: MountedItem[] = [spPill, firstWinTile].map((panel) => panel.mount({ ...page.ctx, mm: new FakeMatchmaker(), online: null, visible: true, openTab: () => {} }));
   document.body.replaceChildren(...items.map((item) => item.el!));
   const update = () => { for (const item of items) item.update?.(); };
   const dispose = () => { for (const item of items) item.dispose(); };

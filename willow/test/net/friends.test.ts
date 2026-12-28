@@ -419,15 +419,21 @@ describe('who is online', () => {
     expect(page.listening('presence/cat')).toBe(0);
   });
 
-  it('without a list for a while, every friend\'s row is read; #/friends reads them at once', async () => {
+  it('without a list for a while, also one that has failed, every friend\'s row is read until there is one; #/friends reads them at once', async () => {
     const { page, friends } = await withFriends();
     const lobby = new FriendStatuses(page.ctx, friends, 'list');
     statuses.push(lobby);
-    await settle(LIST_WAIT_MS - 500);
-    expect(lobby.following).toEqual([]);
-    expect(statusText(lobby.statusOf('bob'), server.now())).toBe('');
-    await settle(1_000);
-    expect(lobby.following.toSorted()).toEqual(['bob', 'cat', 'dan']);
+    for (const again of [false, true]) {
+      if (again) lobby.setOnline(null);
+      await settle(LIST_WAIT_MS - 500);
+      expect([again, lobby.following]).toEqual([again, []]);
+      expect(statusText(lobby.statusOf('bob'), server.now())).toBe('');
+      await settle(1_000);
+      expect(lobby.following.toSorted()).toEqual(['bob', 'cat', 'dan']);
+      if (again) break;
+      lobby.setOnline(snapshotOf([user('cat', 'CAT', 'queue')]));
+      expect([lobby.following, ...['bob', 'cat'].map((uid) => statusText(lobby.statusOf(uid), server.now()))]).toEqual([[], 'Offline', 'Searching']);
+    }
     lobby.dispose();
     expect(page.listening('presence/bob')).toBe(0);
 
@@ -441,28 +447,6 @@ describe('who is online', () => {
     server.put({ 'friends/ann/bob': null, 'friends/bob/ann': null });
     await settle();
     expect(screen.following.toSorted()).toEqual(['cat', 'dan']);
-  });
-
-  it('a list that the lobby does not read is not waited for: rows at once, and what the list said counts until they come', async () => {
-    const { page, friends } = await withFriends();
-    server.put({ 'presence/bob': { on: true, at: 9, n: 'BOB', st: 'match' } });
-    const one = new FriendStatuses(page.ctx, friends, 'list');
-    statuses.push(one);
-    const texts = () => ['bob', 'cat'].map((uid) => statusText(one.statusOf(uid), server.now()));
-    one.setOnline(null, false);
-    expect(one.following.toSorted()).toEqual(['bob', 'cat', 'dan']);
-    await settle();
-    expect(texts()).toEqual(['In a match', 'Offline']);
-    // The list comes on screen: the rows go on until it has come, and stop then.
-    one.setOnline(null, true);
-    expect(one.following).toHaveLength(3);
-    one.setOnline(snapshotOf([user('cat', 'CAT', 'queue')]), true);
-    expect([one.following, texts()]).toEqual([[], ['Offline', 'Searching']]);
-    // It goes: for the moment that the rows need, what it said stays.
-    one.setOnline(null, false);
-    expect([one.following.length, texts()]).toEqual([3, ['Offline', 'Searching']]);
-    await settle();
-    expect(texts()).toEqual(['In a match', 'Offline']);
   });
 
   it('reads a row as the rules keep it, and anything else as offline', () => {
