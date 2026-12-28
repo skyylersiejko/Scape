@@ -29,18 +29,18 @@ an hour.
 
 The byte probe (`willow/test/tools/budget.probe.ts`) played the game in Chrome on the
 emulators with the production rules, limits and `/config`, and counted every frame of each
-page's database connection, last on 20 Dec 2026. The numbers are what the database sends to a player
+page's database connection, last on 27 Dec 2026, with the clocks of online games. The numbers are what the database sends to a player
 (downloads are billed, uploads are free), with the WebSocket header and the TLS record of each frame
 counted as the real service would bill them. The emulator has no TLS, so that part is calculated, not
 measured; the TLS handshake of a new connection (about 5 KB) is an estimate.
 
 | What | Each player downloads |
 |---|---|
-| A whole casual match, with the search before it | 6.4 KB, plus 263 bytes per action. A match of 200 actions: **59 KB**. The three matches played had 148 to 249 actions and cost 45 to 72 KB |
-| One move | about 270 bytes reach each player (215 of data): the move itself. The match's head (who is to act) goes up with every move, but doesn't come down again: each page works it out from the moves |
+| A whole casual match, with the search before it | 7.2 KB, plus 256 bytes per action. A match of 200 actions: **58 KB**. The three matches played had 212 to 284 actions and cost 61 to 80 KB |
+| One move | about 255 bytes reach each player (207 of data): the move itself. The match's head (who is to act) goes up with every move, but doesn't come down again: each page works it out from the moves |
 | A connection that comes back in a match | 2.3 KB, plus about 95 bytes for each move that was missed |
-| A ranked result | 3.3 KB for the winner and 2.0 KB for the loser when the winner's ok carries the rating change (2.6 KB each on average); 3.3 KB for the player who applies it alone after the 3-minute window, and nothing while it waits. While a Saturday Cup is on 3.8 and 2.1 KB, with the cup's points. The start of a ranked match (queue, pairing, picks) is 7.8 KB, about the same as a casual one's |
-| Entering the lobby (21 players online, 20 chat messages) | 11.1 KB as a guest, 12.6 KB as an account; 4.5 KB of it (the sign-in and the settings in `/config`, with the cup's calendar and three pieces of news) only once per connection |
+| A ranked result | 3.5 KB for the winner and 2.2 KB for the loser when the winner's ok carries the rating change (2.8 KB each on average); 3.9 KB for the player who applies it alone after the 3-minute window, and nothing while it waits. While a Saturday Cup is on 4.3 and 2.6 KB, with the cup's points. The start of a ranked match (queue, pairing, picks) is 7.9 KB, about the same as a casual one's |
+| Entering the lobby (21 players online, 20 chat messages) | 11.5 KB as a guest, 13.3 KB as an account; 4.6 KB of it (the sign-in and the settings in `/config`, with the cup's calendar and three pieces of news) only once per connection |
 | Who is online: the number on every tab of the lobby, and the list | 106 bytes per player on entering the lobby, at most 101 players, then 146 to 177 bytes per change (somebody comes, goes, searches or plays) for as long as the lobby is open. An hour in the lobby comes to about 27 KB with 20 players online, 68 KB with 50 and 135 KB with 100, on a phone as on a computer |
 | A search for an opponent (counted in the match it leads to) | 1.0 KB with one other player in the queue. Of everybody in the queue it asks for one thing, whether they are there: 0.2 KB each, however many players are online |
 | A lobby chat message | 242 bytes for 60 characters, 462 for 280, to each player who has the chat open |
@@ -55,7 +55,7 @@ measured; the TLS handshake of a new connection (about 5 KB) is an estimate.
 
 | Stored in the database | Size |
 |---|---|
-| A finished match | 1.0 KB plus 105 bytes per action: about **22 KB** for 200 actions, with its chat |
+| A finished match | 0.4 KB plus 104 bytes per action: about 21 KB for 200 actions, and **23 KB** with its chat |
 | A ranked game, besides its match | two history rows of 115 bytes, never deleted: about 25 MB a year at 50 players online. Ratings, SP, board rows are overwritten, not added |
 | An account's picture, card back, purchases and achievements | under 1 KB in all, once |
 | A player's sign-up and points in one Saturday Cup | about 0.15 KB |
@@ -64,9 +64,9 @@ measured; the TLS handshake of a new connection (about 5 KB) is an estimate.
 | Hosting (the web page itself) | Size |
 |---|---|
 | The start page | about 80 KB compressed: all that a first visit waits for. Willow's part comes behind it, the online part with the first online page |
-| A first visit to the lobby, the start page included | about 360 KB compressed (1.0 MB unpacked) |
-| Card pictures in a player's first match | about 112 KB; later matches far less; all 39 cards 1.2 MB |
-| First visits a day that fit in the free 360 MB | about 770 (page plus a first match). The desktop app uses none |
+| A first visit to the lobby, the start page included | about 470 KB compressed (1.3 MB unpacked) |
+| Pictures in a player's first match, the board's own included | about 200 KB; later matches next to nothing; the pictures of all cards are 130 KB |
+| First visits a day that fit in the free 360 MB | about 540 (page plus a first match). The desktop app uses none |
 | A later visit | the page itself (under 1 KB); browsers keep the rest (below) |
 
 ## The month, at 20, 50 and 100 players online
@@ -84,31 +84,31 @@ month.
 <!-- budget:begin -->
 | Monthly download | N = 20 | N = 50 | N = 100 |
 |---|---|---|---|
-| Matches | 1.27 GB | 3.18 GB | 6.37 GB |
+| Matches | 1.26 GB | 3.15 GB | 6.30 GB |
 | Who is online (at most 101) | 0.24 GB | 1.50 GB | 6.02 GB |
 | Lobby chat (slow mode bounds it) | 0.17 GB | 0.57 GB | 1.26 GB |
 | DMs, in-match chat, friends | 0.11 GB | 0.28 GB | 0.56 GB |
 | Leaderboard and profile views | 0.09 GB | 0.23 GB | 0.46 GB |
-| Connections, /config, lobby entries, ranked results | 0.23 GB | 0.57 GB | 1.14 GB |
-| **Total (of 10 GB)** | **2.11 GB (21 %)** | **6.34 GB (63 %)** | **15.80 GB (158 %)** |
-| Per online player-hour | 146.6 KB | 176.1 KB | 219.4 KB |
+| Connections, /config, lobby entries, ranked results | 0.24 GB | 0.61 GB | 1.21 GB |
+| **Total (of 10 GB)** | **2.11 GB (21 %)** | **6.35 GB (63 %)** | **15.81 GB (158 %)** |
+| Per online player-hour | 146.8 KB | 176.3 KB | 219.6 KB |
 
 | Storage, 14 days kept | N = 20 | N = 50 | N = 100 |
 |---|---|---|---|
 | Matches a day | 360 | 900 | 1800 |
-| Matches kept by the prune | 118 MB | 295 MB | 590 MB |
-| Without pruning, 1 GB after | 119 days | 47 days | 24 days |
+| Matches kept by the prune | 114 MB | 285 MB | 570 MB |
+| Without pruning, 1 GB after | 123 days | 49 days | 25 days |
 <!-- budget:end -->
 
 **The free month's 10 GB carries 71 players online on average.** The lobby follows everybody who is
 online, up to 101 players: so its number is exact up to 100, and its list shows 50 of them.
 
 **Compared with the plan's estimate** (PLAN §8.4): 2.1 GB at 20 players (the plan said 3.4),
-6.3 GB at 50 (9.2), 15.8 GB at 100 (18 to 20). A match costs a player 59 KB, where the plan
-assumed 0.1 to 0.15 MB, and is stored in 22 KB (the plan's 30 KB; D2's 120 KB was too high).
+6.3 GB at 50 (9.2), 15.8 GB at 100 (18 to 20). A match costs a player 58 KB, where the plan
+assumed 0.1 to 0.15 MB, and is stored in 23 KB (the plan's 30 KB; D2's 120 KB was too high).
 
 **How sure is this?** The bytes per event are measured; how often players do each thing is a
-guess. A match of 150 actions instead of 200 carries 77 players, one of 300 carries 61; one
+guess. A match of 150 actions instead of 200 carries 76 players, one of 300 carries 61; one
 match an hour instead of 1.5 carries 80, two carry 63. The weekly check measures the real month.
 
 **What browsers keep** (`firebase.json`): scripts and styles for a year, because a new version's have
@@ -122,7 +122,7 @@ it a new name. The page is asked for at every visit: a new version shows at once
 |---|---|
 | Up to 40 | Nothing is needed: 2.1 GB at 20, 3.4 GB at 30, 4.8 GB at 40. |
 | 40 to 80 | The 100 open connections are reached at the evening's peak, and no saving changes that: only the paid plan has more. The 6 GB mark is reached at about 47. Matches are half of the month, and nearly all of a match is the moves themselves, so nothing big is left to save there. The list of who is online is the next (1.5 GB at 50). The two savings the friends feature left out are small: one list of message heads for the whole page, and names taken from the lobby's list, save less than 0.1 GB a month at 50. |
-| 80 to 100 | The lobby follows everybody who is online, so that its number is exact, and that part grows with the square of the players: 6.0 GB a month at 100. `LOBBY_ONLINE_LIMIT` (`src/net/presence.ts`) caps it: with 51 it is 3.0 GB, and the number stops at "50+". Even so, 100 players online on average need the paid plan. |
+| 80 to 100 | The lobby follows everybody who is online, so that its number is exact, and that part grows with the square of the players: 6.0 GB a month at 100. `LOBBY_ONLINE_LIMIT` (`src/net/presence.ts`) caps it: with 51 it is 3.1 GB, and the number stops at "50+". Even so, 100 players online on average need the paid plan. |
 | Any size, in an emergency | Switch the lobby chat's readers to Nobody (see "Switching something off quickly"): its download stops at once. |
 | Hosting | Not a limit at these sizes. Browsers keep the scripts and styles for a year: they have a name of their own in every version, and the page, which is asked for each time, names the new ones (`firebase.json`). |
 
@@ -244,7 +244,7 @@ the real database either.
 
 **When the kept matches grow.** The prune's summary counts the old matches it keeps, by reason
 (the lines "Kept although old"), and the weekly check looks at them. Each costs what its moves
-cost: about 22 KB for an ordinary match, at most about 3.4 MB for one filled to its move budget
+cost: about 23 KB for an ordinary match, at most about 3.4 MB for one filled to its move budget
 on purpose. Look closer when a count passes 50 (at most about 170 MB) or grows three weeks
 running:
 

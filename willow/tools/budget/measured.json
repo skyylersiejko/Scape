@@ -1,37 +1,37 @@
 {
   "source": {
-    "when": "2026-12-20T20:16:47.643Z",
+    "when": "2026-12-28T07:41:31.154Z",
     "where": "the emulators, production rules and limits, headless Chrome",
     "matches": 3
   },
   "match": {
-    "perPlayer": 56829,
-    "perPlayerPayload": 45637,
+    "perPlayer": 72158,
+    "perPlayerPayload": 57927,
     "wire": {
-      "fixed": 6360,
-      "perAction": 262.9
+      "fixed": 7246,
+      "perAction": 255.6
     },
     "payload": {
-      "fixed": 4494,
-      "perAction": 214.3
+      "fixed": 5325,
+      "perAction": 207.1
     },
-    "actions": 192,
+    "actions": 254,
     "actionsEach": [
-      179,
-      148,
-      249
+      266,
+      284,
+      212
     ],
-    "turns": 13,
-    "perActionPerPlayer": 298,
-    "stored": 21155,
+    "turns": 11,
+    "perActionPerPlayer": 285,
+    "stored": 26818,
     "storedFit": {
-      "fixed": 1025,
-      "perAction": 104.8
+      "fixed": 395,
+      "perAction": 104
     },
-    "storedPerAction": 103,
+    "storedPerAction": 100,
     "setup": 657,
-    "imagesFirstMatch": 112027,
-    "imagesLater": 8050
+    "imagesFirstMatch": 202285,
+    "imagesLater": 1839
   },
   "list": {
     "perChange": 156,
@@ -54,43 +54,43 @@
     "window280Payload": 7669
   },
   "entry": {
-    "guest": 11226,
-    "guestPayload": 10441,
-    "account": 12777,
-    "accountPayload": 11525,
-    "perConnection": 4566,
-    "rest": 2451
+    "guest": 11477,
+    "guestPayload": 10599,
+    "account": 13255,
+    "accountPayload": 11817,
+    "perConnection": 4588,
+    "rest": 2907
   },
   "idlePerHour": 0,
   "page": {
-    "firstVisit": 983094,
-    "firstVisitGzip": 356849,
-    "firstVisitBrotli": 321482,
-    "scripts": 781522,
-    "scriptsGzip": 254213,
-    "buildJs": 926710,
-    "buildJsGzip": 305967,
-    "cardImages": 127804
+    "firstVisit": 1263991,
+    "firstVisitGzip": 465612,
+    "firstVisitBrotli": 420591,
+    "scripts": 954273,
+    "scriptsGzip": 315730,
+    "buildJs": 1188659,
+    "buildJsGzip": 397506,
+    "cardImages": 129781
   },
   "ranked": {
-    "perPlayer": 2612,
+    "perPlayer": 2843,
     "okWithApply": {
-      "winner": 3260,
-      "loser": 1964,
-      "winnerPayload": 2531,
-      "loserPayload": 1580
+      "winner": 3490,
+      "loser": 2195,
+      "winnerPayload": 2668,
+      "loserPayload": 1718
     },
     "inACup": {
-      "winner": 3754,
-      "loser": 2135
+      "winner": 4262,
+      "loser": 2559
     },
     "afterWindow": {
-      "claimer": 3307,
-      "claimerPayload": 2607,
-      "waitedSeconds": 180.024,
+      "claimer": 3942,
+      "claimerPayload": 3147,
+      "waitedSeconds": 180.016,
       "duringWait": 0
     },
-    "start": 7785,
+    "start": 7906,
     "stored": {
       "history": 115,
       "ratings": 120,
