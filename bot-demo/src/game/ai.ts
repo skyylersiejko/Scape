@@ -19,7 +19,7 @@ import { gistOf, movesOfGist } from './lineage/gist';
 import { decisionKind, situationOf, type DecisionKind } from './lineage/situation';
 import { lessonFor, type Lineage } from './lineage/store';
 import { finalBlowStriker, getPending, opponentOf } from './pending';
-import { canAttack, canBlock, damagePrevented, inPlay, landscapesOf, powerOf, toughnessLeft } from './rules';
+import { canAttack, canBlock, damagePrevented, inPlay, landless, landscapesOf, powerOf, toughnessLeft } from './rules';
 
 // ─── What things are worth to her, in Will-Power ─────────────────────────────
 
@@ -36,6 +36,9 @@ const ANCIENT: Readonly<Record<string, number>> = {
 const NEW_ANCIENT = 3.5;
 /** What a plan has to bring, or she leaves it. */
 const ENOUGH = 0.5;
+
+/** Whom the end of this turn would beat for want of a landscape: next to losing, but there is still time to find one. */
+const LANDLESS = 40;
 
 const WON = 1000;
 /** She is at 0 and may still strike: better than lost, worse than anything else. */
@@ -71,13 +74,20 @@ function sideWorth(ps: PlayerGameState, seen: ReadonlySet<string>): number {
     + (ps.needsNewAncient ? NEW_ANCIENT : ps.ancient ? ANCIENT[ps.ancient.defId] ?? 0 : 0);
 }
 
+/** What the end of this turn would do to whoever has no landscape in play any more; to both, the turn player wins (engine.ts, endStep). */
+function landlessWorth(state: GameState, uid: string): number {
+  const turn = state.currentTurn;
+  const loser = [opponentOf(state, turn), turn].find(who => landless(getPlayerState(state, who)));
+  return loser === undefined ? 0 : loser === uid ? -LANDLESS : LANDLESS;
+}
+
 /** How good `state` is for `uid`. A player at 0 has lost for her: whether they can still strike, only they know. */
 function worth(state: GameState, uid: string, seen: ReadonlySet<string>): number {
   if (state.winner) return state.winner === uid ? WON : -WON;
   const striker = finalBlowStriker(state);
   if (striker !== null) return striker === uid ? STRIKES : WON;
   const foe = getOpponentState(state, uid);
-  return sideWorth(getPlayerState(state, uid), seen) - sideWorth(foe, seen)
+  return sideWorth(getPlayerState(state, uid), seen) - sideWorth(foe, seen) + landlessWorth(state, uid)
     // Cavern of the See: she is about to choose a card of theirs, a good one if there are many.
     + (state.pendingRecycle?.uid === uid ? Math.min(CARD, foe.hand.length / 2) : 0);
 }
@@ -198,6 +208,30 @@ function attack(state: GameState, uid: string): GameAction[] {
   return cardIds.length > 0 ? [{ t: 'declareAttackers', cardIds, on: true }, ADVANCE] : [ADVANCE];
 }
 
+/** Whether her turn would end the game against her now: she has no landscape in play. */
+const turnLoses = (state: GameState, uid: string): boolean =>
+  landless(getPlayerState(state, uid)) && made(state, uid, [{ t: 'endTurn' }])?.winner === opponentOf(state, uid);
+
+/**
+ * How she looks for a landscape in such a turn, before her beings attack: a plan of hers that brings one or wins (a Grow
+ * does), a being given up for one of the yard, which she then plays, three cards for a new one, or two of a kind in play,
+ * again and again. None: there is no way.
+ */
+function seekLandscape(state: GameState, uid: string): readonly GameAction[] {
+  const all = plans(state, uid);
+  const saves = best(state, uid, all.filter(({ after }) => {
+    const then = settled(after, uid);
+    return then.winner === uid || (!then.winner && !landless(getPlayerState(then, uid)));
+  }));
+  if (saves.length > 0 || landscapesOf(state, uid).left <= 0) return saves;
+  const beings = new Map(getPlayerState(state, uid).battlefield.map(c => [c.id, beingWorth(c)]));
+  const [cheapest] = legal(state, uid, ['nourish']).flatMap(({ moves: [move] }) => (move.t === 'nourish' ? [move] : []))
+    .sort((a, b) => (beings.get(a.beingId) ?? 0) - (beings.get(b.beingId) ?? 0));
+  if (cheapest) return [cheapest];
+  const [three] = legal(state, uid, ['discardThree']);
+  return three ? three.moves : best(state, uid, all.filter(({ moves }) => moves.some(m => m.t === 'ritualDraw')));
+}
+
 /**
  * Willow's next moves where the game waits for her, to be made one after the other for as long as it
  * does: the player may answer a card before she plays the next one, and then she is asked again. With a
@@ -230,6 +264,10 @@ function baseline(state: GameState, uid: string): readonly GameAction[] {
     const landscape = landscapesOf(state, uid).left > 0 ? me.hand.find(isLandscape) : undefined;
     if (landscape) return [{ t: 'playCard', cardId: landscape.id }];
   }
+  if (kind === 'main' && turnLoses(state, uid)) {
+    const search = seekLandscape(state, uid);
+    if (search.length > 0) return search;
+  }
   const plan = best(state, uid, plans(state, uid), ENOUGH);
   if (plan.length > 0) return plan;
   return kind === 'main' ? [ADVANCE] : kind === 'blocks' ? [...blocks(state, uid), { t: 'finishBlocks' }] : [PASS];
@@ -257,8 +295,8 @@ function movesOf(state: GameState, uid: string, kind: DecisionKind, gist: string
 
 /**
  * Her next moves with a player's lineage: where it has a lesson for the situation and she can make its move, that
- * move, unless it is worth clearly less than her own. The landscape that she plays first, a new Ancient and a ritual's
- * target come before any lesson.
+ * move, unless it is worth clearly less than her own. The landscape that she plays first, the search for one before
+ * a turn that would lose, a new Ancient and a ritual's target come before any lesson.
  */
 export function willowsChoice(state: GameState, uid: string, lineage: Lineage): WillowChoice {
   const own = baseline(state, uid);
@@ -266,6 +304,7 @@ export function willowsChoice(state: GameState, uid: string, lineage: Lineage): 
   const me = getPlayerState(state, uid);
   if (kind === null || me.needsNewAncient || state.pendingRitualTarget?.uid === uid) return { moves: own };
   if (kind === 'm' && landscapesOf(state, uid).left > 0 && me.hand.some(isLandscape)) return { moves: own };
+  if (kind === 'm' && turnLoses(state, uid)) return { moves: own };
   const k = situationOf(state, uid, kind);
   const found = k === null ? null : lessonFor(lineage, k);
   if (k === null || found === null || gistOf(state, uid, kind, own) === found.lesson.m) return { moves: own };

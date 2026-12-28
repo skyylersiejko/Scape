@@ -66,7 +66,25 @@
 .damage-choice button { flex: 1 1 0; min-width: 0; padding: 10px 6px; }
 .damage-choice b { display: block; margin: 4px 0 2px; font-size: 16px; }
 .dialog.dialog-yard { width: min(560px, calc(100vw - 24px)); }
-.graveyard-grid { display: flex; flex-wrap: wrap; gap: 6px; }
+.graveyard-grid { display: flex; flex-wrap: wrap; gap: 10px 8px; }
+/* A card's tooltip lies on the card: above it, the window's edge would cut it off. */
+.graveyard-grid > .card > .tooltip { top: 0; bottom: auto; width: 150px; padding: 6px; font-size: 12px; line-height: 1.3; }
+/* The player's own yard: a button lies over each card, and the badge says what the card can do now. */
+.yard-press, .yard-press:hover { position: absolute; inset: 0; z-index: 4; width: 100%; height: 100%; min-height: 0; padding: 0; background: none; border: 0; box-shadow: none; transform: none; cursor: pointer; }
+.graveyard-grid > .card.is-dim > .card-image { filter: brightness(.5) saturate(.6); }
+.yard-badge { position: absolute; left: 0; right: 0; bottom: 0; z-index: 3; padding: 1px 2px; font: 12px/1.35 'Share Tech Mono', monospace; text-align: center; white-space: nowrap; color: #0b1a0f; background: #6dff8a; pointer-events: none; }
+/* What is given up for one of them: each card with its picture, and a box that the keyboard reaches. */
+.give-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(92px, 1fr)); gap: 8px; }
+.give-card { position: relative; display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 6px 4px; font-size: 13px; line-height: 1.25; text-align: center; border: 2px solid var(--border); cursor: pointer; }
+.give-card input { position: absolute; top: 4px; left: 4px; z-index: 1; width: 18px; height: 18px; accent-color: var(--green); cursor: inherit; }
+.give-face { position: relative; display: grid; place-items: center; width: 56px; height: 79px; overflow: hidden; }
+/* The card in the middle of its picture, without the picture's margin (style.css, .card-image img). */
+.give-face img { position: absolute; left: calc(-100% * 88 / 328); top: calc(-100% * 24 / 464); width: calc(100% * 512 / 328); height: calc(100% * 512 / 464); max-width: none; image-rendering: pixelated; }
+.give-doing { color: var(--cyan); }
+.give-card:has(input:checked) { border-color: var(--neon-green); background: rgba(109, 255, 138, .12); }
+.give-card:has(input:focus-visible) { outline: 2px solid var(--gold); outline-offset: 1px; }
+.give-card:has(input:disabled) { color: var(--text-dim); cursor: not-allowed; }
+.give-card:has(input:disabled) > .give-face { filter: brightness(.45) saturate(.6); }
 /* A final blow, a phase stop, a pause. */
 /* A window that asks for an answer now (the final blow, the phase stop) has the neon edge; the pause is quiet. */
 .dialog.glows-red { box-shadow: var(--bevel-window), inset 0 0 0 6px var(--salmon-d), 0 0 0 2px var(--neon-red), 0 0 24px rgba(255, 107, 125, .35), 6px 6px 0 #000; }

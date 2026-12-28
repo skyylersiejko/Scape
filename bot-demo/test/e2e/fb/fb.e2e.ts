@@ -168,7 +168,8 @@ async function playWillowRound(page: Page, timeoutMs = 150000): Promise<{ titles
   await press(page, '.ancient-select-card');
   const titles: string[] = [];
   const until = Date.now() + timeoutMs;
-  const order = ['#btn-damage-additive', '#btn-done-blocks', '#btn-pass-in-stack', '#btn-pass-priority', '#btn-done-attackers', '#btn-end-turn'];
+  // First the window that waits for its OK: what a stack did, or that Willow has used her Ancient.
+  const order = ['#btn-told-ok', '#btn-damage-additive', '#btn-done-blocks', '#btn-pass-in-stack', '#btn-pass-priority', '#btn-done-attackers', '#btn-end-turn'];
   while (Date.now() < until) {
     const popup = await page.$('#btn-turn-popup-okay');
     if (popup && await popup.isVisible()) {

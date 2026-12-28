@@ -208,6 +208,24 @@ describe.each(MODES)('HOW TO WIN, %s', (_mode, ctx) => {
     expect(act(s(false), P2, { t: 'endTurn' }).winner).toBeUndefined();
   });
 
+  it('... or at the end of one\'s own turn; with none on either side the turn player wins', () => {
+    const none = { ...deep(), battlefield: [], hadLandscape: true };
+    const over = (p1: Setup['p1'], p2: Setup['p2'], turn = P2) => act(game({ turn, phase: 'play2', p1, p2 }), turn, { t: 'endTurn' });
+    expect(over(none, deep())).toMatchObject({ winner: P2, endReason: 'noLandscapes' });
+    expect(over({ ...none, hadLandscape: false }, deep()).winner).toBeUndefined();
+    expect(over(none, none)).toMatchObject({ winner: P2, endReason: 'noLandscapes' });
+    expect(over(none, none, P1)).toMatchObject({ winner: P1, endReason: 'noLandscapes' });
+  });
+
+  it('... after what the turn\'s end brings: a landscape of the deck saves its player, and an empty deck wins first', () => {
+    const none = { ...deep(), battlefield: [], hadLandscape: true };
+    const over = (p2: Setup['p2'], p1: Setup['p1'] = deep()) => act(game({ turn: P2, phase: 'play2', p1, p2 }), P2, { t: 'endTurn' });
+    expect(over({ ...none, deck: [c('insect'), c('landscape')], turnsWithoutLandscape: 2 }).winner).toBeUndefined();
+    expect(over({ ...none, deck: [] })).toMatchObject({ winner: P2, endReason: 'deck' });
+    // One that waits in the ritual zone is in play.
+    expect(over(deep(), { ...none, ritualZone: many(1, 'landscape') }).winner).toBeUndefined();
+  });
+
   it('the opponent\'s Will-Power is below 1', () => {
     const spike = c('spike');
     const s = game({ p1: { ...deep(), hand: [spike] }, p2: { ...deep(), willPower: 4 } });

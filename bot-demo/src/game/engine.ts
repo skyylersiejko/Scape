@@ -11,7 +11,7 @@ import { nextInt, seedFrom128, shuffleWith } from './rng';
 import { canFinalBlow } from './finalBlow';
 import { finalBlowStriker, opponentOf } from './pending';
 import {
-  canAttack, canBlock, damageOf, damagePrevented, inPlay, isLandscape, landscapesOf, powerOf, priceOf, standingLandscapes, studyDamage, studyWorth,
+  canAttack, canBlock, damageOf, damagePrevented, inPlay, isLandscape, landless, landscapesOf, powerOf, priceOf, standingLandscapes, studyDamage, studyWorth,
   toughnessLeft,
 } from './rules';
 
@@ -727,10 +727,10 @@ export function declareBlocker(state: GameState, uid: string, blockerId: string,
   return setPlayerState(state, uid, { ...ps, blockers });
 }
 
-/** `blockerId` of `uid` blocks no more: it stands in its place again. */
+/** `blockerId` of `uid` blocks no more: it stands in its place again. The block of a being that has left play stays: its attacker is blocked. */
 export function withdrawBlocker(state: GameState, uid: string, blockerId: string): GameState {
   const ps = getPlayerState(state, uid);
-  if (!Object.hasOwn(ps.blockers, blockerId)) return state;
+  if (!Object.hasOwn(ps.blockers, blockerId) || !inPlay(ps).some(c => c.id === blockerId)) return state;
   const blockers = Object.fromEntries(Object.entries(ps.blockers).filter(([id]) => id !== blockerId));
   return setPlayerState(state, uid, { ...ps, blockers });
 }
@@ -907,8 +907,9 @@ const wins = (state: GameState, winner: string, endReason: string): GameState =>
 
 /**
  * What the turn player's end step brings, when it is over. After three turns of theirs without a
- * landscape played one comes from their deck, exhausted. Then an empty deck wins them the game, and
- * no landscape in play loses it, to whoever has ever had one.
+ * landscape played one comes from their deck, exhausted. Then an empty deck wins them the game. And
+ * whoever has had a landscape and has none in play loses it, in anybody's turn (the owner, 26 Dec
+ * 2026); when that is so for both, the turn player wins.
  */
 function endStep(state: GameState): GameState {
   const uid = state.currentTurn;
@@ -922,9 +923,10 @@ function endStep(state: GameState): GameState {
     next = judge(notice(next, `🌱 ${uid} has played no landscape for three turns: one comes from the deck, exhausted.`), [], false).state;
   }
   if (next.winner) return next;
-  const mine = getPlayerState(next, uid);
-  if (mine.deck.length === 0) return wins(next, uid, 'deck');
-  return mine.hadLandscape && !inPlay(mine).some(isLandscape) ? wins(next, opponentOf(next, uid), 'noLandscapes') : next;
+  const foe = opponentOf(next, uid);
+  if (getPlayerState(next, uid).deck.length === 0) return wins(next, uid, 'deck');
+  if (landless(getPlayerState(next, foe))) return wins(next, uid, 'noLandscapes');
+  return landless(getPlayerState(next, uid)) ? wins(next, foe, 'noLandscapes') : next;
 }
 
 /** The turn goes to the other player, unless its end decides the game. Their own begins: it can win them the game, and their cards stand up. */
@@ -1732,14 +1734,18 @@ export function nourish(
   return next;
 }
 
-// LAST BREATH: if yard >= 10, exile all yard cards and set WP to 1
+/**
+ * LAST BREATH: with ten cards or more in the yard all of them leave the game, WP become 1, and from
+ * now until the turn ends nothing deals damage, to anybody (as after Misty Isle): not what lies on
+ * the stack, nor the combat. What was dealt before stays, and what is paid is no damage.
+ */
 export function lastBreath(state: GameState, uid: string): GameState {
   const ps = getPlayerState(state, uid);
   if (ps.yard.length < 10) return state;
 
   const exile = [...ps.exile, ...ps.yard];
-  let next = setPlayerState(state, uid, { ...ps, yard: [], exile, willPower: 1 });
-  const msg = '💀 LAST BREATH: Exile your entire yard — WP set to 1. Desperate times!';
+  let next: GameState = { ...setPlayerState(state, uid, { ...ps, yard: [], exile, willPower: 1 }), mistTurn: state.turnNumber };
+  const msg = '💀 LAST BREATH: The whole yard is exiled, WP set to 1, and nothing deals damage for the rest of this turn!';
   next = notice(next, msg);
   return goesOn(next, uid);
 }

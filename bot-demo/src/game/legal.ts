@@ -19,7 +19,7 @@ import { ANCIENTS, CARD_DEFS, WIN_CONDITION_LANDSCAPES } from './constants';
 import { completesRitual, getOpponentState, getPlayerState, makeInstance, readyRitual, setPlayerState } from './engine';
 import { getPending, opponentOf } from './pending';
 import { applyAction } from './reducer';
-import { inPlay, priceOf, studyDamage, studyWorth } from './rules';
+import { inPlay, landless, priceOf, studyDamage, studyWorth } from './rules';
 
 /** What the answers may depend on besides the state: ApplyCtx's two fields. */
 export interface LegalCtx {
@@ -263,6 +263,24 @@ export function canDo(state: GameState, uid: Uid, t: ActionType, ctx: LegalCtx):
   return (GENERATORS[t] as (b: Board) => GameAction[])(boardOf(state, uid)).some(action => attempt(state, uid, action, ctx) !== null);
 }
 
+/** What casts a card of the yard, or brings it to the hand: a spell is studied, a being cultivated, a landscape comes back with Nourish. */
+export type YardUse = 'study' | 'cultivate' | 'nourish';
+
+/** The cards of `uid`'s yard that they can use now, each with what does it. The moves it takes, dialogs.ts puts together. */
+export function yardCasts(state: GameState, uid: Uid, ctx: LegalCtx): ReadonlyMap<CardId, YardUse> {
+  const usable = new Map<CardId, YardUse>();
+  const board = boardOf(state, uid);
+  const look = <T extends YardUse>(t: T, cardOf: (a: ActionOf<T>) => CardId): void => {
+    for (const a of (GENERATORS[t] as (b: Board) => Array<ActionOf<T>>)(board)) {
+      if (!usable.has(cardOf(a)) && attempt(state, uid, a, ctx) !== null) usable.set(cardOf(a), t);
+    }
+  };
+  look('study', a => a.yardSpellId);
+  look('cultivate', a => a.yardBeingId);
+  look('nourish', a => a.yardLandscapeId);
+  return usable;
+}
+
 /** Why the rules refuse `action` by `uid` now, in the reducer's words. Null: they allow it. */
 export function whyIllegal(state: GameState, uid: Uid, action: GameAction, ctx: LegalCtx): string | null {
   const result = applyAction(state, uid, action, ctx);
@@ -341,6 +359,7 @@ export function hasNonPassAction(state: GameState, uid: Uid, ctx: LegalCtx): boo
 /** The waits a pass answers. In every other wait the game wants a decision. */
 const WINDOWS: ReadonlySet<PendingKind> = new Set<PendingKind>(['stack', 'predamage', 'respond', 'blocks']);
 const PASS: GameAction = { t: 'passPriority' };
+const LAST_BREATH: GameAction = { t: 'lastBreath' };
 
 /** The game is over, or a final-blow window is open, which always ends it. */
 const isDecided = (s: GameState): boolean => !!s.winner || !!s.aborted || !!s.finalBlow;
@@ -418,6 +437,15 @@ const tidy = (s: GameState, uid: Uid, ctx: LegalCtx): GameState =>
 /** `s` after `uid` sacrifices its landscapes one by one, for as long as the rules allow it. */
 const harvest = (s: GameState, uid: Uid, ctx: LegalCtx): GameState =>
   GENERATORS.sacrificeLandscape(boardOf(s, uid)).reduce((out, a) => attempt(out, uid, a, ctx) ?? out, s);
+
+/**
+ * Whether Last Breath is within my reach here: with ten cards in the yard, or once the landscapes and three cards of the
+ * hand that I can give up at any time lie there too.
+ */
+function lastBreathInReach(w: Window): boolean {
+  const discards = GENERATORS.discardThree(boardOf(w.harvested, w.uid)).slice(0, 1);
+  return [w.tidied, w.harvested, make(w, discards, w.harvested)].some(s => s !== null && tryIt(w, LAST_BREATH, s) !== null);
+}
 
 /** What two lines of play must agree on to come to the same thing. Leaves out the log, the clock, the ids and the order cards lie in. */
 function position(s: GameState): string {
@@ -668,11 +696,13 @@ const REASONS: { readonly [R in ResponseReason]: (w: Window) => boolean } = {
    * would lose: everybody has an Ancient until they use it, and nearly everybody a spell in the yard
    * and something to give up for it, so a use that only comes to something else later is no reason.
    * A block by the Insects of my Nest of Swarm is a reason as any block is (block), whatever it comes to.
-   * Not Last Breath: it helps only below 1 WP, and that is a danger. The other abilities are for
-   * the play phase, which no pass answers.
+   * Last Breath only at 1 WP or less, where it costs none: it would save a being then. With more WP it is
+   * for a danger alone, or everybody with ten cards in the yard would stop for each scratch. The other
+   * abilities are for the play phase, which no pass answers.
    */
   ability: w => swarmBlocks(w).some(plan => make(w, plan, w.tidied) !== null)
-    || [...ancientPlans(w), ...studyPlans(w)].some(plan => gainsNow(w, plan)),
+    || [...ancientPlans(w), ...studyPlans(w)].some(plan => gainsNow(w, plan))
+    || (mine(w, w.tidied).willPower <= 1 && gainsNow(w, [LAST_BREATH])),
 
   /**
    * A ritual of what lies in the zone: formed now, or after one more card. Two of a name given up for a card.
@@ -696,11 +726,14 @@ const REASONS: { readonly [R in ResponseReason]: (w: Window) => boolean } = {
    * - giving something up can't wait: it would be lost to the stack or in combat, or it
    *   changes how the stack resolves;
    * - the opponent's next move could finish me before I act again, and landscapes
-   *   sacrificed now would prevent it.
+   *   sacrificed now, or Last Breath, would prevent it;
+   * - it leaves me without a landscape in the opponent's turn: they can end it next, and I lose
+   *   the game. Also when nothing helps, as above.
    */
   danger: w => isDecided(w.end) || mine(w, w.end).willPower < 1
     || anyTimePlans(w).some(plan => !canWait(w, plan))
-    || (canBeFinished(w, w.state) && !canBeFinished(w, w.harvested)),
+    || (canBeFinished(w, w.state) && (!canBeFinished(w, w.harvested) || lastBreathInReach(w)))
+    || (w.state.currentTurn !== w.uid && landless(mine(w, w.end))),
 
   /**
    * I still have a ritual's target or a new Ancient to choose, or a ritual's message has just come up. Or the damage

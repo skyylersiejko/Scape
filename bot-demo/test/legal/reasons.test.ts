@@ -85,6 +85,16 @@ const ROWS: Record<ResponseReason, Row[]> = {
 
   ability: [
     {
+      when: 'Last Breath at 1 WP, which saves a being',
+      spec: { ...ATTACKED, at: 'pre-damage', me: { wp: 1, yard: times(10, 'insect'), field: ['merfolk'] }, blocks: [['merfolk', 'pondus']] },
+      stop: ['ability'],
+      but: [
+        ['at 10 WP it would cost nine', { me: { wp: 10 } }, []],
+        ['nine cards in the yard', { me: { yard: times(9, 'insect') } }, []],
+        ['nobody attacks', { attackers: [], blocks: [] }, []],
+      ],
+    },
+    {
       when: 'a Misty Isle before damage that is about to be dealt',
       spec: { ...ATTACKED, at: 'pre-damage', me: { ancient: 'misty_isle' } },
       stop: ['ability'],
@@ -310,6 +320,17 @@ const ROWS: Record<ResponseReason, Row[]> = {
       but: [['no second Ignite', { stack: [['opp', 'ignite'], ['opp', 'grow']] }, []]],
     },
     {
+      when: 'I have no landscape in play any more, and the opponent can end the turn',
+      spec: { ...QUIET, me: { had: true } },
+      stop: ['danger'],
+      but: [
+        ['I have never had one', { me: { had: false } }, []],
+        ['one lies there', { me: { field: ['landscape'] } }, []],
+        ['one waits in the ritual zone', { me: { zone: ['landscape'] } }, []],
+        ['on my own turn, which I end myself', MY_TURN, []],
+      ],
+    },
+    {
       when: "with one more card in my yard, my Cancel would exile the opponent's",
       spec: { turn: 'me', me: { field: ['landscape'], yard: times(4, 'insect') }, opp: { yard: ['insect'] }, stack: [['opp', 'ignite'], ['me', 'cancel']] },
       stop: ['danger'],
@@ -342,6 +363,11 @@ const ROWS: Record<ResponseReason, Row[]> = {
         ['none, but a card that could be a Cancel for a new one', { opp: { ancient: undefined, hand: ['insect'] } }, ['danger']],
         ['that card, and too little WP for a Cancel', { opp: { ancient: undefined, hand: ['insect'], wp: 3 } }, []],
         ['nothing to give up', { me: { field: [] } }, []],
+        ['... but ten cards in the yard: Last Breath would save me', { me: { field: [], yard: times(10, 'insect') } }, ['danger']],
+        ['... or seven, and three cards of the hand for them', { me: { field: [], hand: times(3, 'insect'), yard: times(7, 'insect') } }, ['danger']],
+        ['... or eight, and two landscapes for them', { me: { wp: 1, field: times(2, 'landscape'), yard: times(8, 'insect') } }, ['danger']],
+        ['... seven and two are too few', { me: { wp: 1, field: times(2, 'landscape'), yard: times(7, 'insect') } }, []],
+        ['... nine are too few', { me: { field: [], yard: times(9, 'insect') } }, []],
         ['on my own turn, with my card on the stack', MY_TURN, ['danger']],
         ['in the end step too: it needs only priority', { at: 'end' }, ['danger']],
       ],
@@ -353,6 +379,8 @@ const ROWS: Record<ResponseReason, Row[]> = {
       but: [
         ['one WP more', { me: { wp: 4 } }, []],
         ['the last card for it is missing', { opp: { field: [] } }, []],
+        ['nothing to give up', { me: { field: [] } }, []],
+        ['... but ten cards in the yard: Last Breath would save me', { me: { field: [], yard: times(10, 'insect') } }, ['danger']],
         ['on my own turn', MY_TURN, []],
       ],
     },

@@ -55,6 +55,8 @@ export interface CardLook {
   readonly canPlay?: boolean;
   /** It goes into the ritual zone next, towards a ritual that the player can form now. */
   readonly fits?: boolean;
+  /** In the player's open yard: a button over the whole card. `badge`: what it can do now; none: it is dim, and says why when it is pressed. */
+  readonly press?: { readonly label: string; readonly badge?: string };
   /** What the mouse can do with it (mouseHint). */
   readonly hint?: string;
 }
@@ -74,6 +76,7 @@ export function cardHtml(card: CardInstance, look: CardLook = {}): string {
     inHand && 'hand-card',
     look.canPlay && 'can-play',
     look.fits && 'fits-ritual',
+    look.press && !look.press.badge && 'is-dim',
     !look.interactive && !look.draggable && 'is-idle',
     'tooltip-container',
   ].filter(Boolean).join(' ');
@@ -97,6 +100,8 @@ export function cardHtml(card: CardInstance, look: CardLook = {}): string {
         <div class="card-name">${def.name}</div>
         ${numbers && `<div class="card-stats">${numbers}</div>`}
         ${look.onStack || look.inRitual ? `<div class="stack-badge-small">${look.onStack ? 'STACK' : 'RITUAL'}</div>` : ''}
+        ${look.press?.badge ? `<div class="yard-badge">${look.press.badge}</div>` : ''}
+        ${look.press ? `<button type="button" class="yard-press" data-yard-card="${card.id}" aria-label="${look.press.label}"></button>` : ''}
         ${look.picksAttacker ? `<div class="block-select-indicator">${icon('block')}→</div>` : ''}
         <div class="tooltip">${def.name}<br><span class="text-dim">${def.description}</span>${look.hint ?? ''}</div>
       </div>

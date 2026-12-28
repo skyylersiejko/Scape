@@ -20,7 +20,7 @@ export function wonHow(endReason: string | undefined, won: boolean, them = 'your
     case 'deck':
       return `${who} won with an empty deck at the end of ${their} turn`;
     case 'noLandscapes':
-      return won ? `${them} had no landscape in play at the end of their turn` : 'you had no landscape in play at the end of your turn';
+      return won ? `${them} had no landscape in play at the end of a turn` : 'you had no landscape in play at the end of a turn';
     default:
       return '';
   }

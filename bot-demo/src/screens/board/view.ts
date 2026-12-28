@@ -50,6 +50,8 @@ export interface Table {
   plays(): readonly string[];
   /** Whether the player's turn can't end now without losing them the game: they have no landscape in play. */
   needsLandscape(): boolean;
+  /** Whether the player can cast a spell or a being from their yard now: the pile has a ring. Not for a landscape, which nearly always can come back. */
+  yardLit(): boolean;
 }
 
 export type View = ReturnType<typeof boardView>;
@@ -236,10 +238,11 @@ export function piles({ ps, opp, them, table }: View, whose: 'mine' | 'theirs'):
     : `<span class="pile-face">${kindIcon(top.defId, 32)}</span>`;
   // The badge counts the player's own exiled cards only.
   const exiled = mine ? ps.exile.length : 0;
+  const lit = mine && table.yardLit();
   const yardWords = `${owner} yard: ${cardCount(side.yard.length)}${exiled > 0 ? `, ${exiled} exiled` : ''}`;
-  const yard = pile(mine ? 'btn-my-yard' : 'btn-opp-yard', 'yard-pile', `${yardWords}. Open it`,
+  const yard = pile(mine ? 'btn-my-yard' : 'btn-opp-yard', `yard-pile${lit ? ' can-cast' : ''}`, `${yardWords}.${lit ? ' A card in it can be cast now.' : ''} Open it`,
     [`<span class="pile-count">${icon('yard')}${side.yard.length}</span>`, face, exiled > 0 ? `<span class="pile-exile">${icon('exile')}${exiled}</span>` : ''],
-    `${yardWords} · click to open`);
+    lit ? `${yardWords} · one can be cast now: click to open` : `${yardWords} · click to open`);
   return { deck, yard };
 }
 

@@ -35,6 +35,23 @@ describe.each(MODES)('a block taken back (%s)', (_mode, ctx) => {
     expect([s.combatStep, player(s, P1).blockers]).toEqual(['pre-damage', { c110: 'c211' }]);
   });
 
+  it('a blocker given up to cast from the yard deals no damage, and its attacker stays blocked, for good (the owner, 26 Dec 2026)', () => {
+    const base = start();
+    const s0: GameState = { ...base, p1State: { ...base.p1State, yard: [card('c120', 'spike')] } };
+    let s = block(s0, [['c110', 'c210']]);
+    // The Pondus that blocks the other Pondus pays for a Spike from the yard, at the Merfolk.
+    s = ok(viaReducer(s, P1, { t: 'study', yardSpellId: 'c120', sacrificeIds: ['c110'], target: 'c211' }, ctx));
+    s = ok(viaReducer(ok(viaReducer(s, P2, { t: 'passPriority' }, ctx)), P1, { t: 'passPriority' }, ctx));
+    expect(player(s, P2).battlefield.some(x => x.id === 'c211')).toBe(false);
+    const again = takeBack(s, ['c110']);
+    expect(isIllegal(again) && again.illegal).toBe('no blocker changed');
+    if (s.combatStep === 'blocks') s = ok(viaReducer(s, P1, { t: 'finishBlocks' }, ctx));
+    s = ok(viaReducer(ok(viaReducer(s, P2, { t: 'passPriority' }, ctx)), P1, { t: 'passPriority' }, ctx));
+    expect(s.phase).toBe('play2');
+    expect(player(s, P2).battlefield.find(x => x.id === 'c210')?.counters).toBe(0);
+    expect(player(s, P1).willPower).toBe(20 - 6); // twice the Spike's cost, and nothing from the attack
+  });
+
   it('only the defender, and only in the blocks step', () => {
     const s = block(start(), [['c110', 'c210']]);
     expect(isIllegal(viaReducer(s, P2, { t: 'withdrawBlockers', cardIds: ['c110'] }, ctx))).toBe(true);

@@ -252,6 +252,15 @@ describe('the board of a wide window', () => {
         ['rituals', 'crowd', (p) => p.click('#btn-rituals')],
         ['study', 'studying', async (p) => { await p.click('#btn-rituals'); await p.click('#btn-ritual-study'); }],
         ['yard', 'crowd', (p) => p.click('#btn-my-yard')],
+        ['yard-to-cast-from', 'studying', (p) => p.click('#btn-my-yard')],
+        ['yard-why-not', 'waiting', async (p) => { await p.click('#btn-my-yard'); await p.click('.card[data-def="cancel"] > .yard-press'); }],
+        ['yard-target', 'studying', async (p) => { await p.click('#btn-my-yard'); await p.click('.card[data-def="spike"] > .yard-press'); }],
+        ['yard-price', 'studying', async (p) => {
+          await p.click('#btn-my-yard');
+          await p.click('.card[data-def="spike"] > .yard-press');
+          await p.click('#yard-aim-overlay [data-target="opponent"]');
+          await p.click('.give-card:has-text("Merfolk")');
+        }],
         ['last-breath', 'crowd', (p) => p.click('#btn-last-breath')],
         ['target', 'play', (p) => p.click('#hand-cards .card[data-def="ignite"]')],
         ['cancel-for-an-ancient', 'crowd', (p) => p.click('#hand-cards .card[data-def="cancel"]')],

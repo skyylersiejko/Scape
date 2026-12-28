@@ -48,7 +48,7 @@ const nourishHandler: ActionHandler<'nourish'> = (state, actor, { beingId, yardL
   return next === state ? illegal('that being cannot nourish that landscape') : next;
 };
 
-/** With ten cards or more in the yard: the yard is exiled, and WP becomes 1. It helps whoever has paid their last WP for a card on the stack. */
+/** With ten cards or more in the yard: the yard is exiled, WP becomes 1, and nothing deals damage for the rest of the turn. It answers a deadly stack or attack, and helps whoever has paid their last WP for a card on the stack. */
 const lastBreathHandler: ActionHandler<'lastBreath'> = (state, actor) => {
   if (state.priorityPlayer !== actor) return illegal('you do not hold priority');
   const next = lastBreath(state, actor);

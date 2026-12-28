@@ -2,10 +2,12 @@
 // are written for the code that calls it: "that card cannot be played now", "you do not hold priority".
 // Every text here is plain text, not HTML.
 import type { CardInstance, GameState } from '../types';
+import { mainActionError } from '../game/actions/abilities';
 import type { Uid } from '../game/actions/types';
 import { CARD_DEFS } from '../game/constants';
 import { getPlayerState } from '../game/engine';
-import { landscapesOf, priceOf } from '../game/rules';
+import { finalBlowStriker } from '../game/pending';
+import { isBeing, landscapesOf, powerOf, priceOf } from '../game/rules';
 
 /** The reasons a player can meet, as the code gives them, and what the screen says. */
 export const SENTENCES: Readonly<Record<string, string>> = {
@@ -89,4 +91,22 @@ export function whyNotPlay(state: GameState, uid: Uid, card: CardInstance, oppon
     return left <= 0 ? `You can play ${landscapes(most)} this turn, and you have.` : null;
   }
   return have < cost ? `${def.name} needs ${landscapes(cost)} that can still be used, and you have ${have}.` : null;
+}
+
+/** Why `card`, in `uid`'s yard, can't be cast from there now, nor come back to the hand: the first condition that fails, in words. The caller knows that it can't. */
+export function whyNotFromYard(state: GameState, uid: Uid, card: CardInstance, opponent: string): string {
+  const def = CARD_DEFS[card.defId];
+  const no = `${def?.name ?? 'That card'} can't be used now.`;
+  if (!def) return no;
+  if (state.priorityPlayer !== uid) return notYet(opponent);
+  if (finalBlowStriker(state) !== null) return 'During a final blow only an Ignite or a Spike from the hand can be cast.';
+  if (def.type === 'spell') {
+    if (def.spellType === 'cancel' && state.stack.length === 0) return SENTENCES['there is no card on the stack to cancel'];
+    return `${def.name} costs ${def.cost}: give up beings (their power) and landscapes (1 each) worth exactly ${def.cost}. What you have in play can't make that.`;
+  }
+  const phase = mainActionError(state, uid);
+  if (phase !== null) return refusalText(phase, opponent);
+  if (def.type === 'landscape' && !getPlayerState(state, uid).battlefield.some(isBeing)) return 'A landscape comes back to your hand for a being, and you have none in play.';
+  if (def.type === 'being') return `${def.name} comes back for beings with exactly ${powerOf(card)} power together. What you have in play can't make that.`;
+  return no;
 }

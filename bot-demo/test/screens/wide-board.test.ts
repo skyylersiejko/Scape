@@ -146,8 +146,8 @@ describe('the wide board, laid out as in Magic', () => {
     expect(/\d+/.exec(yard.textContent!)![0]).toBe('2');
     expect(seen(yard.querySelector('.pile-count'))).toBe('[yard]2');
     expect(seen(yard.querySelector('.pile-exile'))).toBe('[exile]1');
-    expect(yard.getAttribute('aria-label')).toBe('Your yard: 2 cards, 1 exiled. Open it');
-    expect(seen(yard.querySelector('.pile-tip'))).toBe('Your yard: 2 cards, 1 exiled · click to open');
+    expect(yard.getAttribute('aria-label')).toBe('Your yard: 2 cards, 1 exiled. A card in it can be cast now. Open it');
+    expect(seen(yard.querySelector('.pile-tip'))).toBe('Your yard: 2 cards, 1 exiled · one can be cast now: click to open');
     // An empty one is a place with the yard's sign; the other player's exiled cards have no badge.
     const empty = el.querySelector<HTMLElement>('#btn-opp-yard')!;
     expect(empty.querySelector('.pile-face')).toBeNull();

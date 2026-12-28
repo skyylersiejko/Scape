@@ -225,7 +225,60 @@ describe('lastBreath', () => {
     const mine = passes(saved, [P1], ctx);
     expect([mine.priorityPlayer, mine.stack.length]).toEqual([P2, 1]);
     const done = passes(mine, [P2], ctx);
-    expect([done.winner, player(done, P1).willPower, player(done, P2).willPower]).toEqual([undefined, 1, 23]);
+    expect([done.winner, player(done, P1).willPower, player(done, P2).willPower]).toEqual([undefined, 1, 25]); // and nothing deals damage any more
+  });
+
+  // P2's turn: a Spike of theirs at P1, who has 3 WP, waits for P1's answer.
+  const spiked = (p1: Side = {}): GameState => game({
+    turn: P2, priority: P1, p1: { willPower: 3, yard: yardOf(10), ...p1 },
+    p2: { limbo: [card('p2-spike', 'spike')], deck: [card('p2-d', 'insect')] },
+    patch: { stack: [{ id: 'st1', cardInstanceId: 'p2-spike', cardDefId: 'spike', playerId: P2, paid: 3, target: 'opponent' }] },
+  });
+
+  it.each(MODES)('%s: a deadly Spike on the stack deals nothing once it is used, and kills without it', (_m, ctx) => {
+    expect(passes(spiked(), [P1, P2], ctx).winner).toBe(P2);
+    const done = passes(ok(act(spiked(), P1, { t: 'lastBreath' }, ctx)), [P1, P2], ctx);
+    expect([done.winner, done.stack.length, player(done, P1).willPower]).toEqual([undefined, 0, 1]);
+  });
+
+  // P2 attacks with a Shroon and a Pondus; P1's Merfolk blocks the Pondus.
+  const attacked = (patch: Partial<GameState> = {}): GameState => game({
+    turn: P2, priority: P1, phase: 'combat', combatStep: 'pre-damage',
+    p1: { willPower: 3, yard: yardOf(10), battlefield: [card('p1-m', 'merfolk')], blockers: { 'p1-m': 'p2-p' } } as Side,
+    p2: { battlefield: [card('p2-s', 'shroon'), card('p2-p', 'pondus')], attackers: ['p2-s', 'p2-p'] }, patch,
+  });
+
+  it.each(MODES)('%s: a deadly attack deals nothing, to nobody, and nobody is asked how it counts', (_m, ctx) => {
+    const done = passes(ok(act(attacked(), P1, { t: 'lastBreath' }, ctx)), [P1, P2], ctx);
+    expect([done.winner, done.pendingDamageChoice, done.phase, player(done, P1).willPower]).toEqual([undefined, undefined, 'play2', 1]);
+    expect([ids(player(done, P1).battlefield), player(done, P2).battlefield.map(x => x.counters)]).toEqual([['p1-m'], [0, 0]]);
+  });
+
+  it.each(MODES)('%s: ... also when the damage choice is open already', (_m, ctx) => {
+    const s = attacked({ pendingDamageChoice: true });
+    const done = ok(act(ok(act(s, P1, { t: 'lastBreath' }, ctx)), P2, { t: 'chooseDamageMode', mode: 'multiplicative' }, ctx));
+    expect([done.winner, player(done, P1).willPower]).toEqual([undefined, 1]);
+  });
+
+  it.each(MODES)('%s: a Volcano and a study after it deal nothing; in the next turn damage counts again', (_m, ctx) => {
+    const volcano = card('p2-v', 'smoldering_volcano');
+    const s = game({
+      p1: { yard: yardOf(10), battlefield: lands(P1, 2), deck: [card('p1-d', 'insect')] },
+      p2: { ancient: volcano, yard: [card('p2-ignite', 'ignite')], battlefield: lands(P2, 2) },
+    });
+    const breath = { ...ok(act(s, P1, { t: 'lastBreath' }, ctx)), priorityPlayer: P2 };
+    const hit = ok(act(breath, P2, { t: 'useAncient', target: 'opponent' }, ctx));
+    expect([hit.winner, player(hit, P1).willPower]).toEqual([undefined, 1]);
+    const studied = ok(act(breath, P2, { t: 'study', yardSpellId: 'p2-ignite', sacrificeIds: ['p2-land-1'], target: 'opponent' }, ctx));
+    expect(player(studied, P2).willPower).toBe(25);
+    const next = ok(act({ ...breath, priorityPlayer: P1 }, P1, { t: 'endTurn' }, ctx));
+    expect(ok(act(next, P2, { t: 'useAncient', target: 'opponent' }, ctx)).winner).toBe(P2);
+  });
+
+  it.each(MODES)('%s: what is paid is no damage: the last WP spent after it still loses', (_m, ctx) => {
+    const s = ok(act(game({ p1: { hand: [card('p1-h', 'ignite')], yard: yardOf(10) } }), P1, { t: 'lastBreath' }, ctx));
+    const cast = ok(act(s, P1, { t: 'playCard', cardId: 'p1-h', target: 'opponent' }, ctx));
+    expect(passes(cast, [P2, P1], ctx)).toMatchObject({ winner: P2, endReason: 'life' });
   });
 
   it.each(MODES)('%s: rejects a yard of nine', (_m, ctx) => {

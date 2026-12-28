@@ -3,9 +3,9 @@ import { CARD_DEFS, ANCIENTS } from '../game/constants';
 import { getPlayerState, getOpponentState } from '../game/engine';
 import type { ActionType, GameAction } from '../game/actions/types';
 import { finalBlowPlan } from '../game/finalBlow';
-import { attempt, canDo, legalActionsForCard, legalOf, whyIllegal, type LegalCtx } from '../game/legal';
+import { attempt, canDo, legalActionsForCard, legalOf, whyIllegal, yardCasts, type LegalCtx } from '../game/legal';
 import { finalBlowStriker, isStarted } from '../game/pending';
-import { inPlay, isBeing, isLandscape, priceOf } from '../game/rules';
+import { isBeing, isLandscape, losesLandless, priceOf } from '../game/rules';
 import { LocalBotController } from '../match/LocalBotController';
 import type { ActResult, MatchController, MatchUpdate } from '../match/MatchController';
 import { GameClock } from '../match/local/clock';
@@ -15,7 +15,7 @@ import { esc } from '../ui/escape';
 import { icon, iconEl } from '../ui/icons';
 import { logLineHtml } from '../ui/logText';
 import { giveBack, keepsSpace } from '../ui/keyboard';
-import { refusalText, whyNotPlay } from '../ui/refusals';
+import { refusalText, whyNotFromYard, whyNotPlay } from '../ui/refusals';
 import {
   CardGestures, SHEET_GUARD_MS, attachQuestion, attachSheet, questionHtml, sheetHtml, sheetItems,
   type GameQuestion, type SheetItemId, type SheetView,
@@ -76,7 +76,7 @@ function coarsePointer(): boolean {
 }
 
 /** What follows from having none, in the questions about the last landscape. */
-const NO_LANDSCAPE = 'Whoever has no landscape in play when their turn ends loses the game.';
+const NO_LANDSCAPE = 'Whoever has no landscape in play when a turn ends, yours or theirs, loses the game.';
 
 /** What the screen shows. */
 export interface GameScreenOptions {
@@ -274,6 +274,11 @@ export class GameScreen {
         this.selectedCard = null;
         this.render();
       },
+      leftYard: (cardId, made) => {
+        // The card is on its way: the yard's window would cover where it goes.
+        if (made) this.open(null);
+        else this.yardButton(cardId)?.focus();
+      },
     });
     // A game handed over with both Ancients chosen (online: a rejoin) skips the picker.
     if (isStarted(this.gameState) || this.gameState.winner || this.gameState.aborted || this.noContest !== null) this.gamePhase = 'playing';
@@ -284,6 +289,10 @@ export class GameScreen {
     this.keyHandler = (e: KeyboardEvent) => {
       if (e.key === 'Escape' && this.cancelling !== null && !this.hasOpenModal()) {
         this.stopCancelling();
+        return;
+      }
+      if (e.key === 'Escape' && this.opened === 'yard' && !e.defaultPrevented && [...this.container.querySelectorAll('.overlay')].at(-1)?.id === 'graveyard-overlay') {
+        this.open(null);
         return;
       }
       if (e.key === 'Escape' && this.pickedBlocker() !== null && !this.hasOpenModal()) {
@@ -614,7 +623,9 @@ export class GameScreen {
 
   /** Whether the player's turn can't end now without losing them the game: they have no landscape in play. */
   private needsLandscape(): boolean {
-    return this.whatIf({ t: 'endTurn' })?.endReason === 'noLandscapes';
+    const end = this.whatIf({ t: 'endTurn' });
+    // The other player may be the one without: then the turn's end wins.
+    return end?.endReason === 'noLandscapes' && end.winner !== this.seat.uid;
   }
 
   /**
@@ -837,10 +848,13 @@ export class GameScreen {
   }
 
   private askLastBreath(): void {
+    const next = this.whatIf({ t: 'lastBreath' });
+    const without = next !== null && losesLandless(next, this.seat.uid);
     this.ask({
       title: 'Last Breath',
       sign: 'skull',
-      body: 'Exile your entire yard and set WP to 1?',
+      body: 'Your whole yard is exiled and your WP become 1. For the rest of this turn nothing deals damage, to you or to the other player. '
+        + `What you pay still counts: at 0 WP you lose.${without ? ` And you have no landscape in play. ${NO_LANDSCAPE}` : ''}`,
       confirm: 'Last Breath',
       onConfirm: () => this.tryMove({ t: 'lastBreath' }),
     });
@@ -950,7 +964,7 @@ export class GameScreen {
       case 'sacrifice-landscape': this.sacrificeLandscapeFlow(sheet.cardId); break;
       case 'ritual-add': this.tryMove({ t: 'ritualAdd', cardId: sheet.cardId }); break;
       case 'ritual-remove': this.returnFromRitual(sheet.cardId); break;
-      case 'ritual-draw': this.tryMove({ t: 'ritualDraw' }); break;
+      case 'ritual-draw': this.giveUpFlow({ t: 'ritualDraw' }); break;
       case 'attack':
       case 'no-attack': this.clickMyBeing(sheet.cardId); break;
       case 'no-block': this.tryMove({ t: 'withdrawBlockers', cardIds: [sheet.cardId] }); break;
@@ -992,13 +1006,18 @@ export class GameScreen {
     });
   }
 
-  /** Sacrifice a landscape for 1 WP (an item of the card's box). The last one in play only after a question, but not in a final blow, which ends the game. */
+  /** Sacrifice a landscape for 1 WP (an item of the card's box). */
   private sacrificeLandscapeFlow(cardId: string): void {
     const card = getPlayerState(this.gameState, this.seat.uid).battlefield.find(c => c.id === cardId);
     if (!card || !isLandscape(card)) return;
-    const action: GameAction = { t: 'sacrificeLandscape', cardId };
+    this.giveUpFlow({ t: 'sacrificeLandscape', cardId });
+  }
+
+  /** A move that can take landscapes out of play. When it takes the last one, and the turn's end would then lose the game, only after a question; but not in a final blow, which ends the game. */
+  private giveUpFlow(action: GameAction): void {
+    const { uid } = this.seat;
     const next = this.whatIf(action);
-    if (!next || finalBlowStriker(next) !== null || inPlay(getPlayerState(next, this.seat.uid)).some(isLandscape)) {
+    if (!next || next.winner || finalBlowStriker(next) !== null || losesLandless(this.ctl.state, uid) || !losesLandless(next, uid)) {
       this.tryMove(action);
       return;
     }
@@ -1025,6 +1044,7 @@ export class GameScreen {
       seat: this.seat, wide, over, handOrder: this.handOrder, selected: this.selectedCard, cancelling, cardBacks: this.cardBacks,
       stop: this.phaseBreakpoint, logOpen: this.logOpen, told: this.told, ritualTips: ritualTipsOn(), can: t => this.can(t),
       needsLandscape: () => this.needsLandscape(),
+      yardLit: () => !over && (this.can('study') || this.can('cultivate')),
       plays: () => legalOf(gs, this.seat.uid, 'playCard', this.rules()).map(a => a.cardId),
     });
     const html = `
@@ -1122,7 +1142,7 @@ export class GameScreen {
     return [
       !wide && stackPopup(gs, seat),
       !wide && ritualPopup(gs, seat),
-      this.opened === 'yard' && yardPopup(gs, seat, 'mine'),
+      this.opened === 'yard' && yardPopup(gs, seat, 'mine', yardCasts(gs, seat.uid, this.rules())),
       this.opened === 'their-yard' && yardPopup(gs, seat, 'opp'),
       // It waits while somebody has a final blow: the rules refuse the choice there, and the window, which has
       // no Close, would cover the striker's Pass and the other player's hand.
@@ -1158,7 +1178,11 @@ export class GameScreen {
     'btn-picker-back': () => this.leavePicker(),
 
     // Windows
-    'btn-my-yard': () => this.open('yard'),
+    'btn-my-yard': () => {
+      this.open('yard');
+      // The keyboard goes on from the first card that can be used.
+      this.container.querySelector<HTMLElement>('.card.can-play > .yard-press')?.focus({ preventScroll: true });
+    },
     'btn-opp-yard': () => this.open('their-yard'),
     'my-deck': () => this.tell('my-deck'),
     'opp-deck': () => this.tell('opp-deck'),
@@ -1209,9 +1233,9 @@ export class GameScreen {
     'btn-damage-additive': () => this.act({ t: 'chooseDamageMode', mode: 'additive' }),
     'btn-damage-multiplicative': () => this.act({ t: 'chooseDamageMode', mode: 'multiplicative' }),
     'btn-cancel-ritual-target': () => this.actOrDraw({ t: 'cancelRitualTarget' }),
-    'btn-ritual-draw': () => this.tryMove({ t: 'ritualDraw' }),
-    'btn-zone-form': () => this.tryMove({ t: 'ritualForm' }),
-    'btn-zone-draw': () => this.tryMove({ t: 'ritualDraw' }),
+    'btn-ritual-draw': () => this.giveUpFlow({ t: 'ritualDraw' }),
+    'btn-zone-form': () => this.giveUpFlow({ t: 'ritualForm' }),
+    'btn-zone-draw': () => this.giveUpFlow({ t: 'ritualDraw' }),
     'btn-zone-undo': () => this.undoRitual(),
     'btn-last-breath': () => this.askLastBreath(),
     'btn-discard-three': () => this.dialogs.discardThree(),
@@ -1244,6 +1268,22 @@ export class GameScreen {
     else if (button.matches('.btn-ancient-choice')) this.actOrDraw({ t: 'reselectAncient', defId: defid! });
     else if (button.matches('#ritual-target-overlay .btn-target')) this.actOrDraw({ t: 'resolveRitualTarget', target: target! });
     else if (button.matches('.stack-pick')) this.cancelAt(button.dataset.cancelAt!);
+    else if (button.matches('.yard-press')) this.fromYard(button.dataset.yardCard!);
+  }
+
+  private yardButton(cardId: string): HTMLElement | null {
+    return this.container.querySelector<HTMLElement>(`.yard-press[data-yard-card="${cardId}"]`);
+  }
+
+  /** A card of the player's open yard was pressed: it is cast (or comes back to the hand), or the window says why it can't be. */
+  private fromYard(cardId: string): void {
+    const gs = this.ctl.state;
+    const { uid, opponent } = this.seat;
+    if (yardCasts(gs, uid, this.rules()).has(cardId)) return this.dialogs.fromYard(cardId);
+    const card = getPlayerState(gs, uid).yard.find(c => c.id === cardId);
+    const why = this.container.querySelector('#yard-why');
+    // Written into the window as it is: a drawing would take the keyboard's place in it.
+    if (card && why) why.textContent = whyNotFromYard(gs, uid, card, opponent);
   }
 
   private clickCard(card: HTMLElement | null): void {

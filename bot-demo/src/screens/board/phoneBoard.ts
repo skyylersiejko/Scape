@@ -2,7 +2,7 @@
 // deck and the yard) at the end, the hand at the foot. What a side has no room for on a low screen scrolls.
 import type { GamePhase } from '../../types';
 import { finalBlowStriker } from '../../game/pending';
-import { standingLandscapes } from '../../game/rules';
+import { landless, standingLandscapes } from '../../game/rules';
 import { icon } from '../../ui/icons';
 import { discardThreeButton, ground, piles, stopButton, willowThinks, wpLook, type View } from './view';
 import { PHASES, logHtml, phaseOf } from './words';
@@ -57,6 +57,7 @@ export function phoneBoard(v: View): string {
           <span class="center-phase-text">${phaseOf(gs.phase).name.toUpperCase()}${combat ? ` · ${gs.combatStep.toUpperCase()}` : ''}</span>
           <span class="center-turn-label ${myTurn ? 'turn-yours' : 'turn-bot'}">${whoseTurn(v)}</span>
           <span class="center-phase-desc">${combat ? `Combat · ${gs.combatStep}`
+            : !myTurn && landless(ps) ? 'no landscape in play: you lose when this turn ends'
             : table.needsLandscape() ? 'no landscape in play: you lose when your turn ends' : WHAT[gs.phase]}</span>
         </div>
 

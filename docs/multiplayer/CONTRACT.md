@@ -1,6 +1,6 @@
 # Scape online play: the contract
 
-Protocol version 7. Version 1 is of Thu 3 Dec 2026 (the `contract` agent, Phase 0), version 2 of Thu 17 Dec 2026 (`p1-contract`, Phase 1), version 3 of Sun 20 Dec 2026, versions 4 and 5 of Mon 21 Dec 2026, version 6 of Wed 23 Dec 2026, version 7 of Thu 24 Dec 2026. §14 lists what changed.
+Protocol version 8. Version 1 is of Thu 3 Dec 2026 (the `contract` agent, Phase 0), version 2 of Thu 17 Dec 2026 (`p1-contract`, Phase 1), version 3 of Sun 20 Dec 2026, versions 4 and 5 of Mon 21 Dec 2026, version 6 of Wed 23 Dec 2026, version 7 of Thu 24 Dec 2026, version 8 of Sat 26 Dec 2026. §14 lists what changed.
 
 | | |
 |---|---|
@@ -9,7 +9,7 @@ Protocol version 7. Version 1 is of Thu 3 Dec 2026 (the `contract` agent, Phase 
 | Tests | `bot-demo/test/contract/` (the doc-sync test keeps the five machine-readable tables below equal to the code) |
 | Rules evidence | The two rules spikes, run on the RTDB emulator: `bot-demo/tools/rules/spike/VERDICT.md` (Phase 0: GO, every check passed) and `bot-demo/tools/rules/spike-p1/VERDICT-P1.md` (Phase 1) |
 | Rules | `database.rules.json`, generated from `contract.ts` by `bot-demo/tools/rules/`, tested in `bot-demo/test/rules/`. What each rule must do stands in §4 here and in §4 of `SOCIAL.md`; the README (`bot-demo/tools/rules/README.md`) says how the file is built, checked and tested. |
-| State of version 7 | `contract.ts`, `elo.ts` and `tools/config` have all of it. All of its rules are in use and tested: the head (§4.7), accounts (§4.11), ranked play (§4.12), disputes and rulings (§4.13), chat, friends and moderation (`SOCIAL.md`). The engine, the replay and both clients follow the turn window (§6.8). The clients of accounts, chat, friends, ranked play (queue, pairing, apply, ok, disputes, the pending lock), moderation and the admins' desk for disputes and rulings (`src/admin/disputes`, `src/net/disputes.ts`) are built. |
+| State of version 8 | `contract.ts`, `elo.ts` and `tools/config` have all of it. All of its rules are in use and tested: the head (§4.7), accounts (§4.11), ranked play (§4.12), disputes and rulings (§4.13), chat, friends and moderation (`SOCIAL.md`). The engine, the replay and both clients follow the turn window (§6.8). The clients of accounts, chat, friends, ranked play (queue, pairing, apply, ok, disputes, the pending lock), moderation and the admins' desk for disputes and rulings (`src/admin/disputes`, `src/net/disputes.ts`) are built. |
 | Precedence | This document wins over the plans and research drafts it came from. Change it together with the code, and bump `PROTOCOL_VERSION` for anything incompatible (§11). |
 
 Two players open Scape, enter an online lobby, press **Play Online** or **Play Ranked**, are paired, and play a complete match, with reloads, disconnects and timeouts handled. It runs on the free Spark plan: Realtime Database (RTDB) and Firebase Auth (anonymous guests; email and password), no Cloud Functions. Clients are trusted to run the same engine; the security rules enforce everything they can. **Play vs Willow** is local and does not touch anything in this document.
@@ -82,7 +82,7 @@ Tests use the **test values** (`TEST_LIMITS`): the emulator's `now` is real time
 <!-- contract-constants:begin -->
 | Name | Value | Test value | Unit | Enforced by | Meaning |
 |---|---|---|---|---|---|
-| `PROTOCOL_VERSION` | 7 | 7 | version | rules, clients | Carried as `v` by queue entries and match meta; the rules accept only this value. A client older than `config/version/engine` asks for a reload. |
+| `PROTOCOL_VERSION` | 8 | 8 | version | rules, clients | Carried as `v` by queue entries and match meta; the rules accept only this value. A client older than `config/version/engine` asks for a reload. |
 | `turnShownMs` | 30000 | 2000 | ms | clients, engine | Turn and priority deadline shown to players, counted from `head.at`. The pending player's own client applies its default here. Every engine timer used in play is at most this. |
 | `turnGraceMs` | 15000 | 1000 | ms | clients | Network grace after a shown deadline (the turn's and the window's). |
 | `turnMs` | 45000 | 3000 | ms | rules | `turnShownMs + turnGraceMs`: from `head.at`, the waiting player may write `claimTimeout`. |
@@ -527,7 +527,7 @@ A dispute (§4.9) stops the match. Its **record** puts it on the admins' list.
 <!-- contract-config:begin -->
 | Key | Value | Test value | Used by | Meaning |
 |---|---|---|---|---|
-| `version/engine` | 7 | 7 | clients | The `PROTOCOL_VERSION` a client must have. An older page says "Reload to update". |
+| `version/engine` | 8 | 8 | clients | The `PROTOCOL_VERSION` a client must have. An older page says "Reload to update". |
 | `season/k` | S1 | S1 | rules, clients | The current season's key: `lb/{season}`. |
 | `season/name` | Season 1 | Season 1 | clients | Its name. |
 | `season/start` | 0 | 0 | clients | When it began, in ms; 0 means from the start. |
@@ -979,7 +979,7 @@ A game against Willow and an online game have one set of rules: every move has o
 - **A being is ready at once:** it may attack in the turn it came.
 - **Three turns without a landscape.** At the end of the player's third turn in a row in which they have played none, the first landscape of their deck comes into play, exhausted. With none in the deck nothing happens.
 - **Three turns without a card cast.** At the beginning of the next one the player draws a card more. Cast is whatever goes onto the stack, a being too, and a spell that a ritual pays for.
-- **Three ways to win at the edge of a turn,** each looked at for the turn player alone. At its beginning, before the cards stand up: one of each permanent of the deck in play (the landscape and the six beings) and one of each of its four spells in the yard wins (`everyKind`). At its end: an empty deck wins (`deck`), and after that having no landscape in play loses (`noLandscapes`), but only for a player who has had one. The landscape that comes after three turns comes before both.
+- **Three ways to win at the edge of a turn.** The first two are looked at for the turn player alone. At its beginning, before the cards stand up: one of each permanent of the deck in play (the landscape and the six beings) and one of each of its four spells in the yard wins (`everyKind`). At its end: an empty deck wins (`deck`), and after that having no landscape in play loses (`noLandscapes`), for either player, but only for one who has had one; when that is so for both, the turn player wins (version 8, the owner's rule of 26 Dec 2026). The landscape that comes after three turns comes before both.
 - **Three cards for one.** `discardThree` puts three cards of the hand into the yard and draws one, at any time.
 
 **Cards, prices and steps:**
@@ -1005,13 +1005,13 @@ A game against Willow and an online game have one set of rules: every move has o
 
 **Rituals, abilities and damage** (20 Dec 2026, after the rules on the website):
 
-- **Study** needs only priority, so it is an answer too, also in the opponent's turn. The spell goes onto the stack like one from the hand (`StackEntry.studied`), and can be answered. Its price is cards in play that are worth its cost together, no more and no less: a being counts its power, a landscape 1. Its caster also takes twice the cost as damage, at once. When the card leaves the stack, resolved or not, it goes into the exile instead of the yard.
+- **Study** needs only priority, so it is an answer too, also in the opponent's turn. The spell goes onto the stack like one from the hand (`StackEntry.studied`), and can be answered. Its price is cards in play that are worth its cost together, no more and no less: a being counts its power, a landscape 1. Its caster also takes twice the cost as damage, at once. When the card leaves the stack, resolved or not, it goes into the exile instead of the yard. A blocking being can be given up for it: it deals no damage then, its attacker stays blocked, and that block can't be taken back.
 - **The ritual zone** needs no priority (§7). In its player's own turn a card goes in if it fits the next place of a ritual, in the opponent's turn only for two permanents of one name. A card that is taken back returns as it was, tapped or not and with its damage.
 - **A ritual waits to be formed.** Once the cards of the ritual zone make up a ritual, it waits there until its player forms it: `ritualForm`, in their own turn, makes it happen, and its spells cost their WP then (a ritual's Ignite when its target is chosen). Until then its cards can be taken back, and it waits into later turns too. Two permanents of one name are given up for a card with `ritualDraw`, in either turn; longer rituals begin with two landscapes too. Flock Control asks besides for a being of the opponent's in play: until there is one, its two flyers make up no ritual.
 - **Three beings of one name.** An Ignite or a Spike that its player casts in their own turn at one of at least three beings of one name that the opponent has in play hits all of them but that one.
 - **A spell costs its WP in a ritual too.** The Ignite of Ignite Surge and Primal Ignite is paid for when its target is chosen (`resolveRitualTarget`); without a target it costs nothing, and the cards of the ritual stay in the yard. Void Cancel, the Cancel that exiles the opponent's yard, is paid for at once. The card that completes such a ritual is refused as long as its player can't pay.
 - **Misty Isle** prevents all damage for the rest of the turn it was used in (`GameState.mistTurn`): in combat, and of spells, Ancients, rituals and Study. A spell can be cast all the same, and costs what it costs.
-- **Last Breath** needs only priority.
+- **Last Breath** needs only priority. It exiles its player's yard, sets their WP to 1, and prevents all damage from then until the turn ends, as Misty Isle does and by the same field (version 8, the owner's rule of 26 Dec 2026): also of what lies on the stack already, and to both players. What is paid is no damage, so whoever pays their last WP afterwards still loses. In a final-blow window it is refused.
 - **Cavern of the See** lets its player look at the opponent's hand and then choose a card of it (`recycle`; nothing is owed when that hand is empty). The card goes into its owner's deck, which is shuffled, and its owner draws a card.
 - **Grow** brings a new Ancient also when no landscape is left in the deck. A player's second Grow in one turn costs twice its price, the third three times (`PlayerGameState.castThisTurn`).
 - **Stack rituals come after the stack** (version 7, the owner's rule of 24 Dec 2026): every card of the stack resolves first, then the stack ritual that its history completes happens, then STACK WAR. A move raises one message per ritual, in order (`pendingRitualPopup` holds them, `ritualMessages` splits them; the reducer emits one `popup` event each).
@@ -1140,3 +1140,8 @@ Chat, friends, direct messages, blocks, reports, mutes, ranked bans and the mode
   - **Unchanged:** everything else: the moves and their encoding, the log, the digest, the turn window, results and ranked play.
   - **Willow's lineage** (Thu 24 Dec 2026, N20.9; §2, §3, §4.19, §9, §10): `lineage/{uid}`, a new top-level name, where a player's device keeps what Willow has learned from that player. Matches stay as they are, so the protocol version stays.
   - **Placement games against Willow** (Thu 24 Dec 2026, N20.10; §4.12, §4.15, §4.17, §6.12, §9, §10): `rk/wt/{uid}`, the ticket made in the update that ends a ranked search nobody has paired, and a third way to write `ratings/{uid}`: one game more and the day's count, nothing else, the row naming no match. A ranked join deletes a ticket left open (`rankedJoinUpdate`); the cup needs the row to name a match. `first` and `settled` count `w + l`, the games against real opponents. The offer, the start, the local game and the count back in the lobby are §6.12's; the device keeps the game in `DEVICE_PLACEMENT_KEY`. Matches stay as they are, so the protocol version stays.
+- **v8, Sat 26 Dec 2026** (the owner: "when using last breathe ritual you should go to one and stop all damage taht turn so you cannot lose the game (negates damage on the stack, but only when used)"; "if at end of the current turn you have no landscapes in play--you lose the game", for either player, at the end of every turn, once they have had one): `PROTOCOL_VERSION` is 8, because a log with a Last Breath, or in which a turn ends while its other player has no landscape, replays differently on a version-7 client, and version 7 was released (1.4.2, 24 Dec 2026): a version-7 page asks for a reload once `config/version/engine` is 8, and the rules accept only `v === 8`.
+  - **Last Breath** (§8) sets `GameState.mistTurn`: nothing deals damage until the turn ends.
+  - **No landscape in play** (§8, `noLandscapes`) is looked at for both players at the end of every turn. With none on either side the turn player wins.
+  - **A block** of a being that has left play can't be taken back with `withdrawBlockers`.
+  - **Unchanged:** everything else: the moves and their encoding, the log, the digest and the fields of the state, the turn window, results and ranked play.

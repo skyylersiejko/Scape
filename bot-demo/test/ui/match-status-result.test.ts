@@ -179,7 +179,7 @@ describe('who wins', () => {
       ['everyKind', 'You won with one of each permanent in play and one of each spell in your yard.',
         'Your opponent won with one of each permanent in play and one of each spell in their yard.'],
       ['deck', 'You won with an empty deck at the end of your turn.', 'Your opponent won with an empty deck at the end of their turn.'],
-      ['noLandscapes', 'Your opponent had no landscape in play at the end of their turn.', 'You had no landscape in play at the end of your turn.'],
+      ['noLandscapes', 'Your opponent had no landscape in play at the end of a turn.', 'You had no landscape in play at the end of a turn.'],
       ['life', null, null],
       ['win', null, null],
     ];

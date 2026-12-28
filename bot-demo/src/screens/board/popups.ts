@@ -6,6 +6,7 @@ import type { ActionType, Target } from '../../game/actions/types';
 import { ANCIENTS, CARD_DEFS } from '../../game/constants';
 import { getOpponentState, getPartialRitualMatches, getPlayerState, stackOutcomes, unblockedAttackers, type StackOutcome } from '../../game/engine';
 import { finalBlowPlan } from '../../game/finalBlow';
+import type { YardUse } from '../../game/legal';
 import { finalBlowStriker } from '../../game/pending';
 import { damageOf, inPlay, powerOf } from '../../game/rules';
 import { esc } from '../../ui/escape';
@@ -13,8 +14,8 @@ import { logLineHtml } from '../../ui/logText';
 import { ritualAttrs, ritualOfMessage } from '../../ui/ritualTips';
 import { icon } from '../../ui/icons';
 import { wonHow } from '../../ui/won';
-import type { GamePhase, GameState, PlayerGameState } from '../../types';
-import { cardHtml, kindIcon } from './cards';
+import type { CardInstance, GamePhase, GameState, PlayerGameState } from '../../types';
+import { cardHtml, kindIcon, type CardLook } from './cards';
 import { FINAL_BLOW_LINE, PHASES, hasPassed, inWords, ownedCard, phaseOf, targetOf, type Seat } from './words';
 import type { Table } from './view';
 import '../../styles/dialogs.css';
@@ -27,17 +28,20 @@ interface Parts {
   readonly tone: 'green' | 'red' | 'gold' | 'cyan' | 'dim';
   /** Scrolls when the screen is low; the buttons under it stay in sight. */
   readonly body: string;
+  /** Between the two, always in sight: a line that the screen writes into. */
+  readonly hint?: string;
   readonly foot?: string;
   /** More classes of the window: its width, its frame. */
   readonly look?: string;
 }
 
-const popup = ({ id, top = '', title, tone, body, foot, look = '' }: Parts): string => `
+const popup = ({ id, top = '', title, tone, body, hint = '', foot, look = '' }: Parts): string => `
   <div class="overlay" id="${id}">
     <div class="dialog ${look}">
       ${top}
       <div class="dialog-title is-${tone}">${title}</div>
       <div class="dialog-body">${body}</div>
+      ${hint}
       ${foot ? `<div class="dialog-foot">${foot}</div>` : ''}
     </div>
   </div>`;
@@ -209,13 +213,34 @@ export function ritualPopup(gs: GameState, seat: Seat): string {
       </div>`;
 }
 
-/** A yard's cards, the top of the pile first: the one that lies face up on the board. */
-export function yardPopup(gs: GameState, seat: Seat, whose: 'mine' | 'opp'): string {
+const TO_DO: Readonly<Record<YardUse, (c: CardInstance) => { badge: string; words: string }>> = {
+  study: c => ({ badge: `Cast ${CARD_DEFS[c.defId]?.cost ?? 0}`, words: `Cast it: give up cards worth ${CARD_DEFS[c.defId]?.cost ?? 0}` }),
+  cultivate: c => ({ badge: 'Summon', words: `Summon it: give up beings with ${powerOf(c)} power` }),
+  nourish: () => ({ badge: 'To hand', words: 'Take it back into your hand: give up a being' }),
+};
+
+/**
+ * A yard's cards, the top of the pile first: the one that lies face up on the board. `casts`, in the player's own yard:
+ * what they can use now (legal.ts, yardCasts). Those are lit and say what they do, the others are dim; a press on
+ * either is the screen's (GameScreen.fromYard).
+ */
+export function yardPopup(gs: GameState, seat: Seat, whose: 'mine' | 'opp', casts?: ReadonlyMap<string, YardUse>): string {
   const { yard } = whose === 'opp' ? getOpponentState(gs, seat.uid) : getPlayerState(gs, seat.uid);
+  const look = (c: CardInstance): CardLook => {
+    if (!casts) return {};
+    const use = casts.get(c.id);
+    const name = CARD_DEFS[c.defId]?.name ?? 'A card';
+    if (!use) return { press: { label: `${name}. Not now: press to see why` } };
+    const { badge, words } = TO_DO[use](c);
+    return { canPlay: true, interactive: true, press: { label: `${name}. ${words}`, badge } };
+  };
   return popup({
     id: 'graveyard-overlay', look: 'dialog-yard', tone: 'green',
     title: `${icon('yard')} ${whose === 'opp' ? `${esc(seat.opponent)}'s graveyard` : 'Your graveyard'} (${yard.length} cards)`,
-    body: yard.length > 0 ? `<div class="graveyard-grid">${[...yard].reverse().map(c => cardHtml(c)).join('')}</div>` : text('Empty graveyard'),
+    body: yard.length === 0 ? text('Empty graveyard') : `${casts ? `<p class="dialog-text">${
+      casts.size > 0 ? 'The lit cards can be used now. Press one.' : 'No card here can be used now. Press one to see why.'}</p>` : ''}
+      <div class="graveyard-grid">${[...yard].reverse().map(c => cardHtml({ ...c, exhausted: false }, look(c))).join('')}</div>`,
+    ...(casts && yard.length > 0 ? { hint: '<p id="yard-why" class="dialog-hint" role="status"></p>' } : {}),
     foot: button('btn-close-yard', 'btn-green', 'Close'),
   });
 }
@@ -395,7 +420,7 @@ export function finalBlowPopup(gs: GameState, seat: Seat): string {
 /** The rituals of the Rituals window, each with the dialog of its name (dialogs.ts). */
 export const RITUALS = [
   { t: 'cultivate', id: 'btn-ritual-cultivate', name: 'CULTIVATE', desc: 'Sacrifice beings (equal total power) → summon a being from yard (exhausted)' },
-  { t: 'study', id: 'btn-ritual-study', name: 'STUDY', desc: 'Sacrifice beings (their power) and landscapes (1 each) worth exactly its cost → cast a spell from your yard. You take twice its cost as damage' },
+  { t: 'study', id: 'btn-ritual-study', name: 'STUDY', desc: 'Sacrifice beings (their power) and landscapes (1 each) worth exactly its cost → cast a spell from your yard. You take twice its cost as damage. A being that blocks deals no damage once it is given up' },
   { t: 'evolve', id: 'btn-ritual-evolve', name: 'EVOLVE', desc: 'Spend WP ≤ landscape count → transform a landscape into a WP/WP-2 being' },
   { t: 'nourish', id: 'btn-ritual-nourish', name: 'NOURISH', desc: 'Sacrifice a being → return a landscape from yard to hand' },
   { t: 'sacAncientAndLandscapes', id: 'btn-ritual-sac-ancient', name: 'SAC ANCIENT + 2 LANDS', desc: 'Sacrifice ancient + 2 landscapes → draw 3 cards, discard 1' },
@@ -427,7 +452,7 @@ const RULES: ReadonlyArray<readonly [title: string, rows: ReadonlyArray<readonly
   ['Whenever you have priority', [
     ['Your Ancient', 'its ability, and it leaves the game'],
     ['A Cancel of your hand', 'exiled for its cost: a new Ancient'],
-    ['Last Breath', 'with 10 cards in your yard: the yard is exiled, and your WP become 1', 'Last Breath'],
+    ['Last Breath', 'with 10 cards in your yard: the yard is exiled, your WP become 1, and nothing deals damage for the rest of the turn', 'Last Breath'],
   ]],
   ['Prices and damage', [
     ['Grow', 'costs 3 more for each one you have cast this turn'],
@@ -443,7 +468,7 @@ const RULES: ReadonlyArray<readonly [title: string, rows: ReadonlyArray<readonly
     ['with 10 landscapes', 'or the 5th Field of Imagination'],
     ['with one of each', 'when your turn begins: a landscape and all six beings in play, all four spells in your yard'],
     ['with an empty deck', 'when your turn ends'],
-    ['without a landscape', 'by the other player: when their turn ends and they have none in play'],
+    ['without a landscape', 'on the other side when a turn ends, yours or theirs, once they have had one. With none on either side the player whose turn it is wins'],
   ]],
 ];
 
