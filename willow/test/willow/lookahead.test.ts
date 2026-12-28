@@ -19,20 +19,19 @@ const positions: GameState[] = [];
 for (const seed of [3, 11, 29]) game(seed, willowsMoves, undefined, (s, uid) => { if (uid === WILLOW) positions.push(s); });
 const some = positions.filter((_, i) => i % 5 === 0);
 const thinks = (s: GameState) => lookAheadNow(s, WILLOW, willowsMoves(s, WILLOW), QUICK);
+/** What she does in each of them. */
+const found = some.map(s => ({ s, own: willowsMoves(s, WILLOW), move: thinks(s) }));
 /** Positions in which she finds something else to do. */
-const switched = some.filter(s => JSON.stringify(thinks(s)) !== JSON.stringify(willowsMoves(s, WILLOW)));
+const switched = found.filter(({ own, move }) => JSON.stringify(move) !== JSON.stringify(own)).map(({ s }) => s);
 
-describe('the strong Willow', () => {
+// Up to 3 s each on an idle machine.
+describe('the strong Willow', { timeout: 20_000 }, () => {
   it('sometimes finds a better move than her own', () => {
     expect(switched.length).toBeGreaterThan(3);
   });
 
   it("plays fair: the player's hand, both decks and the chance to come don't change her move", () => {
-    for (const s of some) {
-      const own = willowsMoves(s, WILLOW);
-      const other = redeal(s, WILLOW, 'another table');
-      expect(lookAheadNow(other, WILLOW, own, QUICK)).toEqual(lookAheadNow(s, WILLOW, own, QUICK));
-    }
+    for (const { s, own, move } of found) expect(lookAheadNow(redeal(s, WILLOW, 'another table'), WILLOW, own, QUICK)).toEqual(move);
     // The other table really is another one.
     const hands = (s: GameState) => getPlayerState(s, PLAYER).hand.map((c: CardInstance) => c.defId).join();
     expect(some.some(s => hands(s) !== hands(redeal(s, WILLOW, 'another table')))).toBe(true);
