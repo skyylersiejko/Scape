@@ -54,6 +54,8 @@ const TICK_MS = 250;
 const WIDE = '(min-width: 901px) and (min-height: 600px)';
 /** One with room for the small board (style.css), such as a tablet held upright. A smaller one has a phone's, held either way (styles/phone.css). */
 const SMALL = '(min-width: 601px) and (min-height: 600px)';
+/** A phone held sideways. */
+const SIDEWAYS = '(orientation: landscape)';
 /** A second click this near the first one is in the same spot (guardDoubleClick). */
 const SAME_SPOT_PX = 24;
 /**
@@ -249,13 +251,22 @@ export class GameScreen {
   });
   /** Gives the page its zoom back (taken while the board is on screen). */
   private readonly releaseZoom: () => void;
-  /** Whether the window has room for the wide board, and for the small one; null where nothing can say (the small board then). */
+  /** Whether the window has room for the wide board, and for the small one, and is wider than high; null where nothing can say (the small board then). */
   private readonly wide = typeof matchMedia === 'function' ? matchMedia(WIDE) : null;
   private readonly small = typeof matchMedia === 'function' ? matchMedia(SMALL) : null;
-  /** The window has got room for another board. Not under a dialog, which a render would close: the next one draws it. */
+  private readonly sideways = typeof matchMedia === 'function' ? matchMedia(SIDEWAYS) : null;
+  /** The window has got room for another board. Not under a dialog, which a render would close: once the last one is gone. */
   private readonly onSize = () => {
-    if (!this.container.querySelector('.overlay')) this.render();
+    this.dialogsGone?.disconnect();
+    this.dialogsGone = null;
+    if (!this.container.querySelector('.overlay')) {
+      this.render();
+      return;
+    }
+    this.dialogsGone = new MutationObserver(() => { if (!this.container.querySelector('.overlay')) this.onSize(); });
+    this.dialogsGone.observe(this.container, { childList: true, subtree: true });
   };
+  private dialogsGone: MutationObserver | null = null;
 
   // Ritual popup dismiss timer
   private ritualPopupTimerId: ReturnType<typeof setTimeout> | null = null;
@@ -388,7 +399,7 @@ export class GameScreen {
     this.driver = this.local?.startWillow(this.clock, pass => this.passFor(pass)) ?? null;
     if (this.local) document.body.append(this.late.shields);
 
-    for (const size of [this.wide, this.small]) size?.addEventListener('change', this.onSize);
+    for (const size of [this.wide, this.small, this.sideways]) size?.addEventListener('change', this.onSize);
     // A page that comes back to its match while the other player may strike has not seen them fall to 0.
     if (this.seat.online && this.theyMayStrike(this.gameState)) this.toRead.push(theirFinalBlowPopup(this.gameState, this.seat));
     this.render();
@@ -982,14 +993,14 @@ export class GameScreen {
 
   /**
    * A finger's tap on a card. Where it has nothing else to do, it opens the card's sheet: a finger has no pointer to rest
-   * on a card and read it. On a phone's board a tap on the hand, tucked in, only brings it up.
+   * on a card and read it. On a phone held upright a tap on the hand, tucked in, only brings it up.
    */
   private tapCard(cardId: string): boolean {
     const where = this.boardCard(this.gameState, cardId);
     if (where && this.gamePhase === 'playing' && this.onPhone) {
       const hand = where.zone === 'hand';
       if (this.putAway(hand)) return true;
-      if (hand && !this.handUp) {
+      if (hand && this.tucksHand && !this.handUp) {
         this.raiseHand(true);
         return true;
       }
@@ -1016,6 +1027,11 @@ export class GameScreen {
     return this.container.classList.contains('phone');
   }
 
+  /** Its hand is tucked in at the foot until it is wanted: a phone held upright. Sideways it lies there whole. */
+  private get tucksHand(): boolean {
+    return this.onPhone && this.sideways?.matches !== true;
+  }
+
   private get handUp(): boolean {
     return this.container.classList.contains('hand-up');
   }
@@ -1023,7 +1039,7 @@ export class GameScreen {
   /** The hand comes up whole from the foot of a phone's board, or is tucked in again: by a tap, or drawn there. The styles move it: nothing is drawn anew. */
   private raiseHand(up: boolean): void {
     const cards = getPlayerState(this.gameState, this.seat.uid).hand.length;
-    this.container.classList.toggle('hand-up', up && this.onPhone && cards > 0);
+    this.container.classList.toggle('hand-up', up && this.tucksHand && cards > 0);
   }
 
   /** The mouse brings it up while it is on it. (A finger taps it: tapCard, click.) */
@@ -1193,7 +1209,7 @@ export class GameScreen {
     const cancelling = this.aimedCancel(gs, wide && !over);
     Object.assign(this.container.dataset, boardData(gs, this.seat.uid, this.passing));
     const view = boardView(gs, {
-      seat: this.seat, wide, phone, over, handOrder: this.handOrder, selected: this.selectedCard, cancelling, cardBacks: this.cardBacks,
+      seat: this.seat, wide, phone, sideways: phone && this.sideways?.matches === true, over, handOrder: this.handOrder, selected: this.selectedCard, cancelling, cardBacks: this.cardBacks,
       stop: this.phaseBreakpoint, logOpen: this.logOpen, moreOpen: this.moreOpen, told: this.told, ritualTips: ritualTipsOn(), passing: this.passing,
       can: t => this.can(t),
       needsLandscape: () => this.needsLandscape(),
@@ -1859,7 +1875,8 @@ export class GameScreen {
       document.removeEventListener('keydown', this.keyHandler);
       this.keyHandler = null;
     }
-    for (const size of [this.wide, this.small]) size?.removeEventListener('change', this.onSize);
+    for (const size of [this.wide, this.small, this.sideways]) size?.removeEventListener('change', this.onSize);
+    this.dialogsGone?.disconnect();
     this.rulesTab.dispose();
     this.tips.detach();
     this.fx.dispose();

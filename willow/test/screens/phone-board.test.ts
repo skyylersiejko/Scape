@@ -1,7 +1,8 @@
 // @vitest-environment happy-dom
 // A phone's board (board/phoneBoard.ts), laid out as MTG Arena's phone app has its own: which button stands where, what
 // the round one holds, the hand that a tap brings up, and that nothing is said twice. Ann's screen of a match against
-// Bo. Where each piece lies on the screen, and that no button lies on a card, is seen in the browser (test/e2e/mobile).
+// Bo. The phone is held upright, but where it says "sideways". Where each piece lies on the screen, and that no button
+// lies on a card, is seen in the browser (test/e2e/mobile).
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { CardInstance, CombatStep, GamePhase, GameState } from '../../src/types';
 import { createInitialGameState } from '../../src/game/engine';
@@ -13,6 +14,8 @@ import { seen } from '../ui/seen';
 import { LONG_PRESS_MS } from '../../src/ui/CardActionSheet';
 import { DESKTOP, FakeOnlineController, HUMAN, PHONE, SEED, T, WILLOW, genesis, mount, windowSize, withPlayer } from '../match/local/fakes';
 
+/** The phone turned, as high as its browser leaves it. */
+const SIDEWAYS = [844, 340] as const;
 const ANN = 'uid-ann-7f3';
 const BO = 'uid-bo-21c';
 
@@ -616,6 +619,114 @@ describe('a card that a tap does nothing else with opens large, with its text', 
     tap('#my-being-zone .card');
     ctl.snapshot(withPlayer(ctl.state, ANN, p => ({ ...p, battlefield: p.battlefield.slice(1), yard: p.battlefield.slice(0, 1) })));
     expect(sheet()).toBeNull();
+  });
+});
+
+describe('sideways', () => {
+  beforeEach(() => windowSize(SIDEWAYS));
+  /** The buttons over the big one, and those in the list. */
+  const places = (state: GameState) => {
+    const { ids } = open(state);
+    const found = [ids('.quick-steps button'), ids('.more-list button')];
+    screen!.destroy();
+    return found;
+  };
+
+  it('the hand lies there whole: one tap plays a card, and nothing brings it up', () => {
+    const { ctl, draw, tap, mouseOver, isUp } = open(at(ANN, 'play1'));
+    mouseOver('#hand-cards .card');
+    draw('#hand-cards .card', -60);
+    tap('#hand-area');
+    expect([isUp(), ctl.acts]).toEqual([false, []]);
+    tap('#hand-cards [data-id="c9101"]');
+    expect([isUp(), ctl.acts]).toEqual([false, [{ t: 'playCard', cardId: 'c9101' }]]);
+  });
+
+  it('two quick taps on one spot of it play one card, and what the first one opens takes nothing', () => {
+    const one = open(at(ANN, 'play1'));
+    one.tap('#hand-cards [data-id="c9101"]', 260);
+    one.tap('#hand-cards [data-id="c9100"]', 260);
+    expect([one.ctl.acts, one.el.querySelector('#target-overlay')]).toEqual([[{ t: 'playCard', cardId: 'c9101' }], null]);
+    screen!.destroy();
+    const spell = open(at(ANN, 'play1'));
+    spell.tap('#hand-cards [data-id="c9100"]', 260);
+    spell.tap('#target-overlay .btn-target', 260);
+    expect([spell.ctl.acts, spell.el.querySelector('#target-overlay') !== null]).toEqual([[], true]);
+  });
+
+  it('a held card opens its sheet, as on every board', () => {
+    const { ctl, hold, sheet } = open(at(ANN, 'play1'));
+    hold('#hand-cards [data-id="c9101"]');
+    expect([sheet()?.[0], ctl.acts]).toEqual(['Landscape', []]);
+  });
+
+  it('the rituals stand over the buttons, each once; while a card is on the stack they are in the list', () => {
+    expect(places(at(ANN, 'play1'))).toEqual([['btn-rituals'], ['btn-pass-priority', 'btn-discard-three', 'btn-open-log']]);
+    expect(places(having(at(ANN, 'play2'), 'yard', Array<string>(10).fill('landscape')))).toEqual([['btn-rituals', 'btn-last-breath'], ['btn-pass-priority', 'btn-discard-three', 'btn-open-log']]);
+    expect(places(at(ANN, 'combat', 'pre'))).toEqual([[], ['btn-discard-three', 'btn-open-log']]);
+    const { ctl, ids } = open(having(at(ANN, 'play1'), 'yard', ['ignite']));
+    expect(ctl.arrive(ANN, { t: 'playCard', cardId: 'c9100', target: 'opponent' }).ok).toBe(true);
+    expect([ids('.quick-steps button'), ids('.more-list button')]).toEqual([[], ['btn-rituals', 'btn-discard-three', 'btn-open-log']]);
+  });
+
+  it('what the cards of the ritual zone make up, and Undo, stand there too, and not over the zone', () => {
+    const { el, ids, click, ctl } = open(having(at(ANN, 'play1'), 'ritualZone', ['wasp', 'wasp']));
+    const buttons = ['btn-zone-form', 'btn-zone-draw', 'btn-zone-undo'];
+    expect([ids('.quick-steps button'), el.querySelector('.ritual-col button')]).toEqual([buttons, null]);
+    expect(ids('.more-list button')).toContain('btn-rituals');
+    click('#btn-zone-draw');
+    expect(ctl.acts.map((a) => a.t)).toEqual(['ritualDraw']);
+    screen!.destroy();
+    windowSize(PHONE);
+    const upright = open(having(at(ANN, 'play1'), 'ritualZone', ['wasp', 'wasp']));
+    expect([upright.ids('.quick-steps button'), upright.ids('.ritual-col button')]).toEqual([[], buttons]);
+  });
+
+  it('while a card is on the stack they are in the list, so that it is in sight', () => {
+    const { ids, ctl } = open(having(at(ANN, 'play1'), 'ritualZone', ['wasp', 'wasp']));
+    expect(ctl.arrive(ANN, { t: 'playCard', cardId: 'c9100', target: 'opponent' }).ok).toBe(true);
+    expect(ids('.quick-steps button')).toEqual([]);
+    expect(ids('.more-list button').filter((id) => id.startsWith('btn-zone-'))).toContain('btn-zone-undo');
+    expect(new Set(ids('button')).size).toBe(ids('button').length);
+  });
+
+  it('turned under an open sheet: the sheet stays, and the board is the other one as soon as it is closed', async () => {
+    windowSize(PHONE);
+    const { el, hold, tap, ids } = open(at(ANN, 'play1'));
+    hold('#my-being-zone .card');
+    windowSize(SIDEWAYS);
+    expect([el.querySelector('#card-sheet') !== null, ids('.quick-steps button')]).toEqual([true, []]);
+    tap('#btn-sheet-close');
+    await vi.advanceTimersByTimeAsync(1);
+    expect(ids('.quick-steps button')).toEqual(['btn-rituals']);
+  });
+
+  it('the line tells a finger how a card is played, in the place of what it says of the phase', () => {
+    const says = () => {
+      const { el } = open(at(ANN, 'play1'));
+      const found = [seen(el.querySelector('.what-now')!).replace(/\s+/g, ' ').trim(), el.querySelector('.hand-tip')];
+      screen!.destroy();
+      return found;
+    };
+    expect(says()).toEqual(['Play cards, summon beings. Landscapes: 0 of 1 played', null]);
+    const real = matchMedia;
+    vi.stubGlobal('matchMedia', (query: string) => (query === '(pointer: coarse)' ? { matches: true, media: query, addEventListener() {}, removeEventListener() {} } : real.call(window, query)));
+    try {
+      expect(says()).toEqual(['Tap a card to play, hold to read. Landscapes: 0 of 1 played', null]);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('turned in the middle of a game: the board of the other way at once, and a hand that was up is down', () => {
+    windowSize(PHONE);
+    const { el, tap, isUp, ids } = open(at(ANN, 'play1'));
+    tap('#hand-cards .card');
+    expect([isUp(), ids('.quick-steps button')]).toEqual([true, []]);
+    windowSize(SIDEWAYS);
+    expect([isUp(), ids('.quick-steps button')]).toEqual([false, ['btn-rituals']]);
+    windowSize(PHONE);
+    expect([isUp(), ids('.quick-steps button'), el.querySelectorAll('#btn-rituals').length]).toEqual([false, [], 1]);
   });
 });
 

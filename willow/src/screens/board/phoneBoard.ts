@@ -1,18 +1,19 @@
 // The board of a phone, laid out as MTG Arena's phone app has its own (styles/phone.css). The same pieces for both
-// ways to hold it, and the styles put them in their places: sideways, the better one, the two sides face each other and
-// the buttons have a column at the right; upright everything stands one under the other. At the top the other player:
-// their WP, name and hand. Each side has its beings towards the middle and behind them, small, its Ancient, landscapes,
-// deck and yard. Between the sides one slim line: the phase or the step of the fight, whose turn it is, whose priority
-// or whose clock runs, and what to do; each said once. One big button for the next step that the game waits for, the
-// second choice in a place of its own beside it, and the rare ones behind a round button. At the foot the player's hand,
-// tucked in: a tap brings it up (GameScreen.raiseHand).
+// ways to hold it, and the styles put them in their places: sideways the two sides face each other and the buttons have
+// a column at the right; upright everything stands one under the other. At the top the other player: their WP, name and
+// hand. Each side has its beings and, small, its Ancient, landscapes, deck and yard. Between the sides one slim line:
+// the phase or the step of the fight, whose turn it is, whose priority or whose clock runs, and what to do; each said
+// once. One big button for the next step that the game waits for, the second choice in a place of its own beside it, and
+// the rare ones behind a round button. At the foot the player's hand: sideways it lies there whole and a tap plays a
+// card of it; upright it is tucked in, and a tap brings it up (GameScreen.raiseHand).
 import { isBeing } from '../../game/rules';
+import { byFinger } from '../../ui/dom';
 import { icon } from '../../ui/icons';
 import type { CardInstance, PlayerGameState } from '../../types';
 import { fan, lies, upright } from './cards';
 import { stackPopup } from './popups';
 import { discardThreeButton, ground, groundUrl, piles, stopButton, wpLook, type View } from './view';
-import { whatNow } from './wideBoard';
+import { PLAY_CARDS, whatNow } from './wideBoard';
 import { logHtml, stepName } from './words';
 
 /** How much of the log's end is there. */
@@ -76,7 +77,7 @@ export function phoneBoard(v: View): string {
             <div class="piles">${myPiles.yard}${myPiles.deck}</div>
           </div>
           <div class="ritual-col">
-            ${v.ritualHead}
+            ${table.sideways ? '' : v.ritualHead}
             <div class="ritual-zone ${forming.length > 0 ? 'ritual-zone-forming' : ''} ${v.ritualLit ? 'ritual-lit' : ''}" id="ritual-zone" data-drop="ritual">${
               cards.ritual || icon('ritual', { label: 'Your ritual zone' })}</div>
           </div>
@@ -114,25 +115,41 @@ function landscapes(id: string, look: string, row: readonly CardInstance[], zone
 function line(v: View): string {
   const { gs, table, ps, myTurn, lands, forming } = v;
   if (gs.stack.length > 0) return '';
+  const howToPlay = 'Tap a card to play, hold to read.'; // only a finger has to be told
   const playing = myTurn && (gs.phase === 'play1' || gs.phase === 'play2') && !table.over;
   // A tap on a being that blocks takes its block back (GameScreen.clickMyBeing).
   const back = v.blocking && table.selected === null && Object.keys(ps.blockers).length > 0;
-  const words = back ? '<span class="center-phase-desc">Block more, or tap a blocker to take it back.</span>' : whatNow(v).replace(/\bClick\b/g, 'Tap');
+  const words = back ? '<span class="center-phase-desc">Block more, or tap a blocker to take it back.</span>'
+    : whatNow(v).replace(/\bClick\b/g, 'Tap').replace(PLAY_CARDS, table.sideways && v.canPlay && byFinger() ? howToPlay : PLAY_CARDS);
   return `<div class="what-now">
             ${words}
             ${playing && forming.length === 0 ? `<span class="lands-played">Landscapes: ${lands.played} of ${lands.most} played</span>` : ''}
-            ${v.canPlay ? '<span class="center-phase-desc hand-tip">Tap a card to play, hold to read.</span>' : ''}
+            ${v.canPlay && !table.sideways ? `<span class="center-phase-desc hand-tip">${howToPlay}</span>` : ''}
           </div>`;
 }
 
+/**
+ * What sideways stands over the buttons, where the column has room for it: the rituals, and once cards lie in the ritual
+ * zone what they make up, and Undo. Upright the rituals are behind the round button. So is all of it sideways while a card
+ * on the stack needs the room.
+ */
+function quickSteps({ gs, table, steps, ritualHead }: View): string {
+  if (!table.sideways || gs.stack.length > 0) return '';
+  return ritualHead || steps.rare;
+}
+
 /** The buttons: the next step that the game waits for, the second choice, and the round one with the rare ones in its list. */
-function nextSteps({ table, steps }: View): string {
+function nextSteps(v: View): string {
+  const { gs, table, steps, ritualButtons } = v;
   const { moreOpen } = table;
+  const quick = quickSteps(v);
+  const rare = quick !== '' && quick === steps.rare ? '' : (table.sideways && gs.stack.length > 0 ? ritualButtons : '') + steps.rare;
   return `
-          <div class="next-steps">
+          <div class="next-steps">${quick && `
+            <div class="quick-steps">${quick}</div>`}
             <div class="more ${moreOpen ? 'is-open' : ''}">
-              <button id="btn-more" class="${steps.rare.includes('pulse-anim') ? 'pulse-anim' : ''}" aria-expanded="${moreOpen}" aria-controls="more-list">${icon('more', { label: 'More to do' })}</button>
-              <div class="more-list" id="more-list">${steps.rare}${discardThreeButton(table)}${stopButton(table, `${icon('pause')} Set stop`)}<button id="btn-open-log">${icon('book')} The log</button></div>
+              <button id="btn-more" class="${rare.includes('pulse-anim') ? 'pulse-anim' : ''}" aria-expanded="${moreOpen}" aria-controls="more-list">${icon('more', { label: 'More to do' })}</button>
+              <div class="more-list" id="more-list">${steps.pass}${rare}${discardThreeButton(table)}${stopButton(table, `${icon('pause')} Set stop`)}<button id="btn-open-log">${icon('book')} The log</button></div>
             </div>
             <div class="action-bar"><div class="second-step">${steps.second}</div><div class="next-step">${steps.next}</div></div>
           </div>`;

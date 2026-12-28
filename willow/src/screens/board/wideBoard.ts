@@ -128,6 +128,9 @@ export function wideBoard(v: View): string {
 /** What the player does to a card, on a tablet too. */
 const press = (): string => (byFinger() ? 'Tap' : 'Click');
 
+/** What the line says of a play phase with nothing else to say. */
+export const PLAY_CARDS = 'Play cards, summon beings.';
+
 /** The line between the two sides: what goes on, or what the player can do now. A phone's board has it too. */
 export function whatNow(v: View): string {
   const { gs, seat, table, ps, myTurn, myPriority, them, forming } = v;
@@ -157,7 +160,7 @@ export function whatNow(v: View): string {
   if (forming.length > 0) return formsLine(v);
   return line(gs.phase === 'replenish' ? 'Your cards stand up again.'
     : gs.phase === 'draw' ? 'Each player draws a card.'
-    : gs.phase === 'end' ? 'Your turn ends.' : 'Play cards, summon beings.');
+    : gs.phase === 'end' ? 'Your turn ends.' : PLAY_CARDS);
 }
 
 /**

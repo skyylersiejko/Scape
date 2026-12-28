@@ -631,8 +631,9 @@ async function tapAt(page: Page, selector: string, onCovered?: (by: string) => v
 async function tapAction(p: Person, action: Action, at: number): Promise<boolean> {
   const { page } = p.player;
   const onCovered = (by: string) => void p.covers.push({ at, by, what: action.label });
-  // A phone's hand: a tap brings it up over the board before one of its cards is taken, and one beside it puts it away.
-  const inHand = action.selector.startsWith('#hand-cards');
+  // The hand of a phone held upright: a tap brings it up over the board before one of its cards is taken, and one beside
+  // it puts it away. (Sideways it lies there whole, and a tap plays a card.)
+  const inHand = action.selector.startsWith('#hand-cards') && await page.evaluate(() => matchMedia('(orientation: portrait)').matches);
   const other = await page.$(inHand ? '.game-screen.phone:not(.hand-up)' : '.game-screen.phone.hand-up');
   if (other) {
     if (!(await tapAt(page, inHand ? action.selector : '.center-turn-label', onCovered))) return false;

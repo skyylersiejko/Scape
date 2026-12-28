@@ -10,7 +10,7 @@ import {
   Namespace, lobbyPhase, matchView, meetInLobby, openDock, openLobby, openLobbyPart, pickAncients, press, projectFromEnv, sleep, stageTimeNotice, suiteEnabled,
   text, until, views, type Player,
 } from '../mp/harness.ts';
-import { DEVICES, LOW_PHONES, isPhone, look as lookAt, misplaced, outOfSight, rulesWays, type Device, type Exception } from './devices.ts';
+import { DEVICES, LOW_PHONES, MORE_PHONES, isPhone, look as lookAt, misplaced, outOfSight, rulesWays, type Device, type Exception } from './devices.ts';
 import { becomeAccount, devicePlayer } from './players.ts';
 
 /**
@@ -82,6 +82,8 @@ const byName = (name: string) => DEVICES.find((d) => d.name === name)!;
 const PHONES = ['phone-390x844', 'phone-844x390', 'phone-360x800'].map(byName);
 /** For the pages. The board's own low sizes: mobile.e2e.test.ts. */
 const PAGE_PHONES = [...PHONES, ...LOW_PHONES];
+/** For the board, one more: sideways, as low as Safari's bars leave it. */
+const BOARD_PHONES = [...PHONES, MORE_PHONES.find((d) => d.name === 'phone-750x319')!];
 const TABLETS = ['tablet-768x1024', 'tablet-1024x768', 'tablet-1180x820'].map(byName);
 /** The lobby's shape there (src/screens/lobby/layout.ts). */
 const layoutOn = (d: Device) => (d.width <= 820 || d.height <= 500 ? 'narrow' : d.width > 1080 ? 'wide' : 'medium');
@@ -366,27 +368,27 @@ describe.skipIf(!suiteEnabled(PROJECT, 'production'))(`mobile online (E12, ${PRO
       await look(ann.page, 'match-board-hint', byName('phone-390x844'));
       expect(await misplaced(ann.page), 'with the hint').toEqual([]);
       await ann.page.tap('#btn-rotate-anyway');
-      await looks(ann, 'match-board', PHONES, inPlace(ann));
+      await looks(ann, 'match-board', BOARD_PHONES, inPlace(ann));
       await looks(bo, 'match-board', TABLETS);
       await ann.page.setViewportSize({ width: 390, height: 844 });
       await ann.page.tap('#btn-match-chat');
       await ann.page.waitForSelector('#match-chat-panel:not([hidden])');
-      await looks(ann, 'match-board-chat', PHONES);
+      await looks(ann, 'match-board-chat', BOARD_PHONES);
       await ann.page.setViewportSize({ width: 390, height: 844 });
       await ann.page.tap('#btn-match-chat');
 
       // The words about the player's time where they stand, the longest of them.
       await stageTimeNotice(ann.page, new URL(url).pathname, 'Your time is up: the game passes for you until you get more time or the turn ends.');
-      await looks(ann, 'match-board-time', PHONES, inPlace(ann));
+      await looks(ann, 'match-board-time', BOARD_PHONES, inPlace(ann));
       await ann.page.evaluate(() => document.getElementById('staged-time-notice')?.remove());
 
       // The phone's network goes: its board says so; the tablet reads that the opponent is away.
       await ann.page.setViewportSize({ width: 390, height: 844 });
       await ann.ctx.context.setOffline(true);
       await until('the board covered', () => visible(ann.page, '#match-offline'), Boolean, 15_000);
-      await looks(ann, 'match-offline', PHONES);
+      await looks(ann, 'match-offline', BOARD_PHONES);
       await until('the opponent away', () => visible(bo.page, '#match-opponent-away'), Boolean, 30_000);
-      await looks(bo, 'match-opponent-away', PHONES, inPlace(bo));
+      await looks(bo, 'match-opponent-away', BOARD_PHONES, inPlace(bo));
       await looks(bo, 'match-opponent-away', TABLETS);
       await ann.ctx.context.setOffline(false);
       await until('back online', () => visible(ann.page, '#match-offline'), (shown) => !shown, 30_000);
