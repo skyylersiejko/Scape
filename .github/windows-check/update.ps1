@@ -29,11 +29,12 @@ function StartFeed {
   'the feed is started'
 }
 
-# Where the shortcut leads, and which version is there: '' while the installer replaces it.
+# Where the shortcut leads, and which version is there: '' while the installer replaces it, also when the file is gone or
+# only half there by the time it is read.
 function Exe { (New-Object -ComObject WScript.Shell).CreateShortcut($Link).TargetPath }
 function Version {
   $exe = Exe
-  if ($exe -and (Test-Path $exe)) { (Get-Item $exe).VersionInfo.ProductVersion } else { '' }
+  if ($exe -and (Test-Path $exe)) { "$((Get-Item $exe -ErrorAction SilentlyContinue).VersionInfo.ProductVersion)" } else { '' }
 }
 
 # An expression in the app's page; null while there is no page. That is an answer, not a mistake: a step ends with
