@@ -9,6 +9,7 @@ import { browserStore } from './net/store';
 import { reloadForFiles } from './net/version';
 import { PartMissing, part } from './parts/part';
 import { StartScreen, underWindow } from './screens/StartScreen';
+import { addRulebook, onBookStep } from './ui/Rulebook';
 import { el } from './ui/dom';
 import { SignInWindow, closeToHome, markOpenedFromHome } from './ui/signInWindow';
 
@@ -162,7 +163,7 @@ function navigateTo(route: Route, options: NavigateOptions = {}): void {
   const hash = routeHash(route);
   if (!parseRoute(hash)) throw new Error(`not a route: ${hash}`);
   if (location.hash !== hash) {
-    if (options.replace) location.replace(hash);
+    if (options.replace || onBookStep()) location.replace(hash); // a match can begin while the rulebook is open
     else location.hash = hash;
   }
   show(route);
@@ -394,6 +395,7 @@ const message = (title: string, text: string) => (): AppScreen => {
 const appRoot = typeof document === 'undefined' ? null : document.getElementById('app');
 if (appRoot) {
   root = appRoot;
+  addRulebook(appRoot);
   // Earlier versions kept here what Willow had learned from each game, up to 2 MB of it.
   for (const key of ['willow_ai_model_v1', 'willow_learning_rate']) browserStore()?.removeItem(key);
   window.addEventListener('hashchange', resolveLocation);

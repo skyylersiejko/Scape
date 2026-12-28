@@ -1,11 +1,12 @@
 // The game screen with full boards in set positions, for the board's browser suite (board.e2e.test.ts).
 //
 // Served by the e2e dev server at <base>test/e2e/board/index.html?scene=<scene>[&local][&name=<opponent>]
-// [&ancient=<def>][&around=casual|ranked[&notices]]. No Firebase and no network: an online game on the seam tests'
+// [&ancient=<def>][&log=<lines>][&around=casual|ranked[&notices]]. No Firebase and no network: an online game on the seam tests'
 // FakeOnlineController (test/match/local/fakes.ts), or with &local one against Willow on a LocalController.
 // &around puts an online match's own items around the board (the chat, auto-pass, the stakes, the notices),
 // as OnlineMatchScreen does, on stand-ins for the match and for a database with nothing but the settings in it; &notices
 // shows what they say now and then: the opponent is gone, the turn window ends the turn, auto-pass explains itself.
+// &log=<lines>: so many more lines at the log's end, each too long for a phone's.
 //
 //   play     the player's play 1, five landscapes and four beings a side
 //   crowd    more than fits: ten beings, nine landscapes and ten cards in the hand, four in the ritual zone
@@ -28,12 +29,14 @@
 //   starting as play: one landscape waits in the ritual zone, on the way to three rituals (the longest line under it)
 //   both     as play: two Wasps wait in the ritual zone, which make up two rituals (two gold buttons over it)
 //   studying the opponent's Ignite on the stack, and what Study costs in the player's yard: spells and a being
+//   strike   as play, at 0 WP: the player's final blow, with two Ignites and a Spike
 //   over     as play, and the player has won
 //
-// window.__board: ready, the screen's state, and the moves that the screen has asked for (online only); nudge(), online only:
-// the opponent's WP one less, so that the board is drawn anew as after a move.
+// window.__board: ready, the screen's state, and the moves that the screen has asked for (online only). Online only, too:
+// put(change), the position with that change in it, as after a move; nudge(), the opponent's WP one less and a line more in the log.
 import '../../../src/style.css';
 import { createInitialGameState, getPlayerState } from '../../../src/game/engine';
+import type { GameAction } from '../../../src/game/actions/types';
 import { applyAction } from '../../../src/game/reducer';
 import { LocalController } from '../../../src/match/LocalController';
 import type { OnlineMatchController } from '../../../src/match/online/OnlineMatchController';
@@ -46,10 +49,12 @@ import { memoryStore } from '../../../src/net/store';
 import { GameScreen } from '../../../src/screens/GameScreen';
 import { MatchChrome, type MatchChromeItem } from '../../../src/screens/match/chrome';
 import { matchChat, matchChatOver } from '../../../src/ui/MatchChat';
+import { iconEl } from '../../../src/ui/icons';
 import { AUTO_PASS_STORAGE_KEY, autoPassChip, mountAutoPass } from '../../../src/ui/match/AutoPassChip';
 import { opponentStatus } from '../../../src/ui/match/OpponentStatus';
 import { stakesLine } from '../../../src/ui/match/StakesLine';
 import { turnWindowItem } from '../../../src/ui/match/TurnWindowNotice';
+import type { SideTab } from '../../../src/ui/RulesTab';
 import CONFIG from '../../../tools/config/config.test.json';
 import type { CardInstance, GameState, PlayerGameState } from '../../../src/types';
 import { WILLOW, FakeOnlineController, HUMAN, SEED, withPlayer } from '../../match/local/fakes';
@@ -89,15 +94,17 @@ function laid(s: GameState, uid: string, side: Side): GameState {
   return withPlayer(s, uid, (p) => ({ ...p, ...laidOut, deck, ancient: side.noAncient ? null : p.ancient }));
 }
 
+/** `s` after a move that the rules allow. */
+function moved(s: GameState, by: string, action: GameAction): GameState {
+  const r = applyAction(s, by, action, { now: Date.now(), online: !local });
+  if (!r.ok) throw new Error(`board harness: ${r.reason}`);
+  return r.state;
+}
+
 /** The game with both Ancients chosen, then `mine` and `theirs` laid out; the player's play 1. */
 function game(mine: Side, theirs: Side): GameState {
-  const online = !local;
-  let s = createInitialGameState(online ? 'harness-match' : 'local_game', me, them, { seed: SEED, now: Date.now() });
-  for (const [by, defId] of [[me, ancient], [them, 'misty_isle']] as const) {
-    const r = applyAction(s, by, { t: 'selectAncient', defId }, { now: Date.now(), online });
-    if (!r.ok) throw new Error(`board harness: ${r.reason}`);
-    s = r.state;
-  }
+  let s = createInitialGameState(local ? 'local_game' : 'harness-match', me, them, { seed: SEED, now: Date.now() });
+  for (const [by, defId] of [[me, ancient], [them, 'misty_isle']] as const) s = moved(s, by, { t: 'selectAncient', defId });
   s = laid(laid(s, me, mine), them, theirs);
   return { ...s, currentTurn: me, priorityPlayer: me, phase: 'play1', combatStep: 'none', turnNumber: 9, p1TurnCount: 5, p2TurnCount: 4, log: [
     ...s.log, `${them} drew 1 card(s).`, `${them} played a Landscape.`, `${them} played Merfolk (exhausted 2 landscape(s)) — on stack.`,
@@ -127,6 +134,10 @@ function state(): GameState {
       { hand: ['landscape', 'ignite', 'insect', 'cancel', 'landscape', 'grow', 'spike', 'spike', 'spike', 'landscape'], battlefield: [...many('landscape', 9), ...CROWD], yard: ['ignite', 'ignite'], tapped: [...many('landscape', 4), 'shroon'] });
     case 'tapped': return game(
       { ...PLAY, tapped: [...many('landscape', 5), 'pondus', 'shroon'] }, { ...THEIRS, tapped: [...many('landscape', 5), 'cephalodon', 'insect'] });
+    case 'strike': {
+      const s = game({ ...PLAY, hand: ['ignite', 'ignite', 'spike', 'landscape'] }, THEIRS);
+      return { ...withPlayer(withPlayer(s, me, (p) => ({ ...p, willPower: 0 })), them, (p) => ({ ...p, willPower: 4 })), finalBlow: { uid: me, both: false } };
+    }
     case 'attack': case 'buttons': case 'charge': case 'horde': {
       const crowd = scene === 'charge' || scene === 'horde';
       const s = game(crowd ? { ...PLAY, battlefield: [...FIVE, ...CROWD], ...(scene === 'horde' && EVERY_BUTTON) } : scene === 'buttons' ? { ...PLAY, ...EVERY_BUTTON } : PLAY, THEIRS);
@@ -159,22 +170,19 @@ function state(): GameState {
     case 'answer': case 'cancel': case 'choosing': {
       const cancels = scene !== 'answer';
       let s: GameState = { ...game(cancels ? { ...PLAY, hand: ['cancel', 'cancel', ...HAND] } : PLAY, THEIRS), currentTurn: them, priorityPlayer: them };
+      // Whoever casts a card keeps priority: they pass before the other one answers.
       const play = (by: string, defId: string, target: string) => {
-        const card = getPlayerState(s, by).hand.find((c) => c.defId === defId)!;
-        const r = applyAction(s, by, { t: 'playCard', cardId: card.id, target }, { now: Date.now(), online: !local });
-        if (!r.ok) throw new Error(`board harness: ${r.reason}`);
-        s = r.state;
+        if (s.priorityPlayer !== by) s = moved(s, s.priorityPlayer, { t: 'passPriority' });
+        s = moved(s, by, { t: 'playCard', cardId: getPlayerState(s, by).hand.find((c) => c.defId === defId)!.id, target });
       };
       play(them, 'ignite', ids(s, me, ['merfolk'])[0]);
-      if (cancels) {
-        play(me, 'cancel', s.stack.at(-1)!.id);
-        play(them, 'cancel', s.stack.at(-1)!.id);
+      if (!cancels) {
+        play(me, 'ignite', 'opponent');
         return s;
       }
-      play(me, 'ignite', 'opponent');
-      const pass = applyAction(s, them, { t: 'passPriority' }, { now: Date.now(), online: !local });
-      if (!pass.ok) throw new Error(`board harness: ${pass.reason}`);
-      return pass.state;
+      play(me, 'cancel', s.stack.at(-1)!.id);
+      play(them, 'cancel', s.stack.at(-1)!.id);
+      return moved(s, them, { t: 'passPriority' });
     }
     case 'waiting': return game({ ...PLAY, ...EVERY_BUTTON }, THEIRS);
     case 'starting': return game({ ...PLAY, ritualZone: ['landscape'] }, THEIRS);
@@ -182,15 +190,29 @@ function state(): GameState {
     case 'studying': {
       const s: GameState = { ...game({ ...PLAY, yard: ['ignite', 'spike', 'cancel', 'grow', 'pondus', 'landscape', 'landscape'] }, THEIRS), currentTurn: them, priorityPlayer: them };
       const ignite = getPlayerState(s, them).hand.find((c) => c.defId === 'ignite')!;
-      const r = applyAction(s, them, { t: 'playCard', cardId: ignite.id, target: ids(s, me, ['merfolk'])[0] }, { now: Date.now(), online: !local });
-      if (!r.ok) throw new Error(`board harness: ${r.reason}`);
-      return r.state;
+      return moved(moved(s, them, { t: 'playCard', cardId: ignite.id, target: ids(s, me, ['merfolk'])[0] }), them, { t: 'passPriority' });
     }
     case 'over': return { ...game(PLAY, THEIRS), winner: me, endReason: 'concede' };
     case 'wasp': return game({ ...PLAY, hand: ['wasp', ...HAND] }, THEIRS);
     case 'bare': return game({ hand: [...HAND, 'spike', 'insect'], noAncient: true }, { hand: many('landscape', 7), noAncient: true });
     default: throw new Error(`board harness: no scene ${scene}`);
   }
+}
+
+/** The Chats tab of an online match (ui/ChatDock.ts), or its button in the bar of a small board: only their places, with no chats behind them. */
+function chats(): SideTab {
+  const button = (id: string, className: string, ...inside: Node[]) => {
+    const made = Object.assign(document.createElement('button'), { id, className, type: 'button' });
+    made.append(...inside);
+    return made;
+  };
+  const words = Object.assign(document.createElement('span'), { className: 'rules-handle-words', textContent: 'Chats' });
+  return {
+    handle: button('btn-chats-tab', 'rules-handle chats-handle', iconEl('chat'), words),
+    panel: Object.assign(document.createElement('aside'), { id: 'chats-panel', className: 'rules-panel side-panel chats-panel pixel-box', hidden: true }),
+    barButton: button('btn-chats', 'btn-settings chats-button', iconEl('chat', { label: 'Chats' })),
+    isOpen: false, toggle: () => {}, close: () => {}, attached: () => {}, dispose: () => {},
+  };
 }
 
 /** `board` as OnlineMatchScreen puts it on the page, with the match's items around it. */
@@ -229,9 +251,12 @@ function around(board: HTMLElement): HTMLElement {
   return page;
 }
 
-const start = state();
+const position = state();
+const start = { ...position, log: [...position.log, ...Array.from({ length: Number(params.get('log') ?? 0) }, (_, i) => `${i + 1}: ${me} put a Landscape into the Ritual Zone, and then another one.`)] };
+// Against Willow the game would pass for the player who has nothing to do: here every window stays until it is pressed.
+if (local) localStorage.setItem(AUTO_PASS_STORAGE_KEY, '{"on":false,"explained":true}');
 const ctl = local ? new LocalController(start, HUMAN, { now: () => Date.now() }) : new FakeOnlineController(start, me);
-const screen = new GameScreen(() => {}, { controller: ctl, ...(local ? {} : { opponentName: name }) });
+const screen = new GameScreen(() => {}, { controller: ctl, ...(local ? {} : { opponentName: name }), ...(params.has('around') ? { side: chats() } : {}) });
 document.getElementById('app')!.replaceChildren(params.has('around') ? around(screen.getElement()) : screen.getElement());
 // The screen drew itself before it was in the page: draw it again, as the next move would.
 (screen as unknown as { render(): void }).render();
@@ -242,7 +267,10 @@ if (scene === 'block') {
 if (scene === 'choosing') screen.getElement().querySelector<HTMLElement>('#hand-cards .card[data-def="cancel"]')!.click();
 (window as unknown as { __board: unknown }).__board = {
   ready: true, state: () => ctl.state, moves: () => (ctl instanceof FakeOnlineController ? ctl.acts.map((move) => move.t) : []), screen,
+  put: (change: Partial<GameState>) => {
+    if (ctl instanceof FakeOnlineController) ctl.snapshot({ ...ctl.state, ...change });
+  },
   nudge: () => {
-    if (ctl instanceof FakeOnlineController) ctl.snapshot(withPlayer(ctl.state, them, (p) => ({ ...p, willPower: p.willPower - 1 })));
+    if (ctl instanceof FakeOnlineController) ctl.snapshot({ ...withPlayer(ctl.state, them, (p) => ({ ...p, willPower: p.willPower - 1 })), log: [...ctl.state.log, `${them} took 1 damage.`] });
   },
 };

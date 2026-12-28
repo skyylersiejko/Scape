@@ -97,6 +97,17 @@ export async function until<T>(what: string, read: () => Promise<T>, accept: (va
   return value;
 }
 
+/**
+ * Passes for whoever the board asks for an answer now, but not in a play phase of their own, where End Turn stands beside
+ * it. Every step of a turn ends with a pass of both players: auto-pass gives them, but it stops for a player whose hand
+ * could answer, and which cards those are is chance.
+ */
+export async function passWhereAsked(...pages: Page[]): Promise<void> {
+  for (const page of pages) {
+    if (await page.$('#btn-pass-priority:enabled') && !(await page.$('#btn-end-turn'))) await clickVisible(page.locator('#btn-pass-priority'), { timeout: 300 }).catch(() => {});
+  }
+}
+
 /** Owner access to one namespace of the shared emulator (rules bypassed): setup and checks only. */
 export class Namespace {
   readonly project: string;

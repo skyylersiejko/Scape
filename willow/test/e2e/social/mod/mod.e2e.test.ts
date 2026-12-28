@@ -44,8 +44,10 @@ const INSULT = 'you play like a bot';
 /** What the News tab answers (net/mod.ts, MOD_TEXT). */
 const NEWS_SAVED = 'Saved. It is in the lobby of every player from its start on.';
 const NEWS_TAKEN = 'Taken down.';
-/** In the player's own zone; the browser may put a narrow space before AM. */
-const MUTED = /^You're muted until \d{2}:\d{2}\s[AP]M \(insults in a match\)$/;
+/** When a mute of an hour ends, in the player's own zone: with its day when that is tomorrow. The browser may put a narrow space before AM. */
+const HOUR = String.raw`(\w{3} \d{1,2},( \d{4},)? )?\d{2}:\d{2}\s[AP]M`;
+const MUTED = new RegExp(String.raw`^You're muted until ${HOUR} \(insults in a match\)$`);
+const TOLD = new RegExp(String.raw`^Wren is muted until ${HOUR}\.$`);
 const SIZES = [{ width: 1280, height: 800 }, { width: 390, height: 844 }] as const;
 
 describe.skipIf(!suiteEnabled(PROJECT, 'production'))(`moderation in the browser (${PROJECT})`, () => {
@@ -216,7 +218,7 @@ describe.skipIf(!suiteEnabled(PROJECT, 'production'))(`moderation in the browser
         await page.fill('#mod-mute-why', 'insults in a match');
         await shots(page, 'mute-dialog', '#mod-mute-dialog');
         await press(page, '#btn-mod-mute-dialog-go');
-        await until('the notice', () => text(page, '#friends-notice'), (now) => /^Wren is muted until \d{2}:\d{2}\s[AP]M\.$/.test(now));
+        await until('the notice', () => text(page, '#friends-notice'), (now) => TOLD.test(now));
         await press(page, `${mchat} button[data-act="acted"]`);
         await until('the report closed', () => text(page, '#mod-reports-summary'), (now) => now === '1 open, 2 in all');
         await until('who closed it', () => text(page, '#mod-reports-list > li:last-child .mod-closed'), (now) => /^Closed: acted on, by Guest-\d{4} /.test(now));

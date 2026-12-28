@@ -1,11 +1,12 @@
 // projectWindow: where an open window leads if both players only pass.
 import { describe, expect, it } from 'vitest';
-import type { GameState } from '../../src/types';
+import type { DamageMode, GameState } from '../../src/types';
 import type { GameAction, Uid } from '../../src/game/actions/types';
 import { getPlayerState } from '../../src/game/engine';
 import { projectWindow } from '../../src/game/legal';
-import { getPending, opponentOf } from '../../src/game/pending';
+import { getPending } from '../../src/game/pending';
 import { applyAction } from '../../src/game/reducer';
+import { pass, resolveAll } from '../lib/stack';
 import { accepted, deepFreeze, other } from '../reducer/fixtures';
 import { NOW, isWindow, playGame } from './games';
 import { ONLINE, SEATS, position, times, type Spec } from './positions';
@@ -33,19 +34,22 @@ describe.each(SEATS)('projectWindow, seen by %s', (_, me) => {
     expect(projectWindow(s, ONLINE)).toEqual(act(act(s, me, { t: 'passPriority' }), other(me), { t: 'passPriority' }));
   });
 
-  it('pre-damage: the damage is dealt, added up or multiplied, whichever hurts more', () => {
-    const attack = (...attackers: string[]): Spec => ({ at: 'pre-damage', me: { wp: 20 }, opp: { field: attackers }, attackers });
-    // 3 and 4: 7 or 12. 1 and 4: 5 or 4.
-    expect(wp(lead(attack('pondus', 'cephalodon')), me)).toBe(8);
-    expect(wp(lead(attack('insect', 'cephalodon')), me)).toBe(15);
-    expect(lead(attack('insect', 'cephalodon'))).toMatchObject({ phase: 'play2', combatStep: 'none' });
-    // With everything blocked there is no choice to make.
-    expect(wp(lead({ ...attack('insect'), me: { wp: 20, field: ['merfolk'] }, blocks: [['merfolk', 'insect']] }), me)).toBe(20);
+  it('pre-damage: the damage is dealt, added up or multiplied, as the attacker has chosen', () => {
+    const attack = (damageMode: DamageMode, ...attackers: string[]): Spec =>
+      ({ at: 'pre-damage', me: { wp: 20 }, opp: { field: attackers }, attackers, over: { damageMode } });
+    expect(wp(lead(attack('additive', 'pondus', 'cephalodon')), me)).toBe(13);
+    expect(wp(lead(attack('multiplicative', 'pondus', 'cephalodon')), me)).toBe(8);
+    expect(lead(attack('additive', 'insect', 'cephalodon'))).toMatchObject({ phase: 'combat', combatStep: 'after' });
+    // With everything blocked nobody was asked.
+    const blocked = lead({ at: 'pre-damage', me: { wp: 20, field: ['merfolk'] }, opp: { field: ['insect'] }, attackers: ['insect'], blocks: [['merfolk', 'insect']] });
+    expect(wp(blocked, me)).toBe(20);
   });
 
-  it("a card cast while the attacker chooses: it resolves, and then the damage is dealt, for the defender gets no window in between", () => {
-    const end = lead({ at: 'pre-damage', me: { wp: 20 }, opp: { field: ['pondus', 'cephalodon'] }, attackers: ['pondus', 'cephalodon'], stack: [['opp', 'ignite']], over: { pendingDamageChoice: true } });
-    expect(wp(end, me)).toBe(6);
+  it('pre-damage with a card on the stack: the card resolves, and the damage is still to come', () => {
+    const end = lead({ at: 'pre-damage', me: { wp: 20 }, opp: { field: ['pondus'] }, attackers: ['pondus'], stack: [['opp', 'ignite']], over: { damageMode: 'additive' } });
+    expect(end).toMatchObject({ combatStep: 'pre-damage', stack: [] });
+    expect(wp(end, me)).toBe(18);
+    expect(getPending(end)).toEqual({ kind: 'predamage', actors: [other(me)] });
   });
 
   it('damage that finds the defender below 1 WP already still ends the combat', () => {
@@ -54,10 +58,11 @@ describe.each(SEATS)('projectWindow, seen by %s', (_, me) => {
     expect(end.winner).toBe(me);
   });
 
-  it('blocks: they are final, and the window before the damage is still to come', () => {
-    const end = lead({ at: 'blocks', me: { wp: 1, field: ['merfolk'] }, opp: { field: ['pondus'] }, attackers: ['pondus'] });
-    expect(getPending(end)).toEqual({ kind: 'predamage', actors: [other(me)] });
-    expect(wp(end, me)).toBe(1);
+  it('blocks: they are final. The damage choice of the attacker follows, or with everything blocked the last answers', () => {
+    const attacked: Spec = { at: 'blocks', me: { wp: 1, field: ['merfolk'] }, opp: { field: ['pondus'] }, attackers: ['pondus'] };
+    expect(getPending(lead(attacked))).toEqual({ kind: 'damageChoice', actors: [other(me)] });
+    expect(getPending(lead({ ...attacked, blocks: [['merfolk', 'pondus']] }))).toEqual({ kind: 'predamage', actors: [other(me)] });
+    expect(wp(lead(attacked), me)).toBe(1);
   });
 
   it('a response on an empty stack: back to the turn player', () => {
@@ -83,7 +88,7 @@ describe.each(SEATS)('projectWindow, seen by %s', (_, me) => {
 
   it.each<[string, Spec]>([
     ['main', { turn: 'me' }],
-    ['early', { turn: 'me', at: 'draw' }],
+    ['early', { turn: 'me', at: 'replenish' }],
     ['damageChoice', { turn: 'me', at: 'pre-damage', me: { field: ['pondus'] }, attackers: ['pondus'], over: { pendingDamageChoice: true } }],
     ['discard', { discard: 'me', me: { hand: ['ignite'] } }],
     ['finalBlow', { turn: 'me', me: { wp: 0, hand: ['ignite'], field: ['landscape'] }, opp: { wp: 2 }, over: { finalBlow: { uid: me, both: false } } }],
@@ -99,35 +104,33 @@ describe.each(SEATS)('projectWindow, seen by %s', (_, me) => {
     expect(projectWindow(s, ONLINE)).toBe(s);
   });
 
-  it('stops after maxSteps passes', () => {
-    const s = position({ stack: times(2, 'ignite').map(x => ['opp', x] as const) }, me);
-    expect(projectWindow(s, ONLINE, 0)).toBe(s);
-    expect(projectWindow(s, ONLINE, 1)).toEqual(act(s, me, { t: 'passPriority' }));
-    expect(projectWindow(s, ONLINE, 2).stack).toEqual([]);
+  it('a stack of several cards: each resolves in turn, until none is left', () => {
+    const s = position({ stack: times(3, 'ignite').map(x => ['opp', x] as const), me: { wp: 20 } }, me);
+    expect(projectWindow(s, ONLINE)).toEqual(resolveAll(s, ONLINE).state);
+    expect(wp(projectWindow(s, ONLINE), me)).toBe(8);
+  });
+
+  it('it ends with the step, also where the next one waits in the same way: no pass is made in that', () => {
+    // The end of the opponent's turn, which they have passed in. My turn begins, and I may act in my draw step.
+    const s = act(position({ at: 'end', holder: 'opp', me: { field: ['landscape'] }, opp: { field: ['landscape'] } }, me), other(me), { t: 'passPriority' });
+    const end = projectWindow(s, ONLINE);
+    expect(end).toMatchObject({ phase: 'draw', currentTurn: me, priorityPlayer: me });
+    expect(end.passedBy).toBeUndefined();
   });
 });
 
-it('real windows: at most two passes, then the damage choice if there is one', { timeout: 60_000 }, () => {
+it('real windows: two passes for each card on the stack at most, or two for the step', { timeout: 60_000 }, () => {
   let windows = 0;
   for (let seed = 1; seed <= 12; seed++) {
     for (const s of playGame(seed, 'natural').filter(isWindow)) {
       windows++;
-      const { kind } = getPending(deepFreeze(s))!;
-      let end = s;
+      let end = deepFreeze(s);
       let passes = 0;
-      for (; getPending(end)?.kind === kind; passes++) end = accepted(applyAction(end, getPending(end)!.actors[0], { t: 'passPriority' }, NOW));
-      expect(passes).toBeLessThanOrEqual(2);
-      const wait = getPending(end);
-      if (wait?.kind !== 'damageChoice') {
-        expect(projectWindow(s, NOW)).toEqual(end);
-        continue;
-      }
-      const [attacker] = wait.actors;
-      const dealt = (['additive', 'multiplicative'] as const).map(mode => accepted(applyAction(end, attacker, { t: 'chooseDamageMode', mode }, NOW)));
-      const defender = opponentOf(s, attacker);
-      const projected = projectWindow(s, NOW);
-      expect(dealt).toContainEqual(projected);
-      expect(wp(projected, defender)).toBe(Math.min(...dealt.map(x => wp(x, defender))));
+      const open = (at: GameState) => !at.winner && !(at.finalBlow && at.stack.length === 0)
+        && (s.stack.length > 0 ? at.stack.length > 0 : at.phase === s.phase && at.combatStep === s.combatStep && at.turnNumber === s.turnNumber);
+      for (; open(end); passes++) end = pass(end, NOW).state;
+      expect(passes).toBeLessThanOrEqual(2 * Math.max(1, s.stack.length));
+      expect(projectWindow(s, NOW)).toEqual(end);
     }
   }
   expect(windows).toBeGreaterThan(300);

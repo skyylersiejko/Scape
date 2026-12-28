@@ -31,7 +31,7 @@ const RULES: ReadonlyArray<readonly [RegExp, string]> = [
   [/\uE000 is at 0 WP/, `${ME} are at 0 WP`],
   [/(\uE000 has cast nothing .* and) draws /, '$1 draw '],
   [/\uE000 has /, `${ME} have `],
-  [/\uE000 (draw|take|get|recycle)s /, `${ME} $1 `],
+  [/\uE000 (draw|take|get|recycle|lose|choose|pay|give)s /, `${ME} $1 `],
   [/\uE000 WINS!/, `${ME} win!`],
   [/\uE001 WINS!/, `${THEM} wins!`],
   [/\uE000 wins!/, `${ME} win!`],
@@ -39,9 +39,6 @@ const RULES: ReadonlyArray<readonly [RegExp, string]> = [
   [/^\uE000 (Ritual Ignite deals \d+ damage) to target!$/, 'Your $1!'],
   [/^\uE001 (Ritual Ignite deals \d+ damage) to target!$/, `${THEM}'s $1!`],
   [/ used Ancient: /, ' used '],
-  // "Opponent" is said from the side of the one who acted.
-  [/^(\uE000 .*) — exiled opponent's yard\.$/, `$1: ${THEM}'s yard is exiled.`],
-  [/^(\uE001 .*) — exiled opponent's yard\.$/, '$1: your yard is exiled.'],
   [/ chose (\w+) unblocked damage\.$/, ' chose $1 damage.'],
   [/ \(exhausted (\d+ landscape\(s\))\) — on stack\.$/, ' for $1.'],
   [/ — on stack\.$/, '.'],

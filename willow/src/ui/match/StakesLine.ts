@@ -4,12 +4,13 @@
 // result: the result's own line (ResultStatus) says what changed. A casual match shows nothing.
 //
 // A desktop (a mouse) shows the line beside the chat button all match long. On a touch screen the
-// line would lie on the opponent's WP and hand (a phone on its side) or on the clock (upright) the
-// whole match (e2e bug E2E-1): there it shows while the Ancients are picked and for the first
-// seconds of play, then folds into a chip ("±16", "+13" over "−19", "±0" for a placement game) in
-// the strip that the board keeps free for the chat button at the left (style.css: 64 px). A tap on
-// the chip shows the line again for a few seconds. The chip keeps its place while the line shows
-// over it, so the chat button below never moves.
+// line would lie on the board the whole match (e2e bug E2E-1), and in a window as small as a phone on
+// auto-pass's switch: there it shows while the Ancients are picked and for the first seconds of play,
+// then folds into a chip ("±16", "+13" over "−19", "±0" for a placement game). A tablet's board keeps
+// a strip free for it and the chat button at the left (style.css: 64 px), a phone's has a place for
+// each (phone.css). While the Ancients are picked, a phone has them and their words where the line would
+// be: there the chip shows from the start (mobile.css). A tap on the chip shows the line again for a few
+// seconds. The chip keeps its place while the line shows over it, so the chat button never moves.
 import type { Uid } from '../../game/actions/types';
 import type { OnlineMatchSession } from '../../match/online/session';
 import { configOf, type ConfigWatch } from '../../net/config';
@@ -69,19 +70,29 @@ export function stakesChipText(meta: MatchMeta | null, viewer: Uid, floor: numbe
   return [`+${terms.win}`, terms.lose === 0 ? '0' : `−${terms.lose}`];
 }
 
-/** Whether the screen is a touch screen, (pointer: coarse), and a way to hear when that changes. */
+/** Whether the screen is a touch screen, or as small as a phone, and a way to hear when that changes. */
 export interface TouchScreen {
   matches(): boolean;
+  /** A phone, which has no room for the line while the Ancients are picked. */
+  small(): boolean;
   onChange(listener: () => void): () => void;
 }
 
+/** The last two are where the board is a phone's (GameScreen.ts, SMALL). */
+const TOUCH = ['(pointer: coarse)', '(max-width: 600px)', '(max-height: 599px)'];
+/** Where the Ancients to choose from fill the screen (mobile.css). */
+const SMALL = ['(max-width: 720px)', '(max-height: 500px)'];
+
 export function touchScreen(): TouchScreen {
-  const query = typeof matchMedia === 'function' ? matchMedia('(pointer: coarse)') : null;
+  const queries = typeof matchMedia === 'function' ? [...TOUCH, ...SMALL].map((query) => matchMedia(query)) : [];
   return {
-    matches: () => query?.matches ?? false,
+    matches: () => queries.slice(0, TOUCH.length).some((query) => query.matches),
+    small: () => queries.slice(TOUCH.length).some((query) => query.matches),
     onChange(listener) {
-      query?.addEventListener('change', listener);
-      return () => query?.removeEventListener('change', listener);
+      for (const query of queries) query.addEventListener('change', listener);
+      return () => {
+        for (const query of queries) query.removeEventListener('change', listener);
+      };
     },
   };
 }
@@ -126,7 +137,8 @@ export function mountStakesLine(
     const text = session.phase === 'ended' ? null : stakesLineText(session.meta(), session.viewerUid, floor);
     const words = text === null ? null : stakesChipText(session.meta(), session.viewerUid, floor);
     const onTouch = touch.matches();
-    const folded = onTouch && !open;
+    // A phone opens the line only for the start of play, or for a tap.
+    const folded = onTouch && (!open || (timer === undefined && touch.small()));
     // Without stakes the line is hidden and empty, as it always was (the e2e suites read it so).
     box.hidden = text === null;
     line.hidden = text === null || folded;

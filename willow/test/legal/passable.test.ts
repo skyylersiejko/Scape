@@ -1,6 +1,7 @@
-// The windows auto-pass would skip, in whole seeded games: an independent search for
+// The windows auto-pass lets go by, in whole seeded games: an independent search for
 // anything a player loses by passing there. A miss here is a player who silently loses a
-// chance to act.
+// chance to act. In a quiet window (legal.ts isQuiet) a spell that could be cast is no loss:
+// the next windows ask again. One that wins there is.
 //
 // The search plays two lines side by side: some moves now and then both players pass, or
 // both pass first and then the same moves. Passing is right when the second line is never
@@ -10,11 +11,11 @@ import type { CardInstance, GameState, PlayerGameState } from '../../src/types';
 import type { ActionType, GameAction, Uid } from '../../src/game/actions/types';
 import { ANCIENTS, CARD_DEFS } from '../../src/game/constants';
 import { getPlayerState } from '../../src/game/engine';
-import { responseReasons, type LegalCtx } from '../../src/game/legal';
+import { isQuiet, stopReasons, type LegalCtx } from '../../src/game/legal';
 import { getPending, opponentOf } from '../../src/game/pending';
 import { applyAction } from '../../src/game/reducer';
 import { everyAction, subsets, worthOf } from './brute';
-import { NOW, WINDOW_KINDS, isWindow, playGame } from './games';
+import { NOW, isWindow, playGame } from './games';
 import { cardsOf, isBeing, isLandscape, isSpell } from './positions';
 
 /** Free moves in a row. */
@@ -31,17 +32,20 @@ function act(s: GameState, uid: Uid, action: GameAction, ctx: LegalCtx = NOW): G
 const make = (s: GameState, uid: Uid, moves: readonly GameAction[]): GameState | null =>
   moves.reduce<GameState | null>((at, a) => at && act(at, uid, a), s);
 
-/** Both players pass until the window is over, and the damage is dealt the way that hurts more. */
-function passed(s: GameState, kind = getPending(s)?.kind): GameState {
-  const wait = getPending(s);
-  if (wait?.kind === 'damageChoice') {
-    const [a, b] = (['additive', 'multiplicative'] as const).map(mode => act(s, wait.actors[0], { t: 'chooseDamageMode', mode })!);
-    const wp = (x: GameState) => getPlayerState(x, opponentOf(s, wait.actors[0])).willPower;
-    return wp(a) <= wp(b) ? a : b;
-  }
-  if (!wait || wait.kind !== kind || !WINDOW_KINDS.includes(kind)) return s;
-  return passed(act(s, wait.actors[0], { t: 'passPriority' })!, kind);
+const sameStep = (a: GameState, b: GameState): boolean => a.phase === b.phase && a.combatStep === b.combatStep && a.turnNumber === b.turnNumber;
+
+/** Nobody does anything but pass until the window is over that `from` waits in: its stack is empty, or without a card on it its step has ended. */
+function passed(s: GameState, from = s): GameState {
+  const over = from.stack.length > 0 ? s.stack.length === 0 : !sameStep(s, from);
+  const next = over || s.winner || s.finalBlow ? null : act(s, s.priorityPlayer, { t: 'passPriority' });
+  return next ? passed(next, from) : s;
 }
+
+/** `end`, with `uid` to act: in the next step in which both may, where the one that has begun is one player's alone. */
+const again = (end: GameState, uid: Uid): GameState => ({
+  ...end, priorityPlayer: uid, pendingDamageChoice: undefined,
+  ...(end.combatStep === 'attackers' || end.combatStep === 'blocks' ? { combatStep: 'pre-damage' as const } : {}),
+});
 
 /** What needs no priority: landscapes given up, the ritual zone and its rituals, three cards discarded for one. `all` is every card there is, whoever's it is. */
 function freeMoves(s: GameState, uid: Uid): GameAction[] {
@@ -154,22 +158,20 @@ function misses(s: GameState, uid: Uid): string[] {
       const now = act(s, uid, a);
       const later = now && act(end, uid, a, LATER);
       if (now && !later) show([a], 'is gone after the window');
-      if (now && later) for (const what of lost(passed(now), passed(later, later.stack.length > 0 ? 'stack' : undefined), uid)) show([a], what);
+      if (now && later) for (const what of lost(passed(now, s), later.stack.length > 0 ? passed(later) : later, uid)) show([a], what);
     }
   }
   // A spell studied here, or an Ancient: just as good when I next have priority? What finishes its own player never is.
-  const kind = getPending(s)!.kind;
-  const over = (x: GameState): GameState => (kind !== 'stack' && getPending(x)?.kind === kind ? passed(x) : x);
   for (const moves of [...studies(s, uid).map(a => [a]), ...ancients(s, uid)]) {
     const now = make(s, uid, moves);
     if (!now || getPlayerState(now, uid).willPower < 1) continue;
-    const here = over(passed(now));
+    const here = passed(now, s);
     if (here.winner === uid) show(moves, 'wins');
     // Where its target, its price or the block is gone by then: is it at least no better here than without?
-    const later = moves.reduce((at, a) => act(at, uid, a, LATER) ?? at, { ...end, priorityPlayer: uid });
-    for (const what of lost(here, passed(later, 'stack'), uid)) {
-      // One card more or less in a yard is too little to stop for.
-      if (!what.endsWith('cards in the yard')) show(moves, what);
+    const later = moves.reduce((at, a) => act(at, uid, a, LATER) ?? at, again(end, uid));
+    for (const what of lost(here, later.stack.length > 0 ? passed(later) : later, uid)) {
+      // One card more or less in a yard is too little to stop for, and so is a standing one of mine where my turn has begun by then: they all stand up.
+      if (!what.endsWith('cards in the yard') && !(what === 'less of mine: untapped cards' && end.turnNumber !== s.turnNumber)) show(moves, what);
     }
   }
   let lines: Array<{ moves: GameAction[]; now: GameState; later: GameState }> = [{ moves: [], now: s, later: end }];
@@ -185,7 +187,7 @@ function misses(s: GameState, uid: Uid): string[] {
         if (!now2) continue;
         // A move that is gone by then is missed only if it would have come to something.
         const later2 = act(later, uid, a, LATER) ?? later;
-        const after = passed(now2);
+        const after = passed(now2, s);
         for (const what of lost(after, later2, uid)) show([...moves, a], what);
         // Go on only while the two lines are equally good, and no card was drawn: nobody knows what it is.
         const mine = getPlayerState(now2, uid);
@@ -211,26 +213,66 @@ function everyPlay(s: GameState, uid: Uid, cardId: string): GameAction[] {
   ];
 }
 
-it('passing loses nothing wherever there is no reason to stop', { timeout: 120_000 }, () => {
-  const windows: Array<[GameState, Uid]> = [];
-  for (let seed = 101; seed <= 150; seed++) {
-    for (const style of ['natural', 'wild'] as const) {
-      for (const s of playGame(seed, style).filter(isWindow)) {
-        const uid = getPending(s)!.actors[0];
-        if (responseReasons(s, uid, NOW).length === 0) windows.push([s, uid]);
-      }
-    }
-  }
-  expect(windows.length).toBeGreaterThan(600);
-  expect(windows.flatMap(([s, uid]) => misses(s, uid))).toEqual([]);
+/**
+ * Whether spells of the hand win in `s` when the other player only passes, or leave them nothing but a final blow: one
+ * after another, with all cards back from the ritual zone, and as it is or with every landscape given up for them first.
+ * That they can take the other player's last landscape, who loses as the turn ends (Flame Wave), is for one's play phase.
+ */
+function winsFromHand(s: GameState, uid: Uid): boolean {
+  const each = (at: GameState, cards: readonly CardInstance[], t: 'ritualRemove' | 'sacrificeLandscape'): GameState =>
+    cards.reduce((now, { id: cardId }) => act(now, uid, { t, cardId }) ?? now, at);
+  const tidied = each(s, getPlayerState(s, uid).ritualZone, 'ritualRemove');
+  const harvested = each(tidied, getPlayerState(tidied, uid).battlefield.filter(isLandscape), 'sacrificeLandscape');
+  const wins = (at: GameState): boolean => {
+    const oneOfEach = [...new Map(getPlayerState(at, uid).hand.filter(isSpell).map(c => [c.defId, c.id])).values()];
+    return oneOfEach.some(cardId => [undefined, 'opponent', ...at.stack.map(e => e.id)].some(target => {
+      const now = act(at, uid, { t: 'playCard', cardId, target });
+      const end = now && passed(now, s);
+      return end !== null && ((end.winner === uid && end.endReason !== 'noLandscapes') || end.finalBlow?.uid === opponentOf(end, uid) || wins(now!));
+    }));
+  };
+  return [tidied, harvested].some(wins);
+}
 
-  // And by brute force, on some of them: what is legal there is passing, leaving, the free moves, what can be studied, used or
-  // played later, and Last Breath, which costs more than it saves with more than 1 WP and no danger.
+const windowsOf = (seeds: readonly number[]): Array<[GameState, Uid]> => seeds.flatMap(seed => (['natural', 'wild'] as const)
+  .flatMap(style => playGame(seed, style).filter(isWindow).map((s): [GameState, Uid] => [s, getPending(s)!.actors[0]])));
+const seeds = (first: number, last: number): number[] => Array.from({ length: last - first + 1 }, (_, i) => first + i);
+
+it('a quiet window stops for a spell of the hand exactly where one wins, unless passing does too or my own play phase is still to come', { timeout: 120_000 }, () => {
+  const quiet = windowsOf(seeds(101, 160)).filter(([s, uid]) => isQuiet(s, uid) && getPlayerState(s, uid).hand.some(isSpell));
+  const found = { wins: 0, goesBy: 0, mine: 0 };
+  for (const [s, uid] of quiet) {
+    const mine = s.currentTurn === uid && s.phase !== 'end';
+    if (passed(s).winner === uid) continue;
+    const wins = !mine && winsFromHand(s, uid);
+    found[mine ? 'mine' : wins ? 'wins' : 'goesBy']++;
+    const { turnNumber, phase, combatStep } = s;
+    expect({ turnNumber, phase, combatStep, stops: stopReasons(s, uid, NOW).some(r => r === 'spell' || r === 'spellAfterSacrifice') })
+      .toEqual({ turnNumber, phase, combatStep, stops: wins });
+  }
+  expect(Math.min(found.wins, found.goesBy, found.mine), JSON.stringify(found)).toBeGreaterThan(20);
+});
+
+/**
+ * What a quiet window may cost: a spell that could be cast, as the next windows ask again; and as my own turn ends a
+ * ritual of that turn that still wanted another move, as I had my play phases for it. One that lies ready stops there.
+ */
+const goesBy = (s: GameState, uid: Uid, miss: string): boolean => isQuiet(s, uid)
+  && (miss.endsWith('is a response') || (s.currentTurn === uid && s.phase === 'end' && miss.includes(',{"t":"ritualForm"}]')));
+
+it('passing loses nothing wherever auto-pass does not stop', { timeout: 120_000 }, () => {
+  const windows = windowsOf(seeds(101, 150)).filter(([s, uid]) => stopReasons(s, uid, NOW).length === 0);
+  const loud = windows.filter(([s, uid]) => !isQuiet(s, uid));
+  expect(Math.min(loud.length, windows.length - loud.length), `${loud.length} of ${windows.length}`).toBeGreaterThan(600);
+  expect(windows.flatMap(([s, uid]) => misses(s, uid).filter(miss => !goesBy(s, uid, miss)))).toEqual([]);
+
+  // And by brute force, on some of them: what is legal there is passing, going on with one's own turn, leaving, the free moves, what
+  // can be studied, used or played later, and Last Breath, which costs more than it saves with more than 1 WP and no danger.
   const harmless: ActionType[] = [
-    'passPriority', 'finishBlocks', 'concede', 'claimTimeout', 'claimAbandon', 'sacrificeLandscape', 'ritualAdd', 'ritualRemove', 'ritualDraw',
+    'passPriority', 'finishBlocks', 'advancePhase', 'endTurn', 'concede', 'claimTimeout', 'claimAbandon', 'sacrificeLandscape', 'ritualAdd', 'ritualRemove', 'ritualDraw',
     'discardThree', 'study', 'useAncient', 'exileCancel', 'lastBreath',
   ];
-  for (const [s, uid] of windows.filter((_, i) => i % 10 === 0)) {
+  for (const [s, uid] of loud.filter((_, i) => i % 10 === 0)) {
     const spells = new Set(getPlayerState(s, uid).hand.filter(isSpell).map(c => c.id));
     const legal = everyAction(s, uid).filter(a => act(s, uid, a));
     expect(legal.filter(a => !harmless.includes(a.t) && !(a.t === 'playCard' && !spells.has(a.cardId)))).toEqual([]);

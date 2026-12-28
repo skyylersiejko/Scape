@@ -331,6 +331,10 @@ icon('crown', 'Premium.', () => outline(parse([
   '................', '................', '..y....y....y...', '..yy..yyy..yy...', '..yyy.yry.yyy...', '..yyyyyyyyyyy...',
   '..yyyyyyyyyyy...', '..yysyyryysyy...', '..yyyyyyyyyyy...', '..YYYYYYYYYYY...',
 ])));
+icon('ranks', 'The leaderboard.', () => {
+  const g = grid(); rect(g, 6, 2, 3, 11, 'y'); rect(g, 2, 6, 3, 7, 'e'); rect(g, 10, 8, 3, 5, 'O');
+  rect(g, 6, 2, 3, 1, 'u'); rect(g, 2, 6, 3, 1, 'w'); rect(g, 10, 8, 3, 1, 'u'); return outline(g);
+});
 icon('lock', 'For premium members.', () => outline(parse([
   '................', '.....eeeeee.....', '....ee....ee....', '....e......e....', '....e......e....', '..yyyyyyyyyyyy..',
   '..yuuyyyyyyyyY..', '..yuyyykkyyyyY..', '..yuyyykkyyyyY..', '..yyyyyykyyyyY..', '..yyyyyyyyyyyY..', '..YYYYYYYYYYYY..',

@@ -15,9 +15,9 @@
 // one. What the decline does when it lands is the reducer's (test/reducer); here:
 // which claims go out and when, and that the abandon claim ends the match.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { GameState } from '../../../src/types';
+import type { GameState, StackEntry } from '../../../src/types';
 import type { Uid } from '../../../src/game/actions/types';
-import { beginPriorityWindow } from '../../../src/game/engine';
+import { freshRound } from '../../../src/game/engine';
 import { computeDeadline, getPending, opponentOf } from '../../../src/game/pending';
 import { LIMITS, matchOutcome, type MatchHead } from '../../../src/net/contract';
 import { DEADLINE_MARGIN_MS } from '../../../src/match/online/times';
@@ -25,7 +25,8 @@ import { buildStartState } from '../../../src/match/online/replay';
 import { planAbandon } from '../../../src/match/online/abandon';
 import { planTurnDeadline } from '../../../src/match/online/deadlines';
 import { attachResilience } from '../../../src/match/online/resilience';
-import { ONLINE_CFG, P1, P2, combatState, patchPlayer } from '../../reducer/fixtures';
+import { playsOf } from '../../lib/stack';
+import { ONLINE_CFG, P1, P2, card, cid, combatState, patchPlayer } from '../../reducer/fixtures';
 import { A, AutoSession, B, FakeSession, MID, T0, headOf, play, quietLog, turnPlan } from './fixtures';
 
 /** How long after a submit the AutoSession stamps the move. */
@@ -50,12 +51,12 @@ const seatOf = (state: GameState, uid: Uid) => (state.player1 === uid ? 'p1State
 
 /**
  * `striker`'s final-blow window opened on `state`: the striker at 0 WP, holding
- * priority with a fresh pass window (plan E4), with `timeouts` consecutive
+ * priority, nobody having passed (plan E4), with `timeouts` consecutive
  * timeouts, and the deadline the reducer would compute at T0.
  */
 function openWindow(state: GameState, striker: Uid, timeouts = 0): GameState {
   const seat = seatOf(state, striker);
-  const w = beginPriorityWindow({
+  const w = freshRound({
     ...state,
     [seat]: { ...state[seat], willPower: 0 },
     finalBlow: { uid: striker, both: false },
@@ -68,12 +69,13 @@ function openWindow(state: GameState, striker: Uid, timeouts = 0): GameState {
 function withBlow(open: GameState, holder: Uid): GameState {
   const striker = open.finalBlow!.uid;
   const seat = seatOf(open, striker);
-  const ignite = { id: 'c900', defId: 'ignite', exhausted: false, counters: 0 };
-  const s = beginPriorityWindow({
+  const ignite = card('c900', 'ignite');
+  const blow: StackEntry = { id: 'c901', cardInstanceId: ignite.id, cardDefId: ignite.defId, playerId: striker, paid: 0, target: 'opponent' };
+  const s = freshRound({
     ...open,
     [seat]: { ...open[seat], limbo: [...open[seat].limbo, ignite] },
-    stack: [{ id: 'c901', cardInstanceId: ignite.id, cardDefId: 'ignite', playerId: striker, paid: 0, target: 'opponent' }],
-    stackHistoryPlays: [...open.stackHistoryPlays, { defId: 'ignite', playerId: striker }],
+    stack: [blow],
+    stackHistoryPlays: [...open.stackHistoryPlays, ...playsOf([blow])],
   }, holder);
   return { ...s, deadline: computeDeadline(s, { now: T0, online: true }) };
 }
@@ -152,21 +154,23 @@ describe("planTurnDeadline in a final-blow window, production LIMITS (pure)", ()
 
   it("coverage: a counted claim at afkLimit - 1 whose default opens the absent opponent's window is held too, though unheld the viewer would win before the abandon claim", () => {
     // ownClaimEndsMatch's one case where the AFK test's wider hold can favour the opponent.
-    // The viewer's merfolk (power 2) attacks unblocked, and the viewer owes the damage
-    // choice at afkLimit - 1. Its additive default brings the opponent from 2 WP to 0 while
-    // the opponent holds Ignites and landscapes, a lethal blow at the viewer's 2 WP, so the
-    // reducer opens the opponent's window and, under R4, does not forfeit. That part is the
-    // reducer's: the window is set by hand below, as everywhere in this file.
+    // The viewer's merfolk (power 2) attacks unblocked. After the viewer's pass before the
+    // damage the opponent uses its Nest of Swarm and passes, so the viewer's next pass, the
+    // default of a wait at afkLimit - 1, deals the damage. It brings the opponent from 2 WP to
+    // 0 while the opponent holds Ignites and landscapes, a lethal blow at the viewer's 2 WP, so
+    // the reducer opens the opponent's window and, under R4, does not forfeit. What follows is
+    // timed on a window set by hand, as everywhere in this file.
     const viewOf = (viewer: Uid, state: GameState, head: MatchHead, abandonPending: boolean) => planTurnDeadline({
       viewer, limits: LIMITS, phase: 'playing', result: null, state, head, abandonPending,
     })!;
     for (const viewer of [P1, P2]) {
       let s = combatState(viewer, 'pre-damage');
       const away = opponentOf(s, viewer);
-      s = patchPlayer(patchPlayer(s, viewer, { willPower: 2 }), away, { willPower: 2 });
+      s = patchPlayer(patchPlayer(s, viewer, { willPower: 2 }), away, { willPower: 2, ancient: card(cid(away, 'anc'), 'nest_of_swarm') });
       s = play({ ...s, cfg: ONLINE_CFG, timeouts: { [viewer]: LIMITS.afkLimit - 2 } }, viewer, { t: 'claimTimeout' }, T0 - 2_000);
+      s = play(s, away, { t: 'useAncient' }, T0 - 1_000);
       s = play(s, away, { t: 'passPriority' }, T0);
-      expect([getPending(s), s.timeouts?.[viewer]]).toEqual([{ kind: 'damageChoice', actors: [viewer] }, LIMITS.afkLimit - 1]);
+      expect([getPending(s), s.timeouts?.[viewer]]).toEqual([{ kind: 'predamage', actors: [viewer] }, LIMITS.afkLimit - 1]);
       const head = headOf(s, SEQ, T0, away);
       // The opponent leaves a second after its pass.
       const abandonAt = planAbandon({
@@ -174,14 +178,15 @@ describe("planTurnDeadline in a final-blow window, production LIMITS (pure)", ()
       }).view.claimAt!;
       expect(abandonAt).toBe(T0 + 1_000 + LIMITS.abandonMs + DEADLINE_MARGIN_MS);
       // The AFK test sees only the kind and the count: held.
-      expect(viewOf(viewer, s, head, true)).toMatchObject({ kind: 'damageChoice', mine: true, afkHeld: true, autoClaimAt: null });
+      expect(viewOf(viewer, s, head, true)).toMatchObject({ kind: 'predamage', mine: true, afkHeld: true, autoClaimAt: null });
       // Unheld, the claim would go out at the shown deadline and open the opponent's window;
       // the viewer's waiting claim on it, the decline that makes the viewer the winner, would
       // fall due turnMs later, before the abandon claim. Held, an opponent back in between
       // gets its window.
       const unheldAt = viewOf(viewer, s, head, false).autoClaimAt!;
       expect(unheldAt).toBe(T0 + LIMITS.turnShownMs);
-      const opened = openWindow({ ...s, pendingDamageChoice: undefined, timeouts: { [viewer]: LIMITS.afkLimit } }, away);
+      expect(play(s, viewer, { t: 'claimTimeout' }, unheldAt)).toMatchObject({ finalBlow: { uid: away }, timeouts: { [viewer]: LIMITS.afkLimit } });
+      const opened = openWindow({ ...s, timeouts: { [viewer]: LIMITS.afkLimit } }, away);
       const waiting = viewOf(viewer, opened, headOf(opened, SEQ + 1, unheldAt, viewer), true);
       expect(waiting).toMatchObject({
         pending: away, kind: 'finalBlow', mine: false, afkHeld: false,

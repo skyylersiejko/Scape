@@ -1,14 +1,18 @@
 // @vitest-environment happy-dom
 // Auto-pass as the player meets it (src/ui/match/AutoPassChip.ts): the switch and what this
-// device remembers, the explanation the first time, the notice after a pass, and the presses
-// that come just too late. When it passes at all is autopass.ts's business
-// (test/match/online/autopass.test.ts); the item in real browsers: test/e2e/autopass.
+// device remembers, the explanation the first time, the notice after a pass, the presses that
+// come just too late, and the board beside it, which has a button wherever no pass is made. When
+// it passes at all is autopass.ts's business (test/match/online/autopass.test.ts); the item in
+// real browsers: test/e2e/autopass.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { GameState } from '../../src/types';
 import { memoryStore, type KeyValueStore } from '../../src/net/store';
+import { GameScreen } from '../../src/screens/GameScreen';
 import * as chromeItems from '../../src/screens/match/chrome-items';
 import { AUTO_PASS_STORAGE_KEY, LATE_PRESS_MS, autoPassChip, mountAutoPass } from '../../src/ui/match/AutoPassChip';
 import { position } from '../legal/positions';
-import { AutoSession, T0, headOf } from '../match/resilience/fixtures';
+import { DESKTOP, FakeOnlineController, PHONE, windowSize } from '../match/local/fakes';
+import { AutoSession, FAIL, FakeSession, OK, T0, headOf } from '../match/resilience/fixtures';
 import { P2 } from '../reducer/fixtures';
 
 const LATENCY = 100;
@@ -20,6 +24,8 @@ const NOTICE = 'Passed automatically: no response';
 /** The opponent's Ignite on the stack; I have nothing, or an Ignite. */
 const nothing = position({ stack: [['opp', 'ignite']] }, P2);
 const answer = position({ stack: [['opp', 'ignite']], me: { hand: ['ignite'] } }, P2);
+/** Their play phase, with nothing on the stack: it goes by without a word (legal.ts isQuiet). */
+const quiet = position({}, P2);
 
 const $ = (selector: string) => document.querySelector<HTMLElement>(selector)!;
 const wait = (ms: number) => vi.advanceTimersByTimeAsync(ms);
@@ -142,7 +148,7 @@ describe('the explanation', () => {
     const { store, close } = mount();
     expect(shown()).toBe(true);
     expect($('#auto-pass-hint p').textContent)
-      .toBe('When you have no response, the game passes for you. Turn this off to always stop.');
+      .toBe('The game passes for you, and stops where it matters. Turn this off to stop at every step.');
     close();
     const again = mount({ store }); // left without reading it
     expect(shown()).toBe(true);
@@ -209,6 +215,22 @@ describe('the notice', () => {
   });
 });
 
+describe('a window with nothing new to see', () => {
+  it('goes by sooner, without a notice, and no press is caught', async () => {
+    const { session, sent } = mount({ state: quiet });
+    const said: string[] = [];
+    new MutationObserver(() => said.push($('#auto-pass-notice').textContent!)).observe($('#auto-pass-notice'), { childList: true });
+    await wait(150);
+    expect(sent()).toEqual([['passPriority', 7, 150]]);
+    expect(document.querySelectorAll('.auto-pass-shield')).toHaveLength(0);
+    await wait(LATENCY);
+    expect(session.landed.map((l) => l.t)).toEqual(['passPriority']);
+    await wait(3_000);
+    expect(said).toEqual([]);
+    expect(document.querySelectorAll('.auto-pass-shield')).toHaveLength(0);
+  });
+});
+
 describe('after a missed deadline', () => {
   const PAUSED_TITLE = 'You missed a deadline. Auto-pass starts again after your next move.';
   const PAUSED_NOTICE = 'Auto-pass paused: you missed a deadline';
@@ -220,7 +242,7 @@ describe('after a missed deadline', () => {
     return { text: button.textContent, pressed: button.getAttribute('aria-pressed'), name: button.getAttribute('aria-label'), title: button.title };
   };
   const PAUSED = { text: 'Auto-pass: paused', pressed: 'true', name: 'Auto-pass: paused', title: PAUSED_TITLE };
-  const ON = { text: 'Auto-pass: on', pressed: 'true', name: 'Auto-pass', title: 'The game passes for you when you have no response. Click to always stop.' };
+  const ON = { text: 'Auto-pass: on', pressed: 'true', name: 'Auto-pass', title: 'The game passes for you when you have no response, and in steps where players rarely act. Click to stop at every step.' };
 
   /** Every text the notice has had since the item came up, in order. */
   function notices(): string[] {
@@ -280,7 +302,7 @@ describe('after a missed deadline', () => {
     $('#btn-auto-pass').click();
     expect(chip()).toEqual({
       text: 'Auto-pass: off', pressed: 'false', name: 'Auto-pass',
-      title: 'The game always waits for you. Click to let it pass when you have no response.',
+      title: 'The game always waits for you. Click to let it pass when you have no response, and in steps where players rarely act.',
     });
     $('#btn-auto-pass').click();
     expect(chip()).toEqual(PAUSED);
@@ -340,6 +362,14 @@ describe('a press that comes just too late', () => {
     expect(shields()).toEqual([]);
   });
 
+  it.each([['the wide board', 'foot-right'], ['a phone\'s board', 'next-step']])('%s: whatever else stands where Pass Priority does is covered as well', async (_board, place) => {
+    const { shields } = board();
+    document.body.insertAdjacentHTML('beforeend', `<div class="${place}"><button id="btn-next-phase">Next Phase</button></div>`);
+    mount();
+    await wait(SENT);
+    expect(shields()).toHaveLength(2);
+  });
+
   it('is the player\'s own again at once when the pass was not taken', async () => {
     const { space, shields } = board();
     const { session } = mount();
@@ -385,6 +415,150 @@ describe('a press that comes just too late', () => {
     await wait(SENT);
     const enter = new KeyboardEvent('keydown', { code: 'Enter', bubbles: true, cancelable: true });
     expect(document.body.dispatchEvent(enter)).toBe(true);
+  });
+});
+
+describe('beside the board, which shows a window that goes by as one that is not mine: no button, no countdown', () => {
+  /** The opponent's draw step, in which I have nothing to do, and `left` ms to answer it. */
+  const goingBy = (left = 30_000): GameState =>
+    position({ at: 'draw', over: { deadline: { actors: [P2], kind: 'respond', at: Date.now() + left } } }, P2);
+
+  /** The board and the item beside it in one match, as OnlineMatchScreen has them. The test answers the automatic pass. */
+  function match(state = goingBy()) {
+    const ctl = new FakeOnlineController(state, P2);
+    const screen = new GameScreen(() => {}, { controller: ctl, opponentName: 'Bo' });
+    const session = new FakeSession(P2);
+    session.tip(state, 7, headOf(state, 7, Date.now()));
+    const item = mountAutoPass(session);
+    item.update!();
+    document.body.append(screen.getElement(), item.el!);
+    open.push(() => {
+      item.dispose();
+      screen.destroy();
+    });
+    return {
+      session,
+      /** What I did by hand. */
+      acts: ctl.acts,
+      /** The match goes on: both show `now`. */
+      goesOn(now: GameState): void {
+        session.tip(now, session.seq() + 2, headOf(now, session.seq() + 2, Date.now()));
+        ctl.snapshot(now);
+        item.update!();
+      },
+    };
+  }
+  const board = () => ({
+    button: $('#btn-pass-priority') !== null, countdown: !$('#priority-timer').hidden, whose: $('.game-screen').dataset.priority,
+  });
+  const NOT_MINE = { button: false, countdown: false, whose: 'them' };
+  const MINE = { button: true, countdown: true, whose: 'you' };
+  const space = () => document.body.dispatchEvent(new KeyboardEvent('keydown', { code: 'Space', bubbles: true, cancelable: true }));
+  const PASS = { t: 'passPriority' };
+  beforeEach(() => windowSize(DESKTOP));
+
+  it.each([['the wide board', DESKTOP], ["a phone's board", PHONE]])('%s: the pass comes in time, and the button never does', async (_board, size) => {
+    windowSize(size);
+    const { session, goesOn } = match();
+    expect(board()).toEqual(NOT_MINE);
+    await wait(1_400); // a slow connection: the pass went out at 150
+    expect(board()).toEqual(NOT_MINE);
+    const mine = position({ turn: 'me', at: 'draw', over: { deadline: { actors: [P2], kind: 'respond', at: Date.now() + 30_000 } } }, P2);
+    session.calls[0].reply.resolve(OK(8, mine));
+    goesOn(mine); // my own draw step, which goes by as well, with a time of its own
+    await wait(1_400);
+    expect(board()).toEqual(NOT_MINE);
+    expect(session.calls.map((c) => c.action)).toEqual([PASS, PASS]);
+  });
+
+  it.each([
+    ['refused', 'the wide board', DESKTOP], ['refused', "a phone's board", PHONE], ['error', 'the wide board', DESKTOP],
+  ] as const)('the pass was not taken (%s), so the window is mine to pass, on %s: its button, its countdown and Space', async (code, _board, size) => {
+    windowSize(size);
+    const { session, acts } = match();
+    await wait(150);
+    session.calls[0].reply.resolve(FAIL(code));
+    await wait(2_000);
+    expect(session.calls).toHaveLength(1);
+    expect(board()).toEqual(MINE);
+    space();
+    expect(acts).toEqual([PASS]);
+    $('#btn-pass-priority').click();
+    expect(acts).toEqual([PASS, PASS]);
+  });
+
+  it('no pass goes out at all, for the connection is gone: the same', async () => {
+    const { session, acts } = match();
+    session.setConnected(false);
+    await wait(2_000);
+    expect(session.calls).toEqual([]);
+    expect(board()).toEqual(MINE);
+    space();
+    expect(acts).toEqual([PASS]);
+  });
+
+  it.each([[1_000, 500], [100, 50]])('with %i ms left to answer, the button is there while half of them are', async (left, half) => {
+    const { session } = match(goingBy(left));
+    session.setConnected(false);
+    expect(board()).toEqual(NOT_MINE);
+    await wait(half);
+    expect(board()).toEqual(MINE);
+  });
+
+  it('a window that became mine stays mine until the match goes on; the next one goes by again', async () => {
+    const { session, goesOn } = match();
+    await wait(150);
+    session.calls[0].reply.resolve(FAIL('refused'));
+    await wait(2_000);
+    expect(board()).toEqual(MINE);
+    window.dispatchEvent(new Event('resize'));
+    await wait(5_000);
+    expect(board()).toEqual(MINE);
+    goesOn(goingBy());
+    expect(board()).toEqual(NOT_MINE);
+    await wait(150);
+    expect(session.calls.map((c) => [c.action.t, c.opts?.ifSeq])).toEqual([['passPriority', 7], ['passPriority', 9]]);
+  });
+
+  it('switched on in another tab, it passes in this one too, and the switch says so', async () => {
+    localStorage.setItem(AUTO_PASS_STORAGE_KEY, '{"on":false,"explained":true}');
+    const { session, goesOn } = match();
+    expect([board(), $('#btn-auto-pass').textContent]).toEqual([MINE, 'Auto-pass: off']);
+    localStorage.setItem(AUTO_PASS_STORAGE_KEY, '{"on":true,"explained":true}');
+    goesOn(goingBy());
+    expect([board(), $('#btn-auto-pass').textContent]).toEqual([NOT_MINE, 'Auto-pass: on']);
+    await wait(150);
+    expect(session.calls.map((c) => [c.action, c.opts?.ifSeq])).toEqual([[PASS, 9]]);
+  });
+
+  it('switched on in another tab while this one still says off: a press on the switch turns round what it says', () => {
+    localStorage.setItem(AUTO_PASS_STORAGE_KEY, '{"on":false,"explained":true}');
+    match();
+    localStorage.setItem(AUTO_PASS_STORAGE_KEY, '{"on":true,"explained":true}');
+    $('#btn-auto-pass').click();
+    expect($('#btn-auto-pass').textContent).toBe('Auto-pass: on');
+  });
+
+  it('switched off where the device keeps nothing, it holds all the same: the windows are mine', async () => {
+    const full = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new Error('the quota has been exceeded');
+    });
+    const { session, goesOn } = match();
+    $('#btn-auto-pass').click();
+    expect($('#btn-auto-pass').textContent).toBe('Auto-pass: off');
+    await wait(2_000);
+    expect(board()).toEqual(MINE);
+    goesOn(goingBy());
+    expect([board(), $('#btn-auto-pass').textContent]).toEqual([MINE, 'Auto-pass: off']);
+    await wait(5_000);
+    expect(session.calls).toEqual([]);
+    // Kept again, what is stored counts.
+    full.mockRestore();
+    $('#btn-auto-pass').click();
+    expect(localStorage.getItem(AUTO_PASS_STORAGE_KEY)).toBe('{"on":true,"explained":true}');
+    localStorage.clear();
+    goesOn(goingBy());
+    expect($('#btn-auto-pass').textContent).toBe('Auto-pass: on');
   });
 });
 

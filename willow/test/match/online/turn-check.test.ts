@@ -70,9 +70,14 @@ describe('replay: honest logs pass the turn check', () => {
     const x = toActOf(m.state) as Uid;
     const y = other(m.state, x);
     m.write(y, { t: 'claimTimeout' }, undefined, TURN); // entry 1: measured from the later pick
+    expect(toActOf(m.state)).toBe(y); // the default is x's pass
+    honestStep(m);
     expect(toActOf(m.state)).toBe(x);
     m.write(y, { t: 'claimTimeout' }, undefined, TURN + 5_000);
+    honestStep(m);
+    expect(m.state.timeouts?.[x]).toBe(2);
     honestStep(m); // x is back: a third timeout in a row would lose
+    expect(m.state.timeouts?.[x]).toBe(0);
     m.write(toActOf(m.state) as Uid, { t: 'claimTimeout' }, undefined, 1); // the pending player's own default, at any time
     honestStep(m);
     honestStep(m);
@@ -102,9 +107,9 @@ describe('replay: honest logs pass the turn check', () => {
 
   it('every entry of a long honest game', () => {
     const m = new Match(SEED);
-    for (let i = 0; i < 60; i++) honestStep(m);
+    for (let i = 0; i < 100; i++) honestStep(m);
     expect(m.heads.every((h, n) => n === 0 || h.toAct === toActOf(m.states[n]))).toBe(true);
-    expect(replayOf(m)).toMatchObject({ ok: true, seq: 60 });
+    expect(replayOf(m)).toMatchObject({ ok: true, seq: 100 });
   });
 });
 
@@ -170,6 +175,7 @@ describe('engine review: a false intermediate toAct (verify-determinism-1)', () 
   const MID = '-Nabcdefghijklmnopqr';
   const start = baseState({ seq: 2 });
   const ignite = { t: 'playCard', cardId: cid(P1, 'ign1'), target: 'opponent' };
+  const pass = { t: 'passPriority' };
   const startAt = RT0 - 1;
 
   /** Entries as clients write them (prepareMove); `forged` ones as a modified client, past the reducer. */
@@ -195,38 +201,39 @@ describe('engine review: a false intermediate toAct (verify-determinism-1)', () 
     return { log, states };
   }
 
-  it('after P1\'s Ignite only P2 may act, and prepareMove refuses P1\'s ritualAdd', () => {
-    const r1 = applyAction(start, P1, ignite, { now: RT0, online: true });
-    if (!r1.ok) throw new Error(r1.reason);
-    expect(getPending(r1.state)).toEqual({ kind: 'stack', actors: [P2] });
-    expect(prepareMove(r1.state, P1, { t: 'ritualAdd', cardId: cid(P1, 'l1') }, { mid: MID, seq: 2, now: RT0 + 1 }))
+  it('after P1\'s Ignite P1 still holds priority, and after its pass only P2 may act: prepareMove refuses P1\'s ritualAdd', () => {
+    const { states } = build([[P1, ignite, RT0], [P1, pass, RT0 + 1]]);
+    expect(states.slice(1).map(getPending)).toEqual([{ kind: 'stack', actors: [P1] }, { kind: 'stack', actors: [P2] }]);
+    expect(prepareMove(states[2], P1, { t: 'ritualAdd', cardId: cid(P1, 'l1') }, { mid: MID, seq: 3, now: RT0 + 2 }))
       .toEqual({ ok: false, reason: 'it is not your turn' });
   });
 
-  it('a modified client\'s two landscapes for a card in P2\'s window are found at move 2', () => {
+  it('a modified client\'s two landscapes for a card in P2\'s window are found at move 3', () => {
     const cheat = build([
       [P1, ignite, RT0],
-      [P1, { t: 'ritualAdd', cardId: cid(P1, 'l1') }, RT0 + 200, 'forged'],
-      [P1, { t: 'ritualAdd', cardId: cid(P1, 'l2') }, RT0 + 400, 'forged'],
-      [P1, { t: 'ritualDraw' }, RT0 + 600, 'forged'],
+      [P1, pass, RT0 + 200],
+      [P1, { t: 'ritualAdd', cardId: cid(P1, 'l1') }, RT0 + 400, 'forged'],
+      [P1, { t: 'ritualAdd', cardId: cid(P1, 'l2') }, RT0 + 600, 'forged'],
+      [P1, { t: 'ritualDraw' }, RT0 + 800, 'forged'],
     ]);
-    expect(cheat.states[4].log.some(l => l.includes('TWO FOR A CARD'))).toBe(true);
+    expect(cheat.states[5].log.some(l => l.includes('TWO FOR A CARD'))).toBe(true);
     // The rejoining peer sees only the tip head, which tells the truth.
-    const head = { seq: 4, by: P1, at: RT0 + 600, toAct: toActOf(cheat.states[4]), h: stateDigest(cheat.states[4]), na: 4, nb: 0, ws: RT0 };
+    const head = { seq: 5, by: P1, at: RT0 + 800, toAct: toActOf(cheat.states[5]), h: stateDigest(cheat.states[5]), na: 5, nb: 0, ws: RT0 + 200 };
     const r = replay(start, cheat.log, { startAt, head });
-    expect(r).toMatchObject({ ok: false, seq: 1, finding: { seq: 2, why: 'toAct' } });
+    expect(r).toMatchObject({ ok: false, seq: 2, finding: { seq: 3, why: 'toAct' } });
   });
 
-  it('P1\'s claimTimeout 30 s after its own Ignite is found: the rules need turnMs (45 s) from the waiting player', () => {
-    const t = build([[P1, ignite, RT0], [P1, { t: 'claimTimeout' }, RT0 + 30_000]]);
-    expect(t.states[2].timeouts?.[P2]).toBe(1); // the reducer took it: the engine deadline had passed
-    expect(replay(start, t.log, { startAt }).finding).toMatchObject({ seq: 2, why: 'toAct' });
+  it('P1\'s claimTimeout 30 s after its pass over its own Ignite is found: the rules need turnMs (45 s) from the waiting player', () => {
+    const t = build([[P1, ignite, RT0], [P1, pass, RT0 + 1_000], [P1, { t: 'claimTimeout' }, RT0 + 1_000 + 30_000]]);
+    expect(t.states[3].timeouts?.[P2]).toBe(1); // the reducer took it: the engine deadline had passed
+    expect(replay(start, t.log, { startAt }).finding).toMatchObject({ seq: 3, why: 'toAct' });
   });
 
   it('the same claim at turnMs replays clean', () => {
-    const honest = build([[P1, ignite, RT0], [P1, { t: 'claimTimeout' }, RT0 + LIMITS.turnMs]]);
+    const honest = build([[P1, ignite, RT0], [P1, pass, RT0 + 1_000], [P1, { t: 'claimTimeout' }, RT0 + 1_000 + LIMITS.turnMs]]);
+    expect(honest.states[3].timeouts?.[P2]).toBe(1);
     const r = replay(start, honest.log, { startAt });
-    expect(r).toMatchObject({ ok: true, seq: 2, finding: null });
+    expect(r).toMatchObject({ ok: true, seq: 3, finding: null });
   });
 });
 
@@ -263,7 +270,7 @@ describe('engine review: out-of-turn actions under a lying head.toAct (verify-au
     const sc = reachScenario();
     handOverLying(sc);
     const s = sc.m.state;
-    expect(getPending(s)).toEqual({ kind: 'main', actors: [sc.H] });
+    expect(getPending(s)).toEqual({ kind: 'respond', actors: [sc.H] });
     const ctx = { now: sc.m.now + 1_000, online: true };
     const tries: unknown[] = [
       { t: 'ritualAdd', cardId: sc.lands[0] },

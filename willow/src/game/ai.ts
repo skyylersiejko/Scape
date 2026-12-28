@@ -12,9 +12,9 @@
 import type { CardInstance, GameState, PlayerGameState, StackEntry } from '../types';
 import type { ActionType, GameAction } from './actions/types';
 import { ANCIENTS, CARD_DEFS } from './constants';
-import { getOpponentState, getPlayerState } from './engine';
+import { attackersInPlay, getOpponentState, getPlayerState } from './engine';
 import { cheapestBlows, finalBlowPlan, stackDamageTo, type FinalBlowPlan } from './finalBlow';
-import { attempt, enumerateActions, projectWindow, type LegalCtx } from './legal';
+import { attempt, enumerateActions, isQuiet, projectWindow, type LegalCtx } from './legal';
 import { gistOf, movesOfGist } from './lineage/gist';
 import { decisionKind, situationOf, type DecisionKind } from './lineage/situation';
 import { lessonFor, type Lineage } from './lineage/store';
@@ -164,8 +164,7 @@ function plans(state: GameState, uid: string): Plan[] {
  */
 function blocks(state: GameState, uid: string): GameAction[] {
   const free = new Set(getPlayerState(state, uid).battlefield);
-  const { attackers, battlefield } = getOpponentState(state, uid);
-  return attackers.flatMap(id => battlefield.filter(c => c.id === id)).sort((a, b) => powerOf(b) - powerOf(a)).flatMap((attacker): GameAction[] => {
+  return attackersInPlay(state).sort((a, b) => powerOf(b) - powerOf(a)).flatMap((attacker): GameAction[] => {
     const score = (c: CardInstance) => powerOf(attacker) / 2 + (powerOf(c) >= toughnessLeft(attacker) ? 3 : 0)
       + (toughnessLeft(c) > powerOf(attacker) ? 2 : -(CARD_DEFS[c.defId].cost ?? 0));
     const [blocker] = [...free].filter(c => canBlock(c, attacker)).sort((a, b) => score(b) - score(a));
@@ -178,9 +177,17 @@ function blocks(state: GameState, uid: string): GameAction[] {
 /** Where the open window leads when nobody does anything more, but for her own blocks. */
 function settled(state: GameState, uid: string): GameState {
   const wait = getPending(state);
+  if (wait?.kind === 'damageChoice') return dealt(state, uid, wait.actors[0]);
   const next = wait?.kind === 'blocks' && wait.actors[0] === uid
-    ? made(state, uid, [...blocks(state, uid), { t: 'finishBlocks' }]) : projectWindow(state, CTX, 8);
+    ? made(state, uid, [...blocks(state, uid), { t: 'finishBlocks' }]) : projectWindow(state, CTX);
   return next === null || next === state ? state : settled(next, uid);
+}
+
+/** The same from the attacker's choice of how the damage counts: they take the way that leaves the defender less WP. */
+function dealt(state: GameState, uid: string, attacker: string): GameState {
+  const wpLeft = (s: GameState) => getOpponentState(s, attacker).willPower;
+  const ends = legal(state, attacker, ['chooseDamageMode']).map(({ after }) => settled(after, uid));
+  return ends.reduce((worst, end) => (wpLeft(end) < wpLeft(worst) ? end : worst), ends[0] ?? state);
 }
 
 /** How good a position is for her once the open window is over. She has seen her own hand, and the player's while the Cavern shows it. */
@@ -201,16 +208,36 @@ function best(state: GameState, uid: string, from: readonly Plan[], enough = -In
   return choice;
 }
 
+/**
+ * Of what she could do over a card of her own that nobody has answered yet: only what would bring her less once that
+ * card has resolved, such as a second Ignite, which adds to the first. The rest waits until then, and she passes.
+ */
+function overHerOwn(state: GameState, uid: string, from: readonly Plan[]): readonly Plan[] {
+  const top = state.stack.at(-1);
+  if (top?.playerId !== uid || state.stackHistoryPlays.at(-1)?.id !== top.id) return from;
+  const value = valueFor(state, uid);
+  const resolved: GameState = { ...projectWindow(state, CTX), priorityPlayer: uid };
+  return from.filter(({ moves, after }) => {
+    const later = made(resolved, uid, moves);
+    return later === null || value(after) > value(later);
+  });
+}
+
 /** Her combat: everything attacks that can, unless nothing deals damage this turn. */
 function attack(state: GameState, uid: string): GameAction[] {
-  if (state.combatStep !== 'attackers') return state.combatStep === 'none' ? [ADVANCE, ADVANCE] : [ADVANCE];
   const cardIds = damagePrevented(state) ? [] : getPlayerState(state, uid).battlefield.filter(canAttack).map(c => c.id);
   return cardIds.length > 0 ? [{ t: 'declareAttackers', cardIds, on: true }, ADVANCE] : [ADVANCE];
 }
 
 /** Whether her turn would end the game against her now: she has no landscape in play. */
 const turnLoses = (state: GameState, uid: string): boolean =>
-  landless(getPlayerState(state, uid)) && made(state, uid, [{ t: 'endTurn' }])?.winner === opponentOf(state, uid);
+  landless(getPlayerState(state, uid)) && turnsEnd(state, uid)?.winner === opponentOf(state, uid);
+
+/** Where the end of her turn leads when the player does nothing in it. */
+const turnsEnd = (state: GameState, uid: string): GameState | null => {
+  const ending = made(state, uid, [{ t: 'endTurn' }]);
+  return ending && projectWindow(ending, CTX);
+};
 
 /**
  * How she looks for a landscape in such a turn, before her beings attack: a plan of hers that brings one or wins (a Grow
@@ -248,7 +275,7 @@ function baseline(state: GameState, uid: string): readonly GameAction[] {
   const me = getPlayerState(state, uid);
   switch (kind) {
     case 'pregame': return [{ t: 'selectAncient', defId: ANCIENTS[Math.floor(Math.random() * ANCIENTS.length)] }];
-    case 'early': return state.phase === 'replenish' ? [ADVANCE, ADVANCE] : [ADVANCE];
+    case 'early': return [ADVANCE];
     case 'discard': case 'recycle': return best(state, uid, legal(state, uid, [kind]));
     case 'damageChoice': return best(state, uid, legal(state, uid, ['chooseDamageMode']));
   }
@@ -268,7 +295,8 @@ function baseline(state: GameState, uid: string): readonly GameAction[] {
     const search = seekLandscape(state, uid);
     if (search.length > 0) return search;
   }
-  const plan = best(state, uid, plans(state, uid), ENOUGH);
+  // Like a player with auto-pass she lets go by what she can as well do in the next window that counts (legal.ts isQuiet), but never a win.
+  const plan = best(state, uid, overHerOwn(state, uid, plans(state, uid)), isQuiet(state, uid) ? WON / 2 : ENOUGH);
   if (plan.length > 0) return plan;
   return kind === 'main' ? [ADVANCE] : kind === 'blocks' ? [...blocks(state, uid), { t: 'finishBlocks' }] : [PASS];
 }

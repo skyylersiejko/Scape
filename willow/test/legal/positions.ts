@@ -3,11 +3,12 @@
 //
 // Cards are named by their definition: 'landscape', 'wasp'. A '*' marks a tapped one
 // ('wasp*'), and '#2' is the second card of that name ('wasp#2', tapped or not).
-import type { CardInstance, GameState, PlayerGameState, StackEntry } from '../../src/types';
+import type { CardInstance, CombatStep, GamePhase, GameState, PlayerGameState, StackEntry } from '../../src/types';
 import type { Uid } from '../../src/game/actions/types';
 import { CARD_DEFS } from '../../src/game/constants';
 import { getPlayerState } from '../../src/game/engine';
 import type { LegalCtx } from '../../src/game/legal';
+import { playsOf } from '../lib/stack';
 import { P1, P2, T0, card, deepFreeze, other, patchPlayer, turnState } from '../reducer/fixtures';
 
 /** Both seats, for describe.each: every test is about `me`, who is player 1 and then player 2. */
@@ -16,6 +17,11 @@ export const ONLINE: LegalCtx = { now: T0, online: true };
 export const LOCAL: LegalCtx = { now: T0, online: false };
 
 export type Who = 'me' | 'opp';
+
+type Phase = Exclude<GamePhase, 'combat'>;
+type Step = Exclude<CombatStep, 'none'>;
+const PHASES: readonly string[] = ['replenish', 'draw', 'play1', 'play2', 'end'] satisfies Phase[];
+const isPhase = (at: Phase | Step): at is Phase => PHASES.includes(at);
 
 /** One player's cards. Everything left out is empty, so a test names all that matters in it. */
 export interface Side {
@@ -40,7 +46,7 @@ export interface Spec {
   /** Default 'opp': most windows open on the opponent's turn. */
   turn?: Who;
   /** A phase, or a combat step. Default 'play1'. */
-  at?: 'replenish' | 'draw' | 'play1' | 'play2' | 'end' | 'attackers' | 'blocks' | 'pre-damage';
+  at?: Phase | Step;
   /** Who holds priority. Default 'me'. */
   holder?: Who;
   /**
@@ -70,8 +76,7 @@ export function position(spec: Spec, me: Uid): GameState {
   const uidOf = (who: Who): Uid => (who === 'me' ? me : other(me));
   const turn = uidOf(spec.turn ?? 'opp');
   const at = spec.at ?? 'play1';
-  const inCombat = at === 'attackers' || at === 'blocks' || at === 'pre-damage';
-  let s = turnState(turn, uidOf(spec.holder ?? 'me'), inCombat ? { phase: 'combat', combatStep: at } : { phase: at });
+  let s = turnState(turn, uidOf(spec.holder ?? 'me'), isPhase(at) ? { phase: at } : { phase: 'combat', combatStep: at });
 
   for (const who of ['me', 'opp'] as const) {
     const uid = uidOf(who);
@@ -116,9 +121,8 @@ export function position(spec: Spec, me: Uid): GameState {
   return deepFreeze({
     ...s,
     stack,
-    stackHistoryPlays: stack.map(e => ({ defId: e.cardDefId, playerId: e.playerId })),
+    stackHistoryPlays: playsOf(stack),
     ...(stack.length > 4 ? { stackWarPlayer: stack[stack.length - 1].playerId } : {}),
-    ...(stack.length > 0 ? { stackPassPriority: { stackOrder: Object.fromEntries(stack.map((e, i) => [e.id, i + 1])), passOrder: {} } } : {}),
     ...(ritualUser ? { pendingRitualTarget: { ritualName, uid: uidOf(ritualUser) } } : {}),
     ...(spec.discard ? { pendingDiscard: { uid: uidOf(spec.discard), n: 1 } } : {}),
     ...(spec.recycle ? { pendingRecycle: { uid: uidOf(spec.recycle) } } : {}),

@@ -17,9 +17,10 @@ import { A, AutoSession, B, MID, T0, headOf, play, quietLog } from './fixtures';
 /**
  * The first player's match under production LIMITS after `own` of their own
  * claimed timeouts, 30 s apart and long ago, in play1 and play2 (one strike
- * each). Returns the session (the first player's), caught up at that head.
+ * each). The opponent passed right after each, so the match waits for the first
+ * player again. Returns their session, caught up at that head, which is at `seq`.
  */
-function resumed(own: number): { session: AutoSession; state: GameState; viewer: Uid; opponent: Uid } {
+function resumed(own: number): { session: AutoSession; state: GameState; seq: number; viewer: Uid } {
   const s = buildStartState({
     mid: MID,
     meta: { a: A, b: B, at: T0 - 600_000 },
@@ -29,16 +30,20 @@ function resumed(own: number): { session: AutoSession; state: GameState; viewer:
   });
   if (!s.ok) throw new Error(s.reason);
   const viewer = s.toAct;
+  const opponent = viewer === A ? B : A;
   let state = s.state;
   let at = T0 - 400_000;
   for (let i = 0; i < own; i++) {
     state = play(state, viewer, { t: 'claimTimeout' }, at);
+    state = play(state, opponent, { t: 'passPriority' }, at);
     at += 30_000;
   }
+  const seq = 2 * own;
   const session = new AutoSession(viewer, 100);
   session.limits = LIMITS;
-  session.tip(state, own, headOf(state, own, at - 30_000, viewer));
-  return { session, state, viewer, opponent: viewer === A ? B : A };
+  session.tip(state, seq, headOf(state, seq, at - 30_000, opponent));
+  expect([state.timeouts?.[viewer], session.head()!.toAct]).toEqual([own, viewer]);
+  return { session, state, seq, viewer };
 }
 
 const order = (session: AutoSession) => session.calls.map((c) => [c.action.t, c.opts?.ifSeq]);
@@ -53,22 +58,22 @@ describe('both claims overdue on a resume or a reconnect: claimAbandon goes firs
   });
 
   it("a resume at the viewer's AFK-ending step, the opponent long gone: the strike is not sent, and claimAbandon wins", async () => {
-    const { session, state, viewer } = resumed(2);
+    const { session, state, seq, viewer } = resumed(2);
     expect(state.timeouts?.[viewer]).toBe(LIMITS.afkLimit - 1);
     session.setPresence({ on: false, at: T0 - 200_000 });
     const r = attach(session);
     await vi.advanceTimersByTimeAsync(2_000);
-    expect(order(session)).toEqual([['claimAbandon', 2]]);
+    expect(order(session)).toEqual([['claimAbandon', seq]]);
     expect(session.result()?.claim).toMatchObject({ w: viewer, why: 'abandon', by: viewer });
     r.dispose();
   });
 
   it('a resume with a strike that does not end the match: claimAbandon is queued ahead of it, wins, and the strike writes nothing', async () => {
-    const { session, state, viewer } = resumed(1);
+    const { session, state, seq, viewer } = resumed(1);
     expect(state.timeouts?.[viewer]).toBe(1);
     session.setPresence({ on: false, at: T0 - 200_000 });
     const r = attach(session);
-    expect(order(session)).toEqual([['claimAbandon', 1], ['claimTimeout', 1]]);
+    expect(order(session)).toEqual([['claimAbandon', seq], ['claimTimeout', seq]]);
     await vi.advanceTimersByTimeAsync(2_000);
     expect(session.result()?.claim).toMatchObject({ w: viewer, why: 'abandon', by: viewer });
     expect(session.landed.map((l) => l.t)).toEqual(['claimAbandon']);
@@ -77,10 +82,10 @@ describe('both claims overdue on a resume or a reconnect: claimAbandon goes firs
   });
 
   it('a reconnect with both claims overdue: claimAbandon is queued ahead of the strike', async () => {
-    const { session, state, viewer } = resumed(1);
+    const { session, state, seq, viewer } = resumed(1);
     // A fresh wait: the strike falls due at T0 + turnShownMs.
     const fresh = { ...state, deadline: computeDeadline({ ...state, deadline: null }, { now: T0, online: true }) };
-    session.tip(fresh, 1, headOf(fresh, 1, T0, viewer));
+    session.tip(fresh, seq, headOf(fresh, seq, T0));
     session.setPresence({ on: true, at: T0 - 1_000 });
     const r = attach(session);
     session.setConnected(false);
@@ -89,7 +94,7 @@ describe('both claims overdue on a resume or a reconnect: claimAbandon goes firs
     await vi.advanceTimersByTimeAsync(LIMITS.abandonMs + 5_000);
     expect(session.calls).toEqual([]);
     session.setConnected(true);
-    expect(order(session)).toEqual([['claimAbandon', 1], ['claimTimeout', 1]]);
+    expect(order(session)).toEqual([['claimAbandon', seq], ['claimTimeout', seq]]);
     await vi.advanceTimersByTimeAsync(1_000);
     expect(session.result()?.claim).toMatchObject({ w: viewer, why: 'abandon', by: viewer });
     expect(session.landed.map((l) => l.t)).toEqual(['claimAbandon']);

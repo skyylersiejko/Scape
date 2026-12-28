@@ -9,6 +9,7 @@ import type { CardInstance, GameState } from '../../src/types';
 import type { Uid } from '../../src/game/actions/types';
 import { createInitialGameState, getPlayerState } from '../../src/game/engine';
 import { applyAction } from '../../src/game/reducer';
+import { writeAutoPass } from '../../src/match/autoPassSetting';
 import { GameScreen } from '../../src/screens/GameScreen';
 import { FakeOnlineController, SEED, T, mount, withPlayer } from '../match/local/fakes';
 
@@ -128,27 +129,38 @@ describe('the attack zone', () => {
   });
 
   it('the zone stays through the blocks until damage; then the attackers are back in the row, tapped', async () => {
+    // Without auto-pass every window of the fight waits for Ann's press.
+    writeAutoPass({ on: false, explained: true });
     const { ctl, el } = open(attackersStep(ANN, ['merfolk', 'wasp', 'insect'], ['pondus']));
+    const stillThere = (step: string) => {
+      expect(ctl.state.combatStep).toBe(step);
+      expect(shown(el, '#attack-zone')).toEqual(['merfolk turned', 'wasp']);
+      expect(shown(el, '#my-being-zone')).toEqual(['(place)', '(place)', 'insect']);
+    };
+    const bothPass = async () => {
+      await press(el, '#btn-pass-priority');
+      ctl.arrive(BO, { t: 'passPriority' });
+    };
     await click(el, '#my-being-zone', 'merfolk');
     await click(el, '#my-being-zone', 'wasp');
     await press(el, '#btn-done-attackers');
-    expect(ctl.state.combatStep).toBe('blocks');
-    expect(shown(el, '#attack-zone')).toEqual(['merfolk turned', 'wasp']);
+    stillThere('attacked');
 
     // Declared: a click there changes nothing any more.
     const sent = ctl.acts.length;
     await click(el, '#attack-zone', 'merfolk');
     expect(ctl.acts).toHaveLength(sent);
 
+    await bothPass();
+    stillThere('blocks');
     ctl.arrive(BO, { t: 'finishBlocks' });
-    expect(ctl.state.combatStep).toBe('pre-damage');
-    expect(shown(el, '#attack-zone')).toEqual(['merfolk turned', 'wasp']);
-    expect(shown(el, '#my-being-zone')).toEqual(['(place)', '(place)', 'insect']);
-
-    await press(el, '#btn-pass-priority');
-    ctl.arrive(BO, { t: 'passPriority' });
+    stillThere('pre-damage');
+    // How it counts is chosen first; it is dealt once both have passed after that.
     await press(el, '#btn-damage-additive');
-    expect(ctl.state.phase).toBe('play2');
+    stillThere('pre-damage');
+
+    await bothPass();
+    expect(ctl.state.combatStep).toBe('after');
     expect(shown(el, '#attack-zone')).toBeNull();
     expect(shown(el, '#my-being-zone')).toEqual(['merfolk tapped', 'wasp', 'insect']);
   });
@@ -171,6 +183,9 @@ describe('the attack zone', () => {
     expect(shown(el, '#attack-zone')).toBeNull();
 
     ctl.arrive(BO, { t: 'advancePhase' });
+    ctl.arrive(BO, { t: 'passPriority' });
+    await press(el, '#btn-pass-priority'); // the blockers are chosen once both have passed
+    expect(ctl.state.combatStep).toBe('blocks');
     await click(el, '#my-being-zone', 'pondus');
     await click(el, '#opp-being-zone', 'merfolk');
     expect(getPlayerState(ctl.state, ANN).blockers).toEqual({ [id(ANN, 'pondus')]: id(BO, 'merfolk') });

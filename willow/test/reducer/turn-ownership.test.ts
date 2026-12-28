@@ -46,6 +46,8 @@ const ANY_TIME: Array<[string, unknown]> = [
 const P2_PENDING: Array<[string, GameState]> = [
   ["P2's main phase", turnState(P2)],
   ["P2's replenish step", turnState(P2, P2, { phase: 'replenish' })],
+  ["P2's draw step", turnState(P2, P2, { phase: 'draw' })],
+  ["P2's own attack, once it is declared", combatState(P2, 'attacked')],
   ['P2 responding on P1\'s turn', turnState(P1, P2)],
   ['P2 answering P1\'s spell', withStack(turnState(P1), P1, P2)],
   ['P2 blocking while P1 holds priority', combatState(P1, 'blocks', P1)],
@@ -154,7 +156,10 @@ describe('engine review F1: the player who is not toAct cannot act out of turn o
     const s0: GameState = {
       ...patch(base, C, { hand: [...getPlayerState(base, C).hand, card('c905', 'ignite')] }), currentTurn: C, priorityPlayer: C,
     };
-    const s = accepted(applyAction(s0, C, { t: 'playCard', cardId: 'c905', target: 'opponent' }, online(NOW)));
+    const cast = accepted(applyAction(s0, C, { t: 'playCard', cardId: 'c905', target: 'opponent' }, online(NOW)));
+    // Whoever cast the card keeps priority: H may answer only after C's pass.
+    expect(getPending(cast)?.actors).toEqual([C]);
+    const s = accepted(applyAction(cast, C, { t: 'passPriority' }, online(NOW + 1000)));
     expect(getPending(s)?.actors).toEqual([H]);
     expect(rejected(applyAction(s, C, { t: 'ritualAdd', cardId: 'c902' }, online(NOW + 2000)))).toBe(NOT_YOUR_TURN);
     // Had the first step been taken, the second and the target would be refused too.
@@ -168,10 +173,16 @@ describe('engine review F1: the player who is not toAct cannot act out of turn o
     expect(rejected(applyAction(second, C, { t: 'cancelRitualTarget' }, online(NOW + 2002)))).toBe(NOT_YOUR_TURN);
   });
 
-  it('after P1\'s Ignite only P2 may act: P1\'s sacrificeLandscape is refused (find-determinism)', () => {
-    const afterIgnite = accepted(run(applyAction, turnState(P1), P1, { t: 'playCard', cardId: cid(P1, 'ign1'), target: 'opponent' }, online(T0)));
-    expect(getPending(afterIgnite)).toEqual({ kind: 'stack', actors: [P2] });
-    expect(rejected(run(applyAction, afterIgnite, P1, { t: 'sacrificeLandscape', cardId: cid(P1, 'l1') }, online(T0 + 1000))))
-      .toBe(NOT_YOUR_TURN);
+  it('after P1\'s Ignite only P1 may act, and after their pass only P2: the other one\'s sacrificeLandscape is refused (find-determinism)', () => {
+    const sacrifice = (s: GameState, uid: string) =>
+      run(applyAction, s, uid, { t: 'sacrificeLandscape', cardId: cid(uid, 'l1') }, online(T0 + 1000));
+    const cast = accepted(run(applyAction, turnState(P1), P1, { t: 'playCard', cardId: cid(P1, 'ign1'), target: 'opponent' }, online(T0)));
+    expect(getPending(cast)).toEqual({ kind: 'stack', actors: [P1] });
+    expect(rejected(sacrifice(cast, P2))).toBe(NOT_YOUR_TURN);
+    expect(sacrifice(cast, P1).ok).toBe(true);
+    const passed = accepted(run(applyAction, cast, P1, { t: 'passPriority' }, online(T0 + 500)));
+    expect(getPending(passed)).toEqual({ kind: 'stack', actors: [P2] });
+    expect(rejected(sacrifice(passed, P1))).toBe(NOT_YOUR_TURN);
+    expect(sacrifice(passed, P2).ok).toBe(true);
   });
 });

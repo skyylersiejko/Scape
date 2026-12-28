@@ -9,25 +9,28 @@
 //
 // The deal comes from both players' random secrets, so no position can be set up. The tests
 // play on until the one they need comes: the players' hands (a seeded policy, driver.ts) make
-// every move except a pass that auto-pass should make, which they wait for. Afterwards the
-// log is read back and played again in the reducer, to see what each move answered. A match
-// that ends too early is followed by another.
+// every move except a pass that auto-pass should make, which they wait for. A whole match takes
+// half a minute that way, but its deal is known as soon as it begins: so it is rehearsed in the
+// reducer first, with several seeds, and then played with the one that comes to the position
+// soonest. A deal where that takes too long is followed by another. Afterwards the log is read
+// back and played again in the reducer, to see what each move answered.
 import { setTimeout as sleep } from 'node:timers/promises';
 import type { RulesTestEnvironment } from '@firebase/rules-unit-testing';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import type { GameState } from '../../../src/types';
 import type { GameAction, Uid } from '../../../src/game/actions/types';
-import { responseReasons } from '../../../src/game/legal';
+import { attempt, stopReasons, type LegalCtx } from '../../../src/game/legal';
 import { getPending, opponentOf } from '../../../src/game/pending';
 import { applyAction } from '../../../src/game/reducer';
 import { LIMITS, TEST_LIMITS, type Limits } from '../../../src/net/contract';
-import { AUTO_PASS_DELAY_MS, attachAutoPass, type AutoPass } from '../../../src/match/online/autopass';
+import { AUTO_PASS_DELAY_MS, QUIET_PASS_DELAY_MS, missedDeadline, nothingNew } from '../../../src/match/autoPassSetting';
+import { attachAutoPass, type AutoPass } from '../../../src/match/online/autopass';
 import { deriveSeed } from '../../../src/match/online/handshake';
 import { toActOf } from '../../../src/match/online/moves';
 import { MATCH_MOVED_ON, OnlineMatchController } from '../../../src/match/online/OnlineMatchController';
 import { buildStartState } from '../../../src/match/online/replay';
 import { attachResilience } from '../../../src/match/online/resilience';
-import { WINDOW_KINDS } from '../../legal/games';
+import { isWindow } from '../../legal/games';
 import { movesOf } from '../../lib/log';
 import { chooseAction, seededRandom } from './driver';
 import {
@@ -35,19 +38,39 @@ import {
 } from './emulator';
 import { instrument } from './instrument';
 
-/** Short waits, but long enough for a pass after 800 ms; for whole games, the production bounds on moves and a turn window nobody fills. */
-const limits: Limits = Object.freeze({
+/** Short waits, but long enough for what the tests do in one window; for whole games, the production bounds on moves and a turn window nobody fills. */
+const LONG_TURNS: Limits = Object.freeze({
   ...TEST_LIMITS, turnShownMs: 4_000, turnMs: 5_000, abandonMs: 6_000, windowMs: 60_000, windowShownMs: 59_000,
   maxSeq: LIMITS.maxSeq, maxActsPerPlayer: LIMITS.maxActsPerPlayer,
 });
+/** The same for the tests that wait until the turn time has run out: shorter, but still more than twice as long as a window stays. */
+const SHORT_TURNS: Limits = Object.freeze({ ...LONG_TURNS, turnShownMs: TEST_LIMITS.turnShownMs, turnMs: TEST_LIMITS.turnMs });
+/** What the rules and the clients go by now. */
+let limits = LONG_TURNS;
 const PICKS = ['smoldering_volcano', 'nest_of_swarm'] as const;
 const PASS: GameAction = { t: 'passPriority' };
-/** Matches tried for one position. */
+/** Matches played for one test. */
 const MAX_MATCHES = 5;
+/** Deals looked through for one position: about one in three comes to it soon enough, for most positions more. */
+const MAX_DEALS = 40;
+/** How often each is rehearsed, and the longest that the way to the position may take. */
+const REHEARSALS = 60;
+const LONGEST_MS = 2_500;
+/** About what a move takes, there and back. */
+const MOVE_MS = 15;
 const quiet = { warn: () => {}, info: () => {} };
 
+const ctx = (): LegalCtx => ({ now: Date.now(), online: true });
 /** Whether the game waits on `uid` in a window with nothing to do there. */
-const passable = (state: GameState, uid: Uid): boolean => responseReasons(state, uid, { now: Date.now(), online: true }).length === 0;
+const passable = (state: GameState, uid: Uid): boolean => stopReasons(state, uid, ctx()).length === 0;
+/** How long such a window stays: where there is something to see, long enough for the tests to do something in it. */
+const delayOf = (state: GameState, uid: Uid): number => (nothingNew(state, uid) ? QUIET_PASS_DELAY_MS : AUTO_PASS_DELAY_MS);
+const stays = (state: GameState, uid: Uid): boolean => passable(state, uid) && !nothingNew(state, uid);
+/** After a pass by `uid` the game waits for a decision of theirs, and one more pass would take it from them. */
+const decidesNext = (state: GameState, uid: Uid): boolean => {
+  const next = attempt(state, uid, PASS, ctx());
+  return next !== null && toActOf(next) === uid && !passable(next, uid) && attempt(next, uid, PASS, ctx()) !== null;
+};
 const timeoutsOf = (state: GameState, uid: Uid): number => state.timeouts?.[uid] ?? 0;
 
 /** One player: their client and screen, without the screen. */
@@ -67,10 +90,13 @@ interface Side {
   readonly refused: string[];
 }
 
+/** The moves by hand: a policy of driver.ts with the choices of one seed. */
+type Hands = (state: GameState, actor: Uid) => GameAction;
+
 interface Match {
   readonly mid: string;
   readonly sides: readonly [Side, Side];
-  readonly rand: () => number;
+  hands: (state: GameState, actor: Uid) => GameAction | Promise<GameAction>;
 }
 
 /** A move of the log, with the state it was made in. */
@@ -83,6 +109,62 @@ interface Played {
   readonly before: GameState;
 }
 
+/** Whether a match has come to the position that a test needs: the state, whose move it is, and its seq. */
+type Here = (state: GameState, actor: Uid, seq: number) => boolean;
+/** Whether the rest of the match, once `uid` has left it, is what a test needs. */
+type Rest = (log: readonly Played[], uid: Uid) => boolean;
+
+const handsOf = (seed: number): Hands => {
+  const rand = seededRandom(seed);
+  return (state, actor) => chooseAction(state, actor, Date.now(), rand, seed % 2 === 1 ? 'rush' : 'random')!;
+};
+
+/**
+ * How a match goes on from `state` to `here`, or to its end: auto-pass passes where it should, the time runs out for a
+ * player who is `away`, and `hands` make every other move. Null when it takes `most` ms or more.
+ */
+function rehearse(state: GameState, hands: Hands, here: Here, most: number, away?: Uid): { state: GameState; log: Played[]; ms: number } | null {
+  const log: Played[] = [];
+  for (let ms = 0; ms < most;) {
+    const by = toActOf(state);
+    if (by === '' || here(state, by, log.length)) return { state, log, ms };
+    const passed = passable(state, by) && !missedDeadline(state, by);
+    const action: GameAction = passed ? PASS : by === away ? { t: 'claimTimeout' } : hands(state, by);
+    const after = MOVE_MS + (passed ? delayOf(state, by) : by === away ? limits.turnShownMs : 0);
+    log.push({ seq: log.length + 1, by, t: action.t, after, before: state });
+    state = attempt(state, by, action, ctx())!;
+    ms += after;
+  }
+  return null;
+}
+
+/**
+ * The seed whose hands bring a match from `start` to `here` soonest; null when none does within LONGEST_MS. With `leaves`
+ * the player whom the game waits for there leaves: they have to lose by that, after a rest of the match as `leaves` wants
+ * it, and the way to the end counts too, all but the time that runs out for them.
+ */
+function soonest(start: GameState, here: Here, leaves?: Rest): number | null {
+  let best: number | null = null;
+  let most = LONGEST_MS + (leaves ? limits.afkLimit * limits.turnShownMs : 0);
+  for (let seed = 1; seed <= REHEARSALS; seed++) {
+    const hands = handsOf(seed);
+    const there = rehearse(start, hands, here, most);
+    const uid = there && toActOf(there.state);
+    if (!there || !uid) continue;
+    let { ms } = there;
+    if (leaves) {
+      const alone = rehearse(there.state, hands, () => false, most - ms, uid);
+      if (alone?.state.endReason !== 'afk' || !leaves(alone.log, uid)) continue;
+      ms += alone.ms;
+    }
+    [best, most] = [seed, ms];
+  }
+  return best;
+}
+
+/** The windows in `log` that waited for `uid` with nothing to do in them. */
+const windowsOf = (log: readonly Played[], uid: Uid): Played[] => log.filter((p) => toActOf(p.before) === uid && passable(p.before, uid));
+
 describe.skipIf(!DB_HOST)(`auto-pass with two clients on the emulators (${PROJECT_ID})`, () => {
   let env: RulesTestEnvironment | null = null;
   let alice: Player;
@@ -90,8 +172,15 @@ describe.skipIf(!DB_HOST)(`auto-pass with two clients on the emulators (${PROJEC
   let match: Match | null = null;
   let matches = 0;
 
+  /** Loads the rules for `next`, which every match from now on is played by. */
+  async function goBy(next: Limits): Promise<void> {
+    await env?.cleanup();
+    env = await loadRules(next);
+    limits = next;
+  }
+
   beforeAll(async () => {
-    env = await loadRules(limits);
+    await goBy(LONG_TURNS);
     await rest('', 'PUT', null);
     const config = emulatorConfig();
     alice = await createPlayer(config, 'autopass-alice');
@@ -143,7 +232,7 @@ describe.skipIf(!DB_HOST)(`auto-pass with two clients on the emulators (${PROJEC
       });
       return Object.assign(side, { auto });
     }) as [Side, Side];
-    match = { mid, sides, rand: seededRandom(++matches) };
+    match = { mid, sides, hands: handsOf(++matches) };
     expect(await sides[0].ctl.act({ t: 'selectAncient', defId: PICKS[0] })).toMatchObject({ ok: true });
     await until('the first pick to arrive', () => !!sessions[1].setup().anc?.[alice.uid]);
     expect(await sides[1].ctl.act({ t: 'selectAncient', defId: PICKS[1] })).toMatchObject({ ok: true });
@@ -162,7 +251,7 @@ describe.skipIf(!DB_HOST)(`auto-pass with two clients on the emulators (${PROJEC
    * Plays on until `here` holds for the state shown, whose move it is and its seq, and
    * returns that seq; null when the game ends first. `away` does nothing by hand any more.
    */
-  async function playUntil(m: Match, here: (state: GameState, actor: Uid, seq: number) => boolean, away?: Uid): Promise<number | null> {
+  async function playUntil(m: Match, here: Here, away?: Uid): Promise<number | null> {
     for (;;) {
       const seq = await inSync(m);
       const { state } = m.sides[0].ctl;
@@ -172,24 +261,27 @@ describe.skipIf(!DB_HOST)(`auto-pass with two clients on the emulators (${PROJEC
       const side = sideOf(m, actor);
       const leaveIt = actor === away || (side.on && passable(state, actor));
       if (!leaveIt) {
-        const r = await side.ctl.act(chooseAction(state, actor, side.player.now(), m.rand, 'rush')!);
+        const r = await side.ctl.act(await m.hands(state, actor));
         if (!r.ok) throw new Error(`seq ${seq}: a move by hand was not accepted: ${r.reason}`);
       }
       await until(`a move after seq ${seq}`, () => side.ctl.session.seq() > seq);
     }
   }
 
-  /** Plays matches until one comes to `here`. */
-  async function reach(what: string, here: (state: GameState, actor: Uid, seq: number) => boolean) {
-    for (let i = 1; i <= MAX_MATCHES; i++) {
+  /** Plays a match to `here`, by the soonest way that rehearsals of its deal find. `leaves`: as in soonest. */
+  async function reach(what: string, here: Here, leaves?: Rest) {
+    for (let i = 1; i <= MAX_DEALS; i++) {
       const m = await newMatch();
+      const seed = soonest(m.sides[0].ctl.state, here, leaves);
+      if (seed === null) continue;
+      m.hands = handsOf(seed);
       const seq = await playUntil(m, here);
       if (seq === null) continue;
       const { state } = m.sides[0].ctl;
       const me = sideOf(m, toActOf(state) as Uid);
       return { m, seq, state, me, opponent: sideOf(m, opponentOf(state, me.uid)) };
     }
-    throw new Error(`no ${what} in ${MAX_MATCHES} matches`);
+    throw new Error(`no ${what} in ${MAX_DEALS} deals`);
   }
 
   /** Every move of the log as the server has it. */
@@ -219,15 +311,24 @@ describe.skipIf(!DB_HOST)(`auto-pass with two clients on the emulators (${PROJEC
     for (const p of [alice, bob]) p.warnings.length = 0;
   });
 
-  it('every window with nothing to do is passed, once and after the delay, and the game goes on; no other window is touched', async () => {
+  it('every window with nothing to do is passed, once and after its delay, and the game goes on; no other window is touched', async () => {
     let each = [0, 0];
+    let shown = 0; // the passes in windows with something to see
     let stopped = 0;
-    for (let i = 0; i < MAX_MATCHES && Math.min(...each, stopped) < 4; i++) {
+    for (let i = 0; i < MAX_MATCHES && Math.min(...each, shown, stopped) < 4; i++) {
       const m = await newMatch();
-      const left = new Set<number>(); // the windows left to the player, the one that is open now included
+      // The windows with something to see, and those left to the player, the one that is open now included.
+      const [seen, left] = [new Set<number>(), new Set<number>()];
+      // By hand a move comes at once, so four of those left to the player stay open first for longer than auto-pass would take.
+      const { hands } = m;
+      m.hands = async (state, actor) => {
+        if (isWindow(state) && stopped + left.size <= 4) await sleep(delayOf(state, actor) + 100);
+        return hands(state, actor);
+      };
       await playUntil(m, (state, actor, seq) => {
-        if (WINDOW_KINDS.includes(getPending(state)!.kind) && !passable(state, actor)) left.add(seq);
-        return m.sides.every((s, k) => each[k] + s.results.size >= 4) && stopped + left.size > 4;
+        if (stays(state, actor)) seen.add(seq);
+        if (isWindow(state) && !passable(state, actor)) left.add(seq);
+        return m.sides.every((s, k) => each[k] + s.results.size >= 4) && shown + seen.size > 4 && stopped + left.size > 4;
       });
       each = each.map((n, k) => n + m.sides[k].results.size);
       nothingWrong(m);
@@ -239,27 +340,26 @@ describe.skipIf(!DB_HOST)(`auto-pass with two clients on the emulators (${PROJEC
           expect({ seq, by, t, passed, result: sideOf(m, actor).results.get(seq - 1) })
             .toEqual({ seq, by: actor, t: 'passPriority', passed: 1, result: 'ok' });
           // Server time, from the move that opened it: the delay, and the way there and back.
-          expect(after, `seq ${seq}`).toBeGreaterThanOrEqual(AUTO_PASS_DELAY_MS - 10);
-          expect(after, `seq ${seq}`).toBeLessThan(AUTO_PASS_DELAY_MS + 1_500);
+          const delay = delayOf(before, actor);
+          expect(after, `seq ${seq}`).toBeGreaterThanOrEqual(delay - 10);
+          expect(after, `seq ${seq}`).toBeLessThan(delay + 1_500);
+          if (delay === AUTO_PASS_DELAY_MS) shown++;
         } else {
           expect(passed, `seq ${seq}, ${t}`).toBe(0);
-          if (WINDOW_KINDS.includes(getPending(before)!.kind)) stopped++;
+          if (isWindow(before)) stopped++;
         }
       }
     }
     expect(Math.min(...each), 'passes for each player').toBeGreaterThanOrEqual(4);
+    expect(shown, 'passes in windows with something to see').toBeGreaterThanOrEqual(4);
     expect(stopped, 'windows left to a player').toBeGreaterThanOrEqual(4);
   }, 240_000);
 
   it('a click and an automatic pass at the same moment: one lands, whichever is first, and the player\'s next decision is left alone', async () => {
     for (const first of ['the click', 'the automatic pass'] as const) {
-      // After this pass it is the same player's move again, so a second one would end their phase.
-      const { m, seq, me } = await reach('window that ends in its own player\'s main phase', (state, actor) => {
-        if (!passable(state, actor)) return false;
-        const next = applyAction(state, actor, PASS, { now: Date.now(), online: true });
-        const wait = next.ok ? getPending(next.state) : null;
-        return wait?.kind === 'main' && wait.actors[0] === actor;
-      });
+      // After this pass it is the same player's move again, so a second one would end their phase, or their blocks.
+      const { m, seq, me } = await reach('window that its own player\'s next decision follows',
+        (state, actor) => stays(state, actor) && decidesNext(state, actor));
       const click = new Promise<{ ok: boolean; reason?: string }>((resolve) => {
         const press = () => resolve(me.ctl.act(PASS));
         // onSend runs just before the pass is submitted, so a press there is ahead of it in the session's queue.
@@ -269,7 +369,7 @@ describe.skipIf(!DB_HOST)(`auto-pass with two clients on the emulators (${PROJEC
       await until('the automatic pass to settle', () => me.results.get(seq) ?? null);
       expect(me.results.get(seq), first).toBe(first === 'the click' ? 'stale' : 'ok');
 
-      await sleep(600);
+      await sleep(AUTO_PASS_DELAY_MS + 200); // the next decision can be a window, too
       expect(await inSync(m), first).toBe(seq + 1);
       expect(toActOf(m.sides[0].ctl.state), first).toBe(me.uid);
       const log = await history(m.mid);
@@ -279,34 +379,38 @@ describe.skipIf(!DB_HOST)(`auto-pass with two clients on the emulators (${PROJEC
     }
   }, 240_000);
 
-  it('a player who leaves is passed for until their first missed deadline, and loses by AFK with the third', async () => {
-    const { m, seq, me, opponent } = await reach('window on the opponent\'s turn',
-      (state, actor) => passable(state, actor) && state.currentTurn !== actor);
-    expect(await playUntil(m, () => false, me.uid)).toBeNull();
-    const alone = (await history(m.mid)).slice(seq).filter((p) => p.by === me.uid || p.t === 'claimTimeout');
+  describe('missed deadlines (rules with a shorter turn time)', () => {
+    beforeAll(() => goBy(SHORT_TURNS), 60_000);
+    afterAll(() => goBy(LONG_TURNS), 60_000);
 
-    expect(alone[0]).toMatchObject({ seq: seq + 1, t: 'passPriority' });
-    const missed = alone.findIndex((p) => timeoutsOf(p.before, me.uid) > 0);
-    expect(alone.slice(0, missed).every((p) => ['passPriority', 'claimTimeout'].includes(p.t))).toBe(true);
-    expect(new Set(alone.slice(missed).map((p) => p.t))).toEqual(new Set(['claimTimeout']));
-    expect(me.ctl.state).toMatchObject({ winner: opponent.uid, endReason: 'afk' });
-    expect(timeoutsOf(me.ctl.state, me.uid)).toBe(3);
-    await until('both outcomes final', () => m.sides.every((s) => s.ctl.session.outcome.kind === 'final'));
-    expect(me.ctl.session.outcome).toEqual({ kind: 'final', w: opponent.uid, why: 'afk' });
-    nothingWrong(m);
-  }, 240_000);
+    it('a player who leaves is passed for until their first missed deadline, and loses by AFK with the third', async () => {
+      const { m, seq, me, opponent } = await reach('window on the opponent\'s turn',
+        (state, actor) => stays(state, actor) && state.currentTurn !== actor,
+        (log, uid) => log.filter((p) => p.by === uid && p.t === 'passPriority').length > 1);
+      expect(await playUntil(m, () => false, me.uid)).toBeNull();
+      const alone = (await history(m.mid)).slice(seq).filter((p) => p.by === me.uid || p.t === 'claimTimeout');
 
-  it('a player who has missed a deadline is not passed for: their windows run out, and they count', async () => {
-    for (let i = 1; ; i++) {
-      // Leaves in the last step of their own turn, so the opponent's turn opens the next windows.
-      const { m, seq, me, opponent } = await reach('last step of a turn',
-        (state, actor) => state.phase === 'end' && state.currentTurn === actor && getPending(state)!.kind === 'main');
+      expect(alone[0]).toMatchObject({ seq: seq + 1, t: 'passPriority' });
+      const missed = alone.findIndex((p) => timeoutsOf(p.before, me.uid) > 0);
+      expect(missed, 'this pass, another one, and the timeout').toBeGreaterThanOrEqual(3);
+      expect(alone.slice(0, missed).every((p) => ['passPriority', 'claimTimeout'].includes(p.t))).toBe(true);
+      expect(new Set(alone.slice(missed).map((p) => p.t))).toEqual(new Set(['claimTimeout']));
+      expect(me.ctl.state).toMatchObject({ winner: opponent.uid, endReason: 'afk' });
+      expect(timeoutsOf(me.ctl.state, me.uid)).toBe(3);
+      await until('both outcomes final', () => m.sides.every((s) => s.ctl.session.outcome.kind === 'final'));
+      expect(me.ctl.session.outcome).toEqual({ kind: 'final', w: opponent.uid, why: 'afk' });
+      nothingWrong(m);
+    }, 240_000);
+
+    it('a player who has missed a deadline is not passed for: their windows run out, and they count', async () => {
+      // Leaves in the second play phase of their own turn: the next windows are the end of that turn and the opponent's, both with nothing to do.
+      const { m, seq, me, opponent } = await reach('second play phase',
+        (state, actor) => state.phase === 'play2' && state.currentTurn === actor && getPending(state)!.kind === 'main',
+        (log, uid) => windowsOf(log, uid).length === 2);
       const before = me.sent.length;
       expect(await playUntil(m, () => false, me.uid)).toBeNull();
-      const windows = (await history(m.mid)).slice(seq + 1).filter((p) => toActOf(p.before) === me.uid && passable(p.before, me.uid));
-      if (windows.length === 0 && i < MAX_MATCHES) continue; // the opponent opened none: play another match
-
-      expect(windows.length).toBeGreaterThan(0);
+      const windows = windowsOf((await history(m.mid)).slice(seq + 1), me.uid);
+      expect(windows).toHaveLength(2);
       for (const p of windows) {
         expect(timeoutsOf(p.before, me.uid)).toBeGreaterThan(0);
         expect(p.t).toBe('claimTimeout');
@@ -315,13 +419,12 @@ describe.skipIf(!DB_HOST)(`auto-pass with two clients on the emulators (${PROJEC
       expect(me.sent).toHaveLength(before);
       expect(me.ctl.state).toMatchObject({ winner: opponent.uid, endReason: 'afk' });
       nothingWrong(m);
-      return;
-    }
-  }, 240_000);
+    }, 240_000);
+  });
 
   it('switched off, nothing is sent, in this window and in the next ones; switched on, it passes at once', async () => {
     for (let i = 1; ; i++) {
-      const { m, seq, me } = await reach('window', (state, actor) => passable(state, actor));
+      const { m, seq, me } = await reach('window', stays);
       const turn = (on: boolean) => {
         me.on = on;
         me.auto.refresh();
@@ -351,7 +454,7 @@ describe.skipIf(!DB_HOST)(`auto-pass with two clients on the emulators (${PROJEC
   }, 240_000);
 
   it('does nothing without a connection, and passes once it is back and has seen where the match is', async () => {
-    const { m, seq, me } = await reach('window', (state, actor) => passable(state, actor));
+    const { m, seq, me } = await reach('window', stays);
     const { client } = me.player;
     const db = client.sdk.database;
     await sleep(300);

@@ -12,6 +12,7 @@ type Check = (actions: readonly string[], log: readonly string[]) => boolean;
 export const FEATURES: Readonly<Record<string, Check>> = {
   spike: (a) => a.some((x) => x.startsWith('cast Spike')),
   ignite: (a) => a.some((x) => x.startsWith('cast Ignite')),
+  igniteInFight: (a) => a.some((x) => /^cast Ignite .* before the damage$/.test(x)),
   grow: (a) => a.some((x) => x.startsWith('cast Grow')),
   regrow: (a) => a.some((x) => x.startsWith('choose new Ancient')),
   cancel: (a) => a.some((x) => x.startsWith('cast Cancel')),
@@ -23,7 +24,7 @@ export const FEATURES: Readonly<Record<string, Check>> = {
   attackOne: (a) => a.some((x) => /^attack with (?!all)/.test(x)),
   attackAll: (a) => a.some((x) => x.startsWith('attack with all')),
   ancient: (a) => a.some((x) => x.startsWith('use Ancient')),
-  spellAtWillow: (a) => a.some((x) => /^cast (Spike|Ignite) at Willow$/.test(x)),
+  spellAtWillow: (a) => a.some((x) => /^cast (Spike|Ignite) at Willow( before the damage)?$/.test(x)),
   willowSpell: (_a, l) => l.some((x) => /^WILLOW cast (Spike|Ignite|Grow)\b/.test(x)),
   willowCancel: (_a, l) => l.some((x) => x.startsWith('WILLOW cast Cancel')),
   ritual: (_a, l) => l.some((x) => /RITUAL|STACK WAR|FINAL BLOW/.test(x)),

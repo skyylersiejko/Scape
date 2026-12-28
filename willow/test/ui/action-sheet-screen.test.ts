@@ -13,6 +13,7 @@ import {
 import { CARD_DEFS } from '../../src/game/constants';
 import { applyAction } from '../../src/game/reducer';
 import { LocalController } from '../../src/match/LocalController';
+import { QUIET_PASS_DELAY_MS } from '../../src/match/autoPassSetting';
 import { GameScreen, type GameScreenOptions } from '../../src/screens/GameScreen';
 import { seen } from './seen';
 import { LONG_PRESS_MS, SHEET_GUARD_MS } from '../../src/ui/CardActionSheet';
@@ -130,8 +131,13 @@ describe('the pause overlay', () => {
     click(q(el, '#btn-pause-resume'));
     expect(q(el, '#btn-pause-resume')).toBeNull();
     expect(q(el, '#priority-timer')!.textContent).toBe('30s · you');
-    // The 30 s window runs out and the phase moves on, as it does when nobody paused.
-    vi.advanceTimersByTime(30_000);
+    // The 30 s window runs out, as it does when nobody paused: the pass is made for the player, and once
+    // Willow has passed too the phase moves on.
+    vi.advanceTimersByTime(29_999);
+    expect(ctl.state.priorityPlayer).toBe(HUMAN);
+    vi.advanceTimersByTime(1);
+    expect(ctl.state.priorityPlayer).toBe(WILLOW);
+    vi.advanceTimersByTime(QUIET_PASS_DELAY_MS);
     expect(ctl.state.phase).not.toBe('play1');
   });
 });
@@ -199,8 +205,8 @@ describe('the in-app questions', () => {
     const { ctl, el } = openLocal(humanMainPhase());
     click(q(el, '#btn-settings'));
     click(q(el, '#btn-settings-concede'));
-    q(el, '#btn-question-cancel')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
-    expect(question(el)).toBeNull();
+    q(el, '#btn-question-cancel')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    expect([question(el), q(el, '#settings-overlay')]).toEqual([null, expect.anything()]); // the settings under it stay
     click(q(el, '#btn-settings-concede'));
     click(q(el, '#game-question'));
     expect(question(el)).toBeNull();
@@ -330,7 +336,7 @@ describe('the Ancient picker', () => {
     }));
     const { el } = openLocal(genesis());
     expect(q(el, '.ancient-selection-subtitle')!.textContent).toBe(
-      'Touch and hold your Ancient during the game to use its ability. It leaves the game with that, so choose wisely.');
+      'Touch and hold your Ancient during the game to use its ability. It then leaves the game.');
   });
 
   it.each(['against Willow', 'online'])('%s the hand stands under the Ancients, and nothing of the other one', (kind) => {

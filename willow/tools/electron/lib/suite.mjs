@@ -27,9 +27,23 @@ export const { clickVisible } = await import(`${e2e}/lib/input.ts`);
 export const { ConsoleCapture, formatEntry, isProblem, ruleMatches } = await import(`${e2e}/lib/console.ts`);
 export const { launchChrome, newE2EContext } = await import(`${e2e}/lib/browser.ts`);
 export const { PROBE_SCRIPT, newSeat, playToTheEnd, snapshot } = await import(`${e2e}/mp/duel.ts`);
-export const {
-  AUTH_USER_KEY, Namespace, awayShown, hash, lobbyPhase, matchRoute, matchView, press, sleep, text, until, winTitle,
-} = await import(`${e2e}/mp/harness.ts`);
+const harness = await import(`${e2e}/mp/harness.ts`);
+export const { AUTH_USER_KEY, Namespace, awayShown, hash, lobbyPhase, matchRoute, matchView, sleep, text, until, winTitle } = harness;
 export const { eventsOf, rebuild } = await import(`${e2e}/mp/replay.ts`);
 export const { LIMITS, GUEST_NAME_RE, UID_RE, USERNAME_RE, matchOutcome } = await import('../../../src/net/contract.ts');
 export const { resolveOnlineConfig } = await import('../../../src/net/firebase.ts');
+
+/** The OK of a window that a game opens by itself, over whatever is open: Willow's Ancient, what a stack did, a Final Blow. */
+const TOLD = '#btn-told-ok';
+
+/** Presses a button as a player does, who first answers such a window. One may open at any moment, also over the settings. */
+export async function press(page, selector) {
+  for (let tries = 1; ; tries += 1) {
+    for (let n = 0; n < 5 && selector !== TOLD && await page.$(TOLD); n += 1) await harness.press(page, TOLD).catch(() => {});
+    try {
+      return await harness.press(page, selector);
+    } catch (error) {
+      if (selector === TOLD || tries >= 3 || !(await page.$(TOLD))) throw error;
+    }
+  }
+}

@@ -8,7 +8,7 @@ import { movesOf, type StoredMove } from '../../lib/log.ts';
 import { launchChrome } from '../lib/browser.ts';
 import { clickInBox, clickVisible } from '../lib/input.ts';
 import {
-  Namespace, assertConsole, backToLobby, noContestShown, pageModule, press, projectFromEnv, sleep, startMatch,
+  Namespace, assertConsole, backToLobby, noContestShown, pageModule, passWhereAsked, press, projectFromEnv, sleep, startMatch,
   suiteEnabled, text, until, views, winTitle, withPlayers, type Player,
 } from '../mp/harness.ts';
 import { rebuild } from '../mp/replay.ts';
@@ -18,14 +18,15 @@ import { rebuild } from '../mp/replay.ts';
  * VITE_FB_LIMITS=e2e and rules generated from E2E_LIMITS: the turn time is 2 s as
  * shown and 5 s for the waiting player's claim, the window 12 s as shown and 15 s.
  *
- * One player keeps the turn by moving a Landscape into the ritual zone and back,
+ * One player stays in play 1 by moving a Landscape into the ritual zone and back,
  * through the screen, each time just before the turn time runs out:
- *  - with the game's own client: at the shown end of the window that client times out
- *    the rest of the turn, and the countdown on both pages has counted down to it;
- *  - with a client changed to claim nothing (the next turn, so this also shows that the
- *    player plays on): the waiting player's client does it when the window is over.
- * Either way the player loses the turn and nothing else: no AFK strike, no dispute and no
- * result, and the rules refuse nothing. The match then ends like any other.
+ *  - with the game's own client: at the shown end of the window that client times the
+ *    step out, and the countdown on both pages has counted down to it;
+ *  - with a client changed to claim nothing (the next turn): the waiting player's client
+ *    does it when the window is over.
+ * Either way the player loses the step and nothing else: no AFK strike, no dispute and no
+ * result, and the rules refuse nothing. The next step is theirs again, with a window of its
+ * own, and they end the turn in it. The match then ends like any other.
  *
  * Runs only against its own project, which it clears; the open rules are put back
  * afterwards. From willow/:
@@ -91,12 +92,11 @@ async function drag(page: Page, card: string, zone: string): Promise<void> {
 }
 
 /**
- * One move that keeps the turn, made on the screen. In PLAY 1 this can go on for ever.
+ * One move of PLAY 1 that keeps priority, made on the screen. This can go on for ever.
  * A card goes back from the ritual zone by its box: the right-click opens it, its item takes the card back.
  */
-async function keepTheTurn(page: Page): Promise<void> {
+async function keepTheStep(page: Page): Promise<void> {
   await clearTurnPopup(page);
-  if ((await phaseText(page)) !== 'PLAY 1') return press(page, '#btn-next-phase');
   if (await page.$(RITUAL_CARD)) {
     await clickVisible(page.locator(RITUAL_CARD).first(), { button: 'right' });
     if (await clickInBox(page, RETURN_FROM_RITUAL, 5_000)) return;
@@ -120,8 +120,8 @@ async function readCountdowns(players: readonly Player[]): Promise<Reading[]> {
   return out;
 }
 
-/** One turn of a stalling player. Times are the server's. */
-interface StalledTurn {
+/** One play 1 of a stalling player. Times are the server's. */
+interface StalledStep {
   /** When their window started. */
   readonly start: number;
   /** The seqs of the moves made by hand, and the last move before they let go. */
@@ -129,14 +129,14 @@ interface StalledTurn {
   readonly stoppedAt: number;
   /** When each move landed (0: the start of the match). */
   readonly at: ReadonlyMap<number, number>;
-  /** What came after it, up to the move that gave the turn to the other player. */
+  /** What came after it, up to the move that gave priority to the other player. */
   readonly run: readonly StoredMove[];
   readonly readings: readonly Reading[];
   readonly replayed: ReplayResult;
 }
 
 /** Slow, not away: none of their timeouts counts toward AFK, and the match is not decided. */
-function expectNoStrikes(turn: StalledTurn, player: Player): void {
+function expectNoStrikes(turn: StalledStep, player: Player): void {
   expect(turn.replayed.state.timeouts?.[player.uid] ?? 0).toBe(0);
   expect(turn.replayed.state.winner ?? null).toBeNull();
 }
@@ -147,7 +147,7 @@ function expectNoStrikes(turn: StalledTurn, player: Player): void {
  * a little older on a busy machine. Returns how many readings were lower than the turn time
  * alone explains.
  */
-function checkCountdowns(turn: StalledTurn): number {
+function checkCountdowns(turn: StalledStep): number {
   const end = turn.start + L.windowShownMs;
   const secondsTo = (at: number, now: number) => Math.max(0, Math.ceil((at - now) / 1_000));
   let shortened = 0;
@@ -179,15 +179,16 @@ describe.skipIf(!ENABLED)(`Stalling in two browsers (${PROJECT}, E2E_LIMITS rule
     await ns.restore();
   });
 
-  it('a move just before every deadline: the window times the rest of the turn out, the player plays on in the next one, and nobody loses by it', async () => {
+  it('a move just before every deadline: the window times the step out, the player plays on in the next one, and nobody loses by it', async () => {
     await withPlayers(browser!, 'window', ['gina', 'hugo'], async (gina, hugo) => {
       // Neither Ancient makes creatures, so the opponent is never asked before damage.
       const { mid, first, second, setup } = await startMatch(ns, gina, hugo, url, L, ['misty_isle', 'misty_isle']);
       console.log(`stalling: ${setup}`);
       const head = () => ns.rest<MatchHead>(`matches/${mid}/head`);
-      const onTurn = (p: Player) => until(`${p.name}'s turn on both pages`, views(gina.page, hugo.page),
-        ([x, y]) => x.turn === p.uid && y.turn === p.uid, 30_000);
-      const inPlay1 = (p: Player) => until(`${p.name} in PLAY 1`, () => phaseText(p.page), (t) => t === 'PLAY 1', 15_000);
+      const inPlay1 = (p: Player) => until(`${p.name} in PLAY 1 on both pages`, async () => {
+        await passWhereAsked(gina.page, hugo.page);
+        return views(gina.page, hugo.page)();
+      }, ([x, y]) => [x, y].every((v) => v.turn === p.uid && v.phase === 'play1'), 30_000);
       const endTurn = async (p: Player) => {
         await inPlay1(p);
         await clearTurnPopup(p.page);
@@ -202,12 +203,12 @@ describe.skipIf(!ENABLED)(`Stalling in two browsers (${PROJECT}, E2E_LIMITS rule
       };
 
       /**
-       * `p` keeps the turn from its start until shortly before `pace.endMs`, then stops
-       * touching anything; returns once the turn is the other player's. Both countdowns
-       * are read all the while.
+       * `p` stays in play 1 from its start until shortly before `pace.endMs`, then stops
+       * touching anything; returns once the next step has begun, theirs again. Both
+       * countdowns are read all the while.
        */
-      async function stall(p: Player, other: Player, pace: Pace): Promise<StalledTurn> {
-        await onTurn(p);
+      async function stall(p: Player, other: Player, pace: Pace): Promise<StalledStep> {
+        await inPlay1(p);
         const start = (await head()).ws;
         const last = start + pace.endMs - pace.lastBeforeEndMs;
         const readings: Reading[] = [];
@@ -220,22 +221,22 @@ describe.skipIf(!ENABLED)(`Stalling in two browsers (${PROJECT}, E2E_LIMITS rule
             readings.push(...await readCountdowns([p, other]));
             await sleep(Math.max(0, Math.min(120, due - Date.now())));
           }
-          await keepTheTurn(p.page);
+          await keepTheStep(p.page);
           byHand.push((await until(`${p.name}'s move`, head, (x) => x.seq > h.seq, 5_000)).seq);
         }
         const stoppedAt = (await head()).seq;
-        await until(`the turn is ${other.name}'s`, async () => {
+        await until(`${p.name}'s next step`, async () => {
           readings.push(...await readCountdowns([p, other]));
           return head();
-        }, (x) => x.toAct === other.uid, 15_000);
+        }, (x) => x.toAct === p.uid && x.ws > start, 15_000);
         const m = await ns.match(mid);
         const { start: s0, replayed } = await rebuild(mid, m, L);
         expect(replayed.finding).toBeNull();
-        // The move that gave the turn away (the other player's client may have moved since).
+        // The move that gave priority away (the other player's client has passed since).
         const actorAfter = (seq: number) => toActOf(replay(s0.state, m.actions ?? {}, { startAt: s0.at, limits: L, upTo: seq }).state);
-        let over = stoppedAt;
-        while (actorAfter(over) !== other.uid) over += 1;
         const log = movesOf(m.meta, m.actions);
+        const over = log.find((e) => e.n > stoppedAt && actorAfter(e.n) === other.uid)?.n;
+        if (over === undefined) throw new Error(`${p.name} has priority after every move since ${stoppedAt}`);
         const at = new Map<number, number>([[0, start], ...log.map((e): [number, number] => [e.n, e.at])]);
         return {
           start, byHand, stoppedAt, at, replayed,
@@ -252,19 +253,19 @@ describe.skipIf(!ENABLED)(`Stalling in two browsers (${PROJECT}, E2E_LIMITS rule
       // ── The game's own client ───────────────────────────────────────────────
       const one = await stall(staller, other, { everyMs: 1_200, endMs: L.windowShownMs, lastBeforeEndMs: 900 });
       expect(one.byHand.length).toBeGreaterThanOrEqual(4);
-      expect(one.run.length, 'the rest of the turn, step by step').toBeGreaterThanOrEqual(3);
-      expect(one.run.map((e) => [e.t, e.by])).toEqual(one.run.map(() => ['claimTimeout', staller.uid]));
-      // From the shown end of the window on (the page estimates the server's clock to a few ms), one after another.
+      expect(one.run.map((e) => [e.t, e.by])).toEqual([['claimTimeout', staller.uid]]);
+      // At the shown end of the window (the page estimates the server's clock to a few ms).
       expect(one.run[0].at).toBeGreaterThanOrEqual(one.start + L.windowShownMs - 100);
-      expect(one.run[one.run.length - 1].at).toBeLessThan(one.start + L.windowMs);
+      expect(one.run[0].at).toBeLessThan(one.start + L.windowMs);
       expect(one.run[0].at - one.at.get(one.stoppedAt)!, 'before the turn time of the last move').toBeLessThan(L.turnShownMs);
 
       expectNoStrikes(one, staller);
       expect(checkCountdowns(one), 'readings shortened by the window').toBeGreaterThan(0);
       await noResult();
 
-      // The other player's turn, handed over as usual.
-      await onTurn(other);
+      // Play 1 is over, the turn is not: they end it by hand. The other player's turn goes by as usual.
+      expect(await phaseText(staller.page)).toBe('PLAY 2');
+      await press(staller.page, '#btn-end-turn');
       await endTurn(other);
 
       // ── A client that claims nothing ────────────────────────────────────────
@@ -274,9 +275,8 @@ describe.skipIf(!ENABLED)(`Stalling in two browsers (${PROJECT}, E2E_LIMITS rule
         "(m.Claimer.prototype.set = () => {}, 'no claims')")).toBe('no claims');
       const two = await stall(staller, other, { everyMs: 2_800, endMs: L.windowMs, lastBeforeEndMs: 1_500 });
       expect(two.byHand.length).toBeGreaterThanOrEqual(4);
-      expect(two.run.length, 'the rest of the turn, step by step').toBeGreaterThanOrEqual(3);
-      expect(two.run.map((e) => [e.t, e.by])).toEqual(two.run.map(() => ['claimTimeout', other.uid]));
-      // The rules stamp these claims: not a millisecond before the window's end, and by
+      expect(two.run.map((e) => [e.t, e.by])).toEqual([['claimTimeout', other.uid]]);
+      // The rules stamp this claim: not a millisecond before the window's end, and by
       // the window, since the turn time of the last move had not passed.
       expect(two.run[0].at).toBeGreaterThanOrEqual(two.start + L.windowMs);
       expect(two.run[0].at - two.at.get(two.stoppedAt)!).toBeLessThan(L.turnMs);
@@ -285,13 +285,11 @@ describe.skipIf(!ENABLED)(`Stalling in two browsers (${PROJECT}, E2E_LIMITS rule
       await noResult();
 
       for (const [what, t] of [['own client', one], ['no claims', two]] as const) {
-        const last = t.run[t.run.length - 1].at;
-        console.log(`stalling, ${what}: ${t.byHand.length} moves by hand; then ${t.run.length} timeouts from +${t.run[0].at - t.start} ms `
-          + `(${t.run[0].at - t.at.get(t.stoppedAt)!} ms after the last move), the turn over at +${last - t.start} ms`);
+        console.log(`stalling, ${what}: ${t.byHand.length} moves by hand; then the timeout at +${t.run[0].at - t.start} ms `
+          + `(${t.run[0].at - t.at.get(t.stoppedAt)!} ms after the last move)`);
       }
 
       // The match goes on, and ends like any other: the stalling player concedes.
-      await onTurn(other);
       await clearTurnPopup(staller.page);
       await press(staller.page, '#btn-settings');
       await press(staller.page, '#btn-settings-concede');

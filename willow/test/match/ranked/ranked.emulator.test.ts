@@ -22,7 +22,6 @@ import type { GameAction } from '../../../src/game/actions/types';
 import { prepareMove, toActOf } from '../../../src/match/online/moves';
 import { APPLY_RETRY_MS, applyRanked, disputeMatch, rankedActivity } from '../../../src/match/online/ranked';
 import { resolvePending, type PendingResolver, type PendingState } from '../../../src/match/online/resolver';
-import { hasResult } from '../../../src/match/online/result';
 import { budgetSpentReason, isBudgetFree, type OnlineMatchSession, type OnlineMatchSessionOptions } from '../../../src/match/online/session';
 import { rankedStakes } from '../../../src/net/elo';
 import { resolveOnlineConfig, type OnlineConfig } from '../../../src/net/firebase';
@@ -140,18 +139,33 @@ describe.skipIf(!DB_HOST)(`ranked results on the emulators (${PROJECT})`, { time
     await until('the sessions at the head', () => ss.map((s) => [s.seq(), s.head()?.seq ?? -1]).flat(), (v) => v.every((x) => x === v[0] && x >= 0));
   }
 
+  /** One move while the game waits for `P`: its own, or `by`'s claim that its time is over. */
+  async function send(by: OnlineMatchSession, t: 'claimTimeout' | 'passPriority', P = by): Promise<void> {
+    expect(toActOf(by.state()!)).toBe(P.viewerUid);
+    const r = await by.submit({ t });
+    if (!r.ok) throw new Error(`${t}: ${r.code}: ${r.reason}`);
+  }
+
   /**
-   * The pending player times itself out, step after step (it may at any time), until the third
-   * time in a row loses by afk. Its claim names the other player and is not final until that
-   * player's ok, or disputeWindowMs.
+   * The pending player times itself out, step after step (it may at any time), until one more time
+   * in a row loses by afk. A timeout is only its pass: the other player passes too, and then the
+   * next step waits for the pending player again.
    */
-  async function idleOut(P: OnlineMatchSession, ...others: OnlineMatchSession[]): Promise<void> {
-    for (let i = 0; i < 8 && !hasResult(P.result()); i++) {
-      await inSync(P, ...others);
-      expect(toActOf(P.state()!)).toBe(P.viewerUid);
-      const r = await P.submit({ t: 'claimTimeout' });
-      if (!r.ok) throw new Error(`claimTimeout: ${r.code}: ${r.reason}`);
+  async function idle(P: OnlineMatchSession, W: OnlineMatchSession): Promise<void> {
+    for (let strikes = 1; strikes < L.afkLimit; strikes++) {
+      await send(P, 'claimTimeout');
+      await inSync(P, W);
+      await send(W, 'passPriority');
+      await inSync(P, W);
     }
+  }
+
+  /**
+   * The pending player times itself out once more, the third time in a row, and loses by afk. Its
+   * claim names the other player and is not final until that player's ok, or disputeWindowMs.
+   */
+  async function loseByAfk(P: OnlineMatchSession): Promise<void> {
+    await send(P, 'claimTimeout');
     expect(P.result()?.claim).toMatchObject({ why: 'afk', by: P.viewerUid });
   }
 
@@ -202,7 +216,8 @@ describe.skipIf(!DB_HOST)(`ranked results on the emulators (${PROJECT})`, { time
   it("the claimer's opponent agrees: its ok and the whole apply in one update, and both locks go", async () => {
     const { mid, meta } = await worked();
     const { P, W } = await playing(mid);
-    await idleOut(P, W);
+    await idle(P, W);
+    await loseByAfk(P);
     await until('applied', () => W.rankedResult.kind === 'applied', Boolean, 15_000);
     const m = await readMatch(mid);
     const w = W.viewerUid;
@@ -220,7 +235,7 @@ describe.skipIf(!DB_HOST)(`ranked results on the emulators (${PROJECT})`, { time
   });
 
   it('a sore loser withholds the ok: the winner applies once the window has passed', async () => {
-    // P sits idle; after the turn window, W times out each of P's steps at once (afk, W's claim).
+    // P sits idle: in each step W claims the timeout once P's turn time is over, and passes (afk, W's claim).
     const { mid } = await worked();
     const loser = { autoConfirm: false, autoApply: false };
     const first = await playing(mid, { a: loser, b: loser });
@@ -232,14 +247,14 @@ describe.skipIf(!DB_HOST)(`ranked results on the emulators (${PROJECT})`, { time
     const sW = session(winner, mid);
     await sW.start();
     await inSync(sW, P);
-    const ws = sW.head()!.ws;
     const seen: string[] = [];
     sW.onRankedResult((r) => seen.push(r.kind));
-    await until('the turn window over', () => winner.now() >= ws + L.windowMs + 200, Boolean, 20_000);
-    for (let i = 0; i < 8 && !hasResult(sW.result()); i++) {
+    for (let strikes = 1; strikes <= L.afkLimit; strikes++) {
       await inSync(sW, P);
-      const r = await sW.submit({ t: 'claimTimeout' });
-      if (!r.ok) throw new Error(`claimTimeout: ${r.code}: ${r.reason}`);
+      const { at } = sW.head()!;
+      await until("P's turn time over", () => winner.now() >= at + L.turnMs + 200);
+      await send(sW, 'claimTimeout', P);
+      if (strikes < L.afkLimit) await send(sW, 'passPriority');
     }
     const claim = sW.result()!.claim!;
     expect(claim).toMatchObject({ w: winner.uid, why: 'afk', by: winner.uid });
@@ -388,8 +403,9 @@ describe.skipIf(!DB_HOST)(`ranked results on the emulators (${PROJECT})`, { time
       const { mid } = await worked();
       const { P, W } = await playing(mid);
       const winner = player(W.viewerUid);
+      await idle(P, W);
       await W.dispose(); // the winner reloads before the claim comes
-      await idleOut(P);
+      await loseByAfk(P);
       await rest(`active/${winner.uid}`, 'DELETE'); // the opponent may let it go
       expect(await rest(`rk/pend/${winner.uid}`)).toBe(mid);
       const r = resolverOf(winner);

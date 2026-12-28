@@ -10,7 +10,8 @@ import { RITUAL_RECIPES, TWO_FOR_A_CARD, createInitialGameState } from '../../sr
 import { applyAction } from '../../src/game/reducer';
 import { RITUALS } from '../../src/screens/board/popups';
 import { ENTRIES, OTHER_RITUALS, RECIPE_LINES, find, formable, marked, wordsOf, type Entry, type Now, type Section } from '../../src/ui/rulesLookup';
-import type { CardInstance, GameState } from '../../src/types';
+import type { CardInstance, GameState, StackEntry } from '../../src/types';
+import { playsOf } from '../lib/stack';
 import { SEED, withPlayer } from '../match/local/fakes';
 
 const ANN = 'uid-ann-7f3';
@@ -77,9 +78,9 @@ describe('the rituals', () => {
 
   it("each with the rule book's line for it, those of the ritual zone first", () => {
     expect(named('Ignite Surge')).toMatchObject({ meta: 'Action ritual · on your turn', text: rulebook.ACTION_RITUALS[0] });
-    expect(named('Flame Wave')).toMatchObject({ meta: 'Stack ritual · whenever a stack exists', text: rulebook.STACK_RITUALS[2] });
+    expect(named('Flame Wave')).toMatchObject({ meta: "Stack ritual · on either player's turn", text: rulebook.STACK_RITUALS[2] });
     expect(named('Cultivate')).toMatchObject({ meta: 'Player ritual', text: rulebook.PLAYER_RITUALS[0] });
-    expect(named(TWO_FOR_A_CARD)).toMatchObject({ meta: 'Ritual · any time', text: rulebook.GENERAL[7] });
+    expect(named(TWO_FOR_A_CARD)).toMatchObject({ meta: "Ritual · on either player's turn", text: rulebook.GENERAL[7] });
     expect(titles.slice(0, 6)).toEqual(['Ignite Surge', 'Primal Ignite', 'Sac Ancient + 2 Lands', 'Three of a Name', 'Flock Control', 'Void Cancel']);
     expect(titles).toHaveLength(20);
   });
@@ -91,7 +92,8 @@ describe('the rituals', () => {
     expect(cardsOf('Power Summon')).toEqual(['being:Power 5', 'spike', 'grow']);
     expect(cardsOf('Storm Flyer')).toEqual(['flyer', 'cancel', 'ignite']);
     expect(cardsOf(TWO_FOR_A_CARD)).toEqual(['landscape', 'landscape', 'or', 'being', 'being']);
-    expect(cardsOf('Three of a Name')).toEqual(['being', 'being', 'being', 'ignite', 'or', 'spike']);
+    // Whose beings: the opponent's. Nobody needs one of their own for it.
+    expect(cardsOf('Three of a Name')).toEqual(['being:Their being', 'being:Their being', 'being:Their being', 'ignite', 'or', 'spike']);
     expect(cardsOf('Cultivate')).toEqual([]);
   });
 });
@@ -103,7 +105,7 @@ describe('the cards', () => {
       'Nest of Swarm', 'Misty Isle', 'Smoldering Volcano', 'Cavern of the See', 'Field of Imagination',
       'Landscape', 'Insect', 'Merfolk', 'Pondus', 'Cephalodon', 'Shroon', 'Wasp', 'Ignite', 'Cancel', 'Grow', 'Spike',
     ]);
-    expect(cards.find((e) => e.title === 'Ignite')).toMatchObject({ meta: 'Card · spell · costs 1 WP', text: 'Deal 2 damage to any target, and 1 more for each other Ignite on the stack.' });
+    expect(cards.find((e) => e.title === 'Ignite')).toMatchObject({ meta: 'Card · spell · costs 1 WP', text: 'Deal 2 damage to any target, and 1 more for each other Ignite cast on the same stack.' });
     expect(cards.find((e) => e.title === 'Wasp')?.meta).toBe('Card · being · 2/3 · flyer');
     expect(cards.find((e) => e.title === 'Misty Isle')?.meta).toBe('Card · ancient');
   });
@@ -112,11 +114,11 @@ describe('the cards', () => {
 describe('the search', () => {
   it('finds what has every word in it, case aside: the rituals of a card, the rules about it, and the card', () => {
     const ignite = find(wordsOf('IGNITE'));
-    expect(ignite.filter((e) => e.kind === 'ritual').map((e) => e.title)).toEqual(['Ignite Surge', 'Primal Ignite', 'Three of a Name', 'Flame Wave', 'Storm Flyer']);
+    expect(ignite.filter((e) => e.kind === 'ritual').map((e) => e.title)).toEqual(['Ignite Surge', 'Primal Ignite', 'Three of a Name', 'Flame Wave', 'Storm Flyer', 'Final Blow']);
     expect(ignite.filter((e) => e.kind === 'rule').map((e) => e.text)).toEqual([rulebook.CASTING[4]]);
     expect(ignite.filter((e) => e.kind === 'card').map((e) => e.title)).toEqual(['Ignite']);
     expect(find(wordsOf('  ignite   surge ')).map((e) => e.title)).toEqual(['Ignite Surge']);
-    expect(find(wordsOf('merfolk')).map((e) => e.title)).toEqual(['Ignite Surge', 'Merfolk']);
+    expect(find(wordsOf('merfolk')).map((e) => e.title)).toEqual(['Ignite Surge', 'Power Summon', 'Merfolk']);
   });
 
   it('finds all without a word, and nothing for words that no entry has together', () => {
@@ -145,9 +147,14 @@ describe('the rituals that the player can form now', () => {
     return { ...s, currentTurn: ANN, phase: 'play1', combatStep: 'none', priorityPlayer: ANN, stack: [] };
   }
   const now = (gs: GameState, can: readonly ActionType[] = [], plays: readonly string[] = []): Now => ({ gs, uid: ANN, can: (t) => can.includes(t), plays: () => plays });
-  /** One card on the stack, and the plays so far. */
-  const onTheStack = (gs: GameState, history: ReadonlyArray<readonly [defId: string, by: string]>): GameState =>
-    ({ ...gs, stack: [{}] as unknown as GameState['stack'], stackHistoryPlays: history.map(([defId, playerId]) => ({ defId, playerId })) });
+  /** These cards on the stack, bottom first, a Cancel aimed at the one under it. */
+  const onTheStack = (gs: GameState, cards: ReadonlyArray<readonly [defId: string, by: string]>): GameState => {
+    const stack = cards.map(([cardDefId, playerId], i): StackEntry => ({
+      id: `c${900 + i}`, cardInstanceId: `c${800 + i}`, cardDefId, playerId, paid: 0,
+      ...(cardDefId === 'cancel' && i > 0 && { target: `c${899 + i}` }),
+    }));
+    return { ...gs, stack, stackHistoryPlays: playsOf(stack) };
+  };
 
   it("those of the ritual zone in the player's turn, with the cards they have, when the rules let them add to it", () => {
     expect([...formable(now(annsTurn(), ['ritualAdd']))].sort()).toEqual(['Ignite Surge', TWO_FOR_A_CARD]);
@@ -170,7 +177,16 @@ describe('the rituals that the player can form now', () => {
     // Grow and Grow by one player are no ritual.
     expect([...formable(now(onTheStack(annsTurn(), [['grow', ANN]]), [], ['c3']))]).toEqual([]);
     // Without a stack nothing completes one.
-    expect([...formable(now({ ...annsTurn(), stackHistoryPlays: [{ defId: 'cancel', playerId: BO }, { defId: 'cancel', playerId: ANN }] }, [], ['c2']))]).toEqual([]);
+    expect([...formable(now({ ...cancels, stack: [] }, [], ['c2']))]).toEqual([]);
+  });
+
+  it('a Cancel by what it takes: at either Grow it breaks the Ancient Stasis, and completes a Knowledge Draw', () => {
+    const withCancel = (...cards: ReadonlyArray<readonly [defId: string, by: string]>) => [...formable(now(onTheStack(annsTurn(), cards), [], ['c4']))];
+    expect(withCancel(['grow', ANN], ['grow', BO])).toEqual(['Knowledge Draw']);
+    // The same at a card of a Flame Wave.
+    expect(withCancel(['ignite', ANN], ['ignite', BO], ['grow', BO])).toEqual(['Knowledge Draw']);
+    // No Grow right under it.
+    expect(withCancel(['grow', BO], ['ignite', ANN])).toEqual([]);
   });
 
   it('a ritual of its own button when the rules allow its move', () => {

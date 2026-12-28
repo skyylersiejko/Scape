@@ -27,6 +27,7 @@ import { CARD_DEFS } from '../../src/game/constants';
 import { getPlayerState } from '../../src/game/engine';
 import { finalBlowPlan, type FinalBlowPlan } from '../../src/game/finalBlow';
 import { applyAction } from '../../src/game/reducer';
+import { playsOf } from '../lib/stack';
 import { P1, P2, STRANGER, accepted, card, deepFreeze, local, online, other, patchPlayer, run, turnState } from '../reducer/fixtures';
 
 // ─── Positions ──────────────────────────────────────────────────────────────
@@ -90,12 +91,8 @@ function position(pos: Pos, W: string, turn: string = W): GameState {
   return deepFreeze({
     ...s,
     stack,
-    stackHistoryPlays: stack.map(e => ({ defId: e.cardDefId, playerId: e.playerId })),
-
-    stackPassPriority: {
-      stackOrder: Object.fromEntries(stack.map((e, i) => [e.id, i + 1])),
-      passOrder: pos.passed ? { [uidOf(pos.passed)]: 1 } : {},
-    },
+    stackHistoryPlays: playsOf(stack),
+    ...(pos.passed && { passedBy: uidOf(pos.passed) }),
     finalBlow: { uid: uidOf(pos.striker), both: pos.both ?? false },
   });
 }

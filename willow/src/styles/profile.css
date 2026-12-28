@@ -18,12 +18,13 @@
 /* ── The card as a page, in the frame of page.css and on the lobby's ground ────── */
 
 .page.pf-screen { background: var(--lobby-ground); }
-.page-card.pf-page { container-type: inline-size; gap: 20px; width: min(820px, 100%); border-color: var(--line); box-shadow: none; }
+.page-card.pf-page { gap: 20px; width: min(820px, 100%); border-color: var(--line); box-shadow: none; }
 .pf-back { align-self: flex-start; }
 
 /* ── The card ──────────────────────────────────────────────────────────────────── */
 
 .pf-card { display: flex; flex-direction: column; gap: 16px; }
+.pf-page > .pf-card { container-type: inline-size; } /* in the lobby it is the tab's page (lobby.css) */
 .pf-card [hidden] { display: none; }
 .pf-box { min-width: 0; padding: 10px 12px; background: var(--box); border: 2px solid #000; box-shadow: inset 0 0 0 2px var(--bevel); }
 .pf-dim { font-size: 13px; line-height: 1.4; color: var(--text-dim); }
@@ -119,6 +120,8 @@ button.pf-small { min-height: 36px; padding: 4px 10px; font-size: 12px; }
   .picker-row.is-frames { grid-template-columns: repeat(4, auto); }
 }
 
+@media (max-width: 599.98px) { .pf-nudge > button { align-self: stretch; min-height: 48px; } }
+@media (max-height: 500px) { .page-card.pf-page { gap: 10px; padding-block: 12px; } }
 @media (max-width: 480px) {
   .page.pf-screen { --side: 0px; }
   .page-card.pf-page { border-inline: 0; }

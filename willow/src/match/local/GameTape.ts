@@ -96,19 +96,21 @@ export class GameTape {
   /** Whether `action` belongs to the open attackers' or blocks' step; the step's end closes it with what stands then. */
   private inStep(open: Open, before: GameState, action: GameAction): boolean {
     const me = getPlayerState(before, this.player);
-    if (open.kind === 'k' && (action.t === 'declareAttackers' || action.t === 'advancePhase')) {
-      if (action.t === 'advancePhase') {
+    // A pass, with Space, ends either step as its button does (actions/priority.ts).
+    const pass = action.t === 'passPriority';
+    if (open.kind === 'k' && (pass || action.t === 'declareAttackers' || action.t === 'advancePhase')) {
+      if (action.t !== 'declareAttackers') {
         if (me.attackers.length > 0) open.moves.push({ t: 'declareAttackers', cardIds: [...me.attackers], on: true });
-        open.moves.push(action);
+        open.moves.push({ t: 'advancePhase' });
         this.close();
       }
       return true;
     }
-    if (open.kind === 'b' && (action.t === 'declareBlockers' || action.t === 'withdrawBlockers' || action.t === 'finishBlocks')) {
-      if (action.t === 'finishBlocks') {
+    if (open.kind === 'b' && (pass || action.t === 'declareBlockers' || action.t === 'withdrawBlockers' || action.t === 'finishBlocks')) {
+      if (pass || action.t === 'finishBlocks') {
         const pairs = Object.entries(me.blockers) as Array<[string, string]>;
         if (pairs.length > 0) open.moves.push({ t: 'declareBlockers', pairs });
-        open.moves.push(action);
+        open.moves.push({ t: 'finishBlocks' });
         this.close();
       }
       return true;

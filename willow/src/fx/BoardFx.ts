@@ -45,6 +45,11 @@ export class BoardFx {
     }, () => {});
   }
 
+  /** The player plays this card of their hand: its picture starts where it lies now. */
+  leaves(cardId: string): void {
+    safely(() => this.motion.leaves(cardId), undefined);
+  }
+
   /** The board has been drawn anew. */
   redrawn(): void {
     safely(() => this.motion.redrawn(), undefined);

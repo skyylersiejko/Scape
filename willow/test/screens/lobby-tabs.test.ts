@@ -24,11 +24,11 @@ vi.mock('../../src/ui/friend-actions', () => ({
   },
 }));
 
-/** A window of this size, as the lobby's media queries see it. */
+/** A window of this size, as the lobby's media queries see it. A comma in a query is an "or". */
 function fakeWindow(size: [width: number, height: number]) {
   const listeners = new Set<() => void>();
-  const says = (query: string): boolean => [...query.matchAll(/\((min|max)-(width|height): ([\d.]+)px\)/g)]
-    .every(([, end, side, px]) => (end === 'min' ? size[side === 'width' ? 0 : 1] >= Number(px) : size[side === 'width' ? 0 : 1] <= Number(px)));
+  const says = (query: string): boolean => query.split(',').some((part) => [...part.matchAll(/\((min|max)-(width|height): ([\d.]+)px\)/g)]
+    .every(([, end, side, px]) => (end === 'min' ? size[side === 'width' ? 0 : 1] >= Number(px) : size[side === 'width' ? 0 : 1] <= Number(px))));
   return {
     matchMedia: (query: string): MediaWatch => ({
       get matches() { return query.includes('reduced-motion') ? false : says(query); },
@@ -41,6 +41,7 @@ function fakeWindow(size: [width: number, height: number]) {
 }
 const DESKTOP: [number, number] = [1440, 900];
 const PHONE: [number, number] = [390, 844];
+const PHONE_SIDE: [number, number] = [932, 430];
 
 type Seen = Array<{ place: LobbySection; visible: boolean; online: OnlineSnapshot | null }>;
 
@@ -163,6 +164,19 @@ describe("the lobby's layout", () => {
     expect(watching(seen)).toBe('profile past');
     press('people'); // where the player was
     expect(shown()).toBe('players');
+  });
+
+  it('a phone on its side: one tab at a time whatever its width, and the tabs in the bar; turned upright they are back over the page', () => {
+    const { view } = setup(PHONE_SIDE);
+    const over = () => $('.lobby-tabs')!.nextElementSibling;
+    expect([root().dataset.layout, tabs(), shown()]).toEqual(['narrow', 'Play* Profile People', 'play']);
+    expect([over(), $('.lobby-tabs')!.parentElement]).toEqual([$('.lobby-bar-end'), $('.lobby-navbar')]);
+    press('people');
+    view.resize(...PHONE);
+    expect([tabs(), choice(), shown()]).toEqual(['Play Profile People*', 'Chat* Friends Online', 'chat']);
+    expect(over()).toBe($('.lobby-pages'));
+    view.resize(...PHONE_SIDE);
+    expect([shown(), over()]).toEqual(['chat', $('.lobby-bar-end')]);
   });
 
   it('a change of tabs leaves a search alone, and its line stays over every tab', () => {

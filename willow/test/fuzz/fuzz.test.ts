@@ -1,8 +1,9 @@
 // The fuzz harness's quick part (retention design §7.2, §4.9), for `npm test`: seeded
-// whole games from real starts, online and local, with every invariant of §7.2 and the
-// turn window's rules checked on every move; hostile logs from some of them; auto-pass
-// measured in their windows; and a planted failure shortened. The long run is
-// test/fuzz/long.test.ts, started by hand (tools/fuzz/long.mjs).
+// whole games from real starts, online and local, with every invariant of §7.2, the turn
+// window's rules, and priority and the stack as in Magic (lib/priority.ts) checked on every
+// move; hostile logs from some of them; auto-pass measured in their windows; and a planted
+// failure shortened. The long run is test/fuzz/long.test.ts, started by hand
+// (tools/fuzz/long.mjs).
 //
 // A failure names the seed, the step and the shortest list of moves found that still
 // shows it. To repeat seed N with every check on every move:
@@ -15,8 +16,8 @@ import { playFuzzGame, specFor } from './lib/play';
 import { replaySteps, shrink } from './lib/shrink';
 import type { Repro } from './lib/shrink';
 
-/** Seeds 1-72, seed 105 (a final-blow window) and seed 170 (a claim that only the turn window allows) cover every scenario below; about 10 s. */
-const SEEDS: ReadonlyArray<[number, number]> = [[1, 72], [105, 105], [170, 170]];
+/** Two ranges that together meet every scenario below; about 10 s. */
+const SEEDS: ReadonlyArray<[number, number]> = [[1, 36], [241, 276]];
 
 const runs = SEEDS.map(([from, to]) => runSeeds({ from, to, level: 'ci', hostileEvery: 4, autopass: true, legalEvery: 12, shrink: true }));
 const repros: Repro[] = runs.flatMap(r => r.repros);
@@ -50,6 +51,14 @@ describe('fuzz: seeded whole games (§7.2)', () => {
     expect(stats.refusedByRules).toBeGreaterThan(0);
     expect(stats.alternatives).toBeGreaterThan(100);
     expect(stats.windowsOpened).toBeGreaterThan(0);
+    // Cards that resolved one at a time, steps that both passed in, and rituals of the stack, one of them broken by a Cancel.
+    expect(stats.priority.resolved).toBeGreaterThan(150);
+    expect(stats.priority.withMoreBelow).toBeGreaterThan(50);
+    expect(stats.priority.stepsPassed).toBeGreaterThan(500);
+    expect(stats.priority.stackRituals).toBeGreaterThan(0);
+    expect(stats.priority.brokenRituals).toBeGreaterThan(0);
+    // Ignites and Spikes that hit something else than their target, or nothing.
+    expect(stats.priority.missed).toBeGreaterThan(20);
     expect(stats.bounds.afk).toBeGreaterThan(0);
     expect(stats.bounds.abandon).toBeGreaterThan(0);
     expect(stats.illegalTried).toBeGreaterThan(300);

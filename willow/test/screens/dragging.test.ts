@@ -2,7 +2,7 @@
 // Dragging with the mouse: a card of the hand onto the table or to another place in the hand, a being into the
 // fight, a landscape into the ritual zone. Which card goes where, what is marked on the way, and the card that goes
 // along, held where the pointer took it; the moves themselves are the reducer's. Ann's screen of a match against
-// Bo, on both boards.
+// Bo, on every board.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { CardInstance, CombatStep, GamePhase, GameState } from '../../src/types';
 import { createInitialGameState } from '../../src/game/engine';
@@ -10,7 +10,7 @@ import { applyAction } from '../../src/game/reducer';
 import { GameScreen } from '../../src/screens/GameScreen';
 import { seen } from '../ui/seen';
 import { drag, mouse, moveOver, press, release } from '../ui/drag';
-import { DESKTOP, FakeOnlineController, PHONE, SEED, T, mount, windowSize, withPlayer } from '../match/local/fakes';
+import { DESKTOP, FakeOnlineController, PHONE, SEED, T, TABLET, mount, windowSize, withPlayer } from '../match/local/fakes';
 
 const ANN = 'uid-ann-7f3';
 const BO = 'uid-bo-21c';
@@ -63,7 +63,7 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-describe.each([['the wide board', DESKTOP], ['the phones\' board', PHONE]] as const)('dragging on %s', (_board, size) => {
+describe.each([['the wide board', DESKTOP], ['the small board', TABLET], ['a phone\'s board', PHONE]] as const)('dragging on %s', (_board, size) => {
   beforeEach(() => windowSize(size));
 
   it('a being or a landscape of the hand is played on its own row, and only there', () => {
@@ -94,7 +94,7 @@ describe.each([['the wide board', DESKTOP], ['the phones\' board', PHONE]] as co
 
   it('a being in play goes into the fight, and a landscape into the ritual zone', () => {
     const fight = open(annsTurn('combat', 'attackers'));
-    drag(fight.card(played('pondus')), fight.q('#attack-zone'));
+    drag(fight.card(played('pondus')), fight.q('[data-drop="attack"]')); // a phone's board has the other side for it
     expect(fight.ctl.acts).toEqual([{ t: 'declareAttackers', cardIds: [played('pondus')], on: true }]);
     screen!.destroy();
 

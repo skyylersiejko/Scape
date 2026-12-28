@@ -8,7 +8,7 @@ import { ACTION_FAMILIES } from '../../src/game/actions/types';
 import { appendedLogLines, applyAction } from '../../src/game/reducer';
 import { deadlineMatches, getPending } from '../../src/game/pending';
 import {
-  P1, P2, STRANGER, T0, accepted, baseState, combatState, deepFreeze, local, online, pregameState, run,
+  P1, P2, STRANGER, T0, accepted, baseState, cid, combatState, deepFreeze, local, online, pregameState, rejected, run,
   turnState, withStack,
 } from './fixtures';
 
@@ -62,8 +62,8 @@ describe('never throws, whatever the input', () => {
 
   it('a handler that throws becomes a rejection', () => {
     const r = applyAction(baseState({ p1State: { ...baseState().p1State, battlefield: null as never } }), P1,
-      { t: 'advancePhase' }, online());
-    expect(r.ok).toBe(false);
+      { t: 'sacrificeLandscape', cardId: cid(P1, 'l1') }, online());
+    expect(rejected(r)).toMatch(/^internal error: /);
   });
 });
 
@@ -71,10 +71,12 @@ describe('fuzz: random actions from random players', () => {
   const starts: Array<() => GameState> = [
     () => baseState(),
     () => turnState(P2, P2, { phase: 'replenish' }),
+    () => turnState(P1, P1, { phase: 'draw' }),
     () => combatState(P1, 'attackers'),
     () => combatState(P2, 'blocks', P1),
-    () => withStack(combatState(P1, 'blocks'), P2, P1),
+    () => withStack(combatState(P1, 'attacked'), P2, P1),
     () => ({ ...combatState(P2, 'pre-damage'), pendingDamageChoice: true }),
+    () => combatState(P1, 'after', P2),
     () => pregameState(),
     () => turnState(P1, P1, { pendingDiscard: { uid: P1, n: 1 } }),
   ];

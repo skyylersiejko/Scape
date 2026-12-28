@@ -1,6 +1,6 @@
 // What a player can do right now, and whether any of it is worth stopping for.
 // Three features use it:
-// - auto-pass skips a response window only when responseReasons() is empty;
+// - auto-pass lets a window go by only when stopReasons() is empty;
 // - the touch action sheet lists what one card can do: legalActionsForCard();
 // - the board's dialogs offer what is legal (legalOf()) and say why a choice is not (whyIllegal()),
 //   and the board asks first when a move would lose the game (attempt()).
@@ -13,13 +13,14 @@
 // Pure functions of the state and the clock passed in: no DOM, no Date.now, no
 // randomness, inputs never changed. The answers never enter a state or a match log.
 import type { CardInstance, CardType, GameState, PendingKind, PlayerGameState } from '../types';
-import { mainActionError } from './actions/abilities';
+import { mainActionError } from './actions/plays';
 import type { ActionOf, ActionType, CardId, GameAction, Target, Uid } from './actions/types';
 import { ANCIENTS, CARD_DEFS, WIN_CONDITION_LANDSCAPES } from './constants';
-import { completesRitual, getOpponentState, getPlayerState, makeInstance, readyRitual, setPlayerState } from './engine';
+import { anyBlockPossible, completesRitual, getOpponentState, getPlayerState, makeInstance, readyRitual, setPlayerState } from './engine';
+import { finalBlowPlan } from './finalBlow';
 import { getPending, opponentOf } from './pending';
 import { applyAction } from './reducer';
-import { inPlay, landless, priceOf, studyDamage, studyWorth } from './rules';
+import { inPlay, isOnePlayers, landless, priceOf, studyDamage, studyWorth } from './rules';
 
 /** What the answers may depend on besides the state: ApplyCtx's two fields. */
 export interface LegalCtx {
@@ -357,7 +358,7 @@ export function hasNonPassAction(state: GameState, uid: Uid, ctx: LegalCtx): boo
 // ─── Where a window leads ───────────────────────────────────────────────────
 
 /** The waits a pass answers. In every other wait the game wants a decision. */
-const WINDOWS: ReadonlySet<PendingKind> = new Set<PendingKind>(['stack', 'predamage', 'respond', 'blocks']);
+export const WINDOWS: ReadonlySet<PendingKind> = new Set<PendingKind>(['stack', 'predamage', 'respond', 'blocks']);
 const PASS: GameAction = { t: 'passPriority' };
 const LAST_BREATH: GameAction = { t: 'lastBreath' };
 
@@ -366,38 +367,49 @@ const isDecided = (s: GameState): boolean => !!s.winner || !!s.aborted || !!s.fi
 
 /**
  * Where the open window leads if nobody does anything but pass: a pass for whoever holds
- * priority, again and again, until the window is over. That is at most two passes; then
- * the stack has resolved, combat damage is dealt, the blocks are final, or priority is
- * back with the turn player. The result can be a finished game, or an open final-blow
- * window.
- *
- * When the passes lead straight into combat damage, the attacker's choice of how it adds
- * up is made too, the way that hurts more: the defender gets no window in between.
+ * priority, again and again, until the window is over: the stack has resolved to its last card, or
+ * the next step has begun (after the last answers: the combat damage is dealt). The result can be a
+ * finished game, or an open final-blow window.
  *
  * Returns `state` itself when the game waits on a decision instead of a pass (a main
- * phase, a final blow, a discard, ...), and stops after `maxSteps` actions.
+ * phase, a final blow, a discard, ...).
  */
-export function projectWindow(state: GameState, ctx: LegalCtx, maxSteps = 4): GameState {
+export function projectWindow(state: GameState, ctx: LegalCtx): GameState {
   const window = getPending(state)?.kind;
-  if (window === undefined || !WINDOWS.has(window)) return state;
+  return window !== undefined && WINDOWS.has(window) ? passedOut(state, state, ctx) : state;
+}
+
+/** `state`, once both players have passed to the end of the window that `from` waits in: its stack is empty, or without a card on it its step is over. */
+function passedOut(state: GameState, from: GameState, ctx: LegalCtx): GameState {
+  const over = (s: GameState): boolean => (from.stack.length > 0 ? s.stack.length === 0
+    : s.phase !== from.phase || s.combatStep !== from.combatStep || s.turnNumber !== from.turnNumber);
   let s = state;
-  for (let step = 0; step < maxSteps; step++) {
-    const wait = getPending(s);
-    if (wait?.kind === 'damageChoice') return worstDamage(s, wait.actors[0], ctx);
-    const next = wait?.kind === window ? attempt(s, wait.actors[0], PASS, ctx) : null;
-    if (!next) break;
+  while (!over(s) && !s.winner && !s.aborted && !(s.finalBlow && s.stack.length === 0)) {
+    const next = attempt(s, s.priorityPlayer, PASS, ctx);
+    if (!next) break; // a choice is owed first
     s = next;
   }
   return s;
 }
 
-/** The state after the attacker's damage choice that leaves the defender with less WP. */
-function worstDamage(state: GameState, attacker: Uid, ctx: LegalCtx): GameState {
-  const wpLeft = (s: GameState) => getOpponentState(s, attacker).willPower;
-  const [first, ...rest] = accepted(state, attacker, GENERATORS.chooseDamageMode(boardOf(state, attacker)), ctx);
-  if (!first) return state;
-  return rest.reduce((worst, { next }) => (wpLeft(next) < wpLeft(worst) ? next : worst), first.next);
+/**
+ * Whether the open window is one that a player lets go by even with a card they could cast, as Magic's own
+ * programs do: the same card can be cast in a window near it that does stop. For the turn player, who has their play
+ * phases, these are the draw, the end, and every step of a combat but the last answers before the damage. The other
+ * player stops there too, before the attackers are chosen, once the attack is declared if they can block, and as the
+ * turn ends.
+ */
+export function isQuiet(state: GameState, uid: Uid): boolean {
+  if (state.stack.length > 0 || state.finalBlow || getPending(state)?.kind !== 'respond') return false;
+  const { phase, combatStep, currentTurn } = state;
+  if (currentTurn === uid || phase === 'draw' || phase === 'play1' || phase === 'play2') return true;
+  return combatStep === 'after' || (combatStep === 'attacked' && !anyBlockPossible(state) && !swarmCanBlock(state, uid));
 }
+
+/** Once the attack on `uid` is declared: whether the Insects of a Nest of Swarm that they still have could block it. They have to come before the blockers are chosen. */
+const swarmCanBlock = (state: GameState, uid: Uid): boolean =>
+  state.combatStep === 'attacked' && state.currentTurn !== uid
+  && getPlayerState(state, uid).ancient?.defId === 'nest_of_swarm' && anyBlockPossible(state, [makeInstance('insect', '')]);
 
 // ─── Reasons to stop ─────────────────────────────────────────────────────────
 
@@ -434,9 +446,12 @@ const can = <T extends ActionType>(w: Window, t: T, s: GameState = w.state, only
 const tidy = (s: GameState, uid: Uid, ctx: LegalCtx): GameState =>
   GENERATORS.ritualRemove(boardOf(s, uid)).reduce((out, a) => attempt(out, uid, a, ctx) ?? out, s);
 
-/** `s` after `uid` sacrifices its landscapes one by one, for as long as the rules allow it. */
-const harvest = (s: GameState, uid: Uid, ctx: LegalCtx): GameState =>
-  GENERATORS.sacrificeLandscape(boardOf(s, uid)).reduce((out, a) => attempt(out, uid, a, ctx) ?? out, s);
+/** `s` after `uid` sacrifices its landscapes one by one, all but `keep` of them, for as long as the rules allow it. */
+const harvest = (s: GameState, uid: Uid, ctx: LegalCtx, keep = 0): GameState =>
+  GENERATORS.sacrificeLandscape(boardOf(s, uid)).slice(keep).reduce((out, a) => attempt(out, uid, a, ctx) ?? out, s);
+
+/** The most WP I can have, and the most with a landscape left: where the turn ends next, giving up the last one loses the game. */
+const harvests = (w: Window): GameState[] => [w.harvested, harvest(w.tidied, w.uid, w.ctx, 1)];
 
 /**
  * Whether Last Breath is within my reach here: with ten cards in the yard, or once the landscapes and three cards of the
@@ -444,7 +459,11 @@ const harvest = (s: GameState, uid: Uid, ctx: LegalCtx): GameState =>
  */
 function lastBreathInReach(w: Window): boolean {
   const discards = GENERATORS.discardThree(boardOf(w.harvested, w.uid)).slice(0, 1);
-  return [w.tidied, w.harvested, make(w, discards, w.harvested)].some(s => s !== null && tryIt(w, LAST_BREATH, s) !== null);
+  const spared = harvests(w);
+  return [w.tidied, ...spared, ...spared.map(s => make(w, discards, s))].some(s => {
+    const saved = s && tryIt(w, LAST_BREATH, s);
+    return !!saved && projectWindow(saved, w.ctx).winner !== opponentOf(saved, w.uid);
+  });
 }
 
 /** What two lines of play must agree on to come to the same thing. Leaves out the log, the clock, the ids and the order cards lie in. */
@@ -460,21 +479,31 @@ function position(s: GameState): string {
 /**
  * Whether `moves`, made with my ritual zone emptied, can be made just as well after the window:
  * making them now and then passing comes to the same position as passing first. Not when one of
- * them is gone by then, nor when they win now. Moves I can't make now don't count.
+ * them is gone by then, nor when they win now. Moves I can't make now don't count, nor those that
+ * lose the game now.
  */
 function canWait(w: Window, moves: readonly GameAction[]): boolean {
   const now = make(w, moves, w.tidied);
   if (!now) return true;
-  // Afterwards it may be the opponent's turn: the local rules leave out whose turn it is. What
-  // needs priority waits until I have it again.
-  const later = make(w, moves, { ...w.end, priorityPlayer: w.uid }, { ...w.ctx, online: false });
-  const passed = projectWindow(now, w.ctx);
-  // A card cast in combat resolves, and then the window goes on that it was cast in.
-  const here = w.kind !== 'stack' && now.stack.length > 0 && getPending(passed)?.kind === w.kind ? projectWindow(passed, w.ctx) : passed;
-  return later !== null && here.winner !== w.uid
-    // A card played afterwards still has to resolve; any other window open by then is a new one.
-    && position(here) === position(later.stack.length > 0 ? projectWindow(later, w.ctx) : later);
+  const here = passedOut(now, w.state, w.ctx);
+  if (here.winner) return here.winner !== w.uid;
+  const later = make(w, moves, openAgain(w), { ...w.ctx, online: false });
+  return later !== null && position(here) === position(settledLater(w, later));
 }
+
+/**
+ * The end of the window with me to act: what I would still do then. It may be the opponent's turn: the local rules
+ * leave out whose turn it is. What needs priority waits until I have it again, and until the step is over that is one
+ * player's alone (rules.ts isOnePlayers).
+ */
+function openAgain({ end, uid }: Window): GameState {
+  const step: Partial<GameState> = !isOnePlayers(end) ? {} : end.phase === 'combat' ? { combatStep: 'pre-damage' } : { phase: 'draw' };
+  return { ...end, ...step, priorityPlayer: uid, pendingDamageChoice: undefined };
+}
+
+/** `later`, once the cards that I cast then have resolved, back in the step in which the window ends. */
+const settledLater = (w: Window, later: GameState): GameState =>
+  ({ ...(later.stack.length > 0 ? passedOut(later, later, w.ctx) : later), phase: w.end.phase, combatStep: w.end.combatStep });
 
 /** A player's landscapes and beings in play, those of the ritual zone included. */
 const keptOf = (p: PlayerGameState): CardInstance[] => [...p.battlefield, ...p.ritualZone].filter(c => isLandscape(c) || isBeing(c));
@@ -482,13 +511,14 @@ const keptOf = (p: PlayerGameState): CardInstance[] => [...p.battlefield, ...p.r
 /**
  * What is worth having, for one player: more of each is better for them. Their yard is left out: a card more or
  * less there is too little to stop for. Damage counts only on the cards of `both`, those in play either way: a card
- * that is gone takes its damage with it, and that is no gain.
+ * that is gone takes its damage with it, and that is no gain. `stoodUp`: their turn has just begun, and every card
+ * of theirs stands again whatever came before.
  */
-function worth(p: PlayerGameState, both: ReadonlySet<CardId>): Record<string, number> {
+function worth(p: PlayerGameState, both: ReadonlySet<CardId>, stoodUp: boolean): Record<string, number> {
   const kept = keptOf(p);
   const out: Record<string, number> = {
     wp: p.willPower, hand: p.hand.length, ancient: p.ancient ? 1 : 0,
-    untapped: kept.filter(c => !c.exhausted).length, unhurt: -kept.reduce((n, c) => n + (both.has(c.id) ? c.counters : 0), 0),
+    untapped: stoodUp ? 0 : kept.filter(c => !c.exhausted).length, unhurt: -kept.reduce((n, c) => n + (both.has(c.id) ? c.counters : 0), 0),
   };
   for (const c of kept) out[c.defId] = (out[c.defId] ?? 0) + 1;
   return out;
@@ -496,9 +526,9 @@ function worth(p: PlayerGameState, both: ReadonlySet<CardId>): Record<string, nu
 
 /**
  * Whether `a` is better for `uid` than `b` in some way: more of something of `uid`'s, or less of something of the
- * opponent's. A finished game is worth its winner alone.
+ * opponent's. A finished game is worth its winner alone. `begins`: whose turn has just begun in both, if one has.
  */
-function betterIn(a: GameState, b: GameState, uid: Uid): boolean {
+function betterIn(a: GameState, b: GameState, uid: Uid, begins: Uid | null): boolean {
   const foe = opponentOf(a, uid);
   if (a.winner || b.winner) return (a.winner === uid && b.winner !== uid) || (b.winner === foe && a.winner !== foe);
   const more = (x: Record<string, number>, y: Record<string, number>) => Object.keys({ ...x, ...y }).some(k => (x[k] ?? 0) > (y[k] ?? 0));
@@ -507,7 +537,7 @@ function betterIn(a: GameState, b: GameState, uid: Uid): boolean {
     const [inA, inB] = [getPlayerState(a, who), getPlayerState(b, who)];
     const there = new Set(ids(keptOf(inB)));
     const both = new Set(ids(keptOf(inA)).filter(id => there.has(id)));
-    return [worth(inA, both), worth(inB, both)];
+    return [worth(inA, both, who === begins), worth(inB, both, who === begins)];
   };
   const [mineA, mineB] = sides(uid);
   const [theirsA, theirsB] = sides(foe);
@@ -522,14 +552,23 @@ function betterIn(a: GameState, b: GameState, uid: Uid): boolean {
 function gainsNow(w: Window, moves: readonly GameAction[]): boolean {
   const now = make(w, moves, w.tidied);
   if (!now || mine(w, now).willPower < 1) return false;
-  const passed = projectWindow(now, w.ctx);
-  // A card cast in combat resolves, and then the window goes on that it was cast in.
-  const here = w.kind !== 'stack' && now.stack.length > 0 && getPending(passed)?.kind === w.kind ? projectWindow(passed, w.ctx) : passed;
+  const here = passedOut(now, w.state, w.ctx);
   if (here.winner) return here.winner === w.uid;
-  // Afterwards it may be the opponent's turn: the local rules leave out whose turn it is.
   const ctx = { ...w.ctx, online: false };
-  const later = moves.reduce((at, a) => attempt(at, w.uid, a, ctx) ?? at, { ...w.end, priorityPlayer: w.uid });
-  return betterIn(here, later.stack.length > 0 ? projectWindow(later, w.ctx) : later, w.uid);
+  const later = moves.reduce((at, a) => attempt(at, w.uid, a, ctx) ?? at, openAgain(w));
+  return betterIn(here, settledLater(w, later), w.uid, w.end.turnNumber === w.state.turnNumber ? null : w.end.currentTurn);
+}
+
+/**
+ * Whether the spells of my hand win here and now: Ignites and Spikes with the landscapes given up that pay for them
+ * (finalBlowPlan; that the opponent might strike back is left out, or a stop would tell that they can't), or the Grows
+ * that I can pay for, which bring my tenth landscape.
+ */
+function winsFromHand(w: Window): boolean {
+  if (finalBlowPlan(w.tidied, w.uid) !== null) return true;
+  const grown = mine(w, w.tidied).hand.filter(c => c.defId === 'grow')
+    .reduce((at, { id: cardId }) => tryIt(w, { t: 'playCard', cardId }, at) ?? at, w.tidied);
+  return grown !== w.tidied && passedOut(grown, w.state, w.ctx).winner === w.uid;
 }
 
 const add = (c: CardInstance): GameAction => ({ t: 'ritualAdd', cardId: c.id });
@@ -574,32 +613,25 @@ function usePlans(w: Window): GameAction[][] {
   ]);
 }
 
-/** At blocks, my Nest of Swarm used, and one of its Insects blocking each attacker: they come in time to block. */
-function swarmBlocks(w: Window): GameAction[][] {
-  const { me, opp } = boardOf(w.tidied, w.uid);
-  if (w.kind !== 'blocks' || me.ancient?.defId !== 'nest_of_swarm') return [];
-  return opp.attackers.map((attacker): GameAction[] =>
-    [...usePlans(w)[0], { t: 'declareBlockers', pairs: [[`c${w.tidied.nextId}`, attacker]] }]);
-}
-
 /**
  * The uses of my Ancient here, as plans (usePlans). And what a Cancel of my hand could bring, after
  * the landscapes it takes to live on: of all the new Ancients a Misty Isle against damage that is to
- * be dealt, and the two that can win at once.
+ * be dealt, the two that can win at once, and a Smoldering Volcano at a being that is hurt, which heals.
  */
 function ancientPlans(w: Window): GameAction[][] {
   const board = boardOf(w.tidied, w.uid);
   const { me } = board;
   const lands = GENERATORS.sacrificeLandscape(board);
-  const uses = usePlans(w);
   const cancel = me.hand.find(c => c.defId === 'cancel');
   const short = cancel ? Math.max(0, priceOf(me, cancel).cost + 1 - me.willPower) : 0;
-  const brought = !cancel || short > lands.length ? []
-    : (['misty_isle', 'smoldering_volcano', 'field_of_imagination'] as const).map((defId): GameAction[] => [
-      ...lands.slice(0, short), { t: 'exileCancel', cardId: cancel.id }, { t: 'reselectAncient', defId },
-      aimed({ t: 'useAncient' }, defId === 'smoldering_volcano' ? 'opponent' : undefined),
-    ]);
-  return [...uses, ...brought];
+  const hurt = ids(inPlay(board.opp).filter(c => isBeing(c) && c.counters > 0));
+  const uses: Array<[Ancient: string, target?: Target]> = [
+    ['misty_isle'], ['field_of_imagination'], ...['opponent', ...hurt].map((target): [string, Target] => ['smoldering_volcano', target]),
+  ];
+  const brought = !cancel || short > lands.length ? [] : uses.map(([defId, target]): GameAction[] => [
+    ...lands.slice(0, short), { t: 'exileCancel', cardId: cancel.id }, { t: 'reselectAncient', defId }, aimed({ t: 'useAncient' }, target),
+  ]);
+  return [...usePlans(w), ...brought];
 }
 
 /**
@@ -608,7 +640,8 @@ function ancientPlans(w: Window): GameAction[][] {
  * those is never worth a stop. With another price only where the price itself can come to something:
  * it gives up a card that I am about to lose; it keeps a card that the first price gives up and that
  * the window does something to or that does something in it (hurt, tapped or gone by its end, or in
- * combat); or it keeps every landscape for a Grow that brings my tenth.
+ * combat); it keeps every landscape for a Grow that brings my tenth; or it gives up landscapes alone
+ * for a Cancel, which could save a being like one that the first price gives up.
  */
 function studyPlans(w: Window): GameAction[][] {
   const board = boardOf(w.tidied, w.uid);
@@ -631,17 +664,30 @@ function studyPlans(w: Window): GameAction[][] {
     const first = firstPrice.get(spell.id)!;
     const tenth = spell.defId === 'grow' && landscapes.size === WIN_CONDITION_LANDSCAPES - 1 && !given.some(id => landscapes.has(id));
     const keepsTouched = first.some(id => touched.has(id) && !given.includes(id));
-    if (given.join() !== first.join() && !tenth && !keepsTouched && given.every(id => kept.has(id))) return [];
-    const lands = GENERATORS.sacrificeLandscape(board).filter(a => !given.includes(a.cardId));
+    const isFirst = given.join() === first.join();
+    if (!isFirst && !tenth && !keepsTouched && given.every(id => kept.has(id))) return [];
+    const cost = CARD_DEFS[spell.defId].cost ?? 0;
+    const keepsBeings = isFirst && spell.defId === 'cancel' && landscapes.size >= cost && given.some(id => !landscapes.has(id));
     const short = Math.max(0, studyDamage(w.state, spell) + 1 - me.willPower);
-    return lands.length < short ? [] : [[...lands.slice(0, short), study]];
+    return [given, ...(keepsBeings ? [[...landscapes].slice(0, cost)] : [])].flatMap(sacrificeIds => {
+      const lands = GENERATORS.sacrificeLandscape(board).filter(a => !sacrificeIds.includes(a.cardId));
+      return lands.length < short ? [] : [[...lands.slice(0, short), { ...study, sacrificeIds }]];
+    });
   });
 }
 
 /**
+ * `s` with an Ignite in `uid`'s hand if they hold any card: whether they have the one that a ritual in their zone still
+ * wants is theirs to know, and a stop only then would tell.
+ */
+function withIgnite(s: GameState, uid: Uid): GameState {
+  const ps = getPlayerState(s, uid);
+  return setPlayerState(s, uid, { ...ps, hand: ps.hand.map((c, i) => (i === 0 ? { ...c, defId: 'ignite' } : c)) });
+}
+
+/**
  * `s` with a Smoldering Volcano for `uid` where they could have one by their next moves: they have a
- * new Ancient to choose, or could exile a Cancel for one. Whether they hold a Cancel is theirs to
- * know, so any card of their hand counts as one.
+ * new Ancient to choose, or could exile a Cancel for one. Any card of their hand counts as one, as above.
  */
 function withVolcano(s: GameState, uid: Uid): GameState {
   const ps = getPlayerState(s, uid);
@@ -652,11 +698,12 @@ function withVolcano(s: GameState, uid: Uid): GameState {
 /**
  * Whether the opponent could bring me to 0 WP after I pass in `s`, before I can act again:
  * damage that never uses the stack, from Smoldering Volcano or from a ritual's Ignite: one that
- * waits in their ritual zone, or one that takes them one more card, formed then.
+ * waits in their ritual zone, or one that takes them one more card, formed then. Or whether they have won by then.
  */
 function canBeFinished(w: Window, s: GameState): boolean {
   const foe = opponentOf(s, w.uid);
-  return [tryIt(w, PASS, s) ?? s, projectWindow(s, w.ctx)].some(at => {
+  return [tryIt(w, PASS, s) ?? s, projectWindow(s, w.ctx)].map(at => withIgnite(at, foe)).some(at => {
+    if (at.winner) return at.winner === foe;
     const formed = (from: GameState | null): GameState[] => {
       const next = from && readyRitual(from, foe) ? attempt(from, foe, FORM, w.ctx) : null;
       return next?.pendingRitualTarget ? [next] : [];
@@ -671,19 +718,30 @@ function canBeFinished(w: Window, s: GameState): boolean {
 }
 
 /**
+ * Whether passing could lose me the game, or leaves me below 1 WP:
+ * - the window decides the game, whoever wins it, or opens a final-blow window. Also when nothing helps, and
+ *   when I would win: whether the opponent can strike back is in their hand, and stopping only then would tell;
+ * - the opponent's next move could finish me before I act again, and landscapes sacrificed now, or Last Breath,
+ *   would prevent it;
+ * - it leaves me without a landscape in the opponent's turn: they can end it next, and I lose the game. Also when
+ *   nothing helps, as above.
+ */
+const couldLose = (w: Window): boolean => isDecided(w.end) || mine(w, w.end).willPower < 1
+  || (canBeFinished(w, w.state) && (harvests(w).some(s => !canBeFinished(w, s)) || lastBreathInReach(w)))
+  || (w.state.currentTurn !== w.uid && landless(mine(w, w.end)));
+
+/**
  * When each reason holds, in the order they are reported. Where
  * passing might cost something, it counts as a reason: a needless stop costs a click, a
  * missed one costs the player their move.
  */
 const REASONS: { readonly [R in ResponseReason]: (w: Window) => boolean } = {
   /**
-   * A card in my hand can be played now: any spell, whatever it would do here, also one that
-   * lies in the ritual zone and can be taken back first. Another card, on my own turn, only if
-   * it can't wait: the tenth landscape wins at once, and a fifth card on the stack draws one
-   * (STACK WAR).
+   * A spell in my hand can be cast now, whatever it would do here, also one that lies in the ritual zone and can
+   * be taken back first. Landscapes and beings are for the play phase with nothing on the stack, which no pass answers.
    */
-  spell: w => mine(w, w.tidied).hand.some(card => plays(boardOf(w.tidied, w.uid), card)
-    .some(a => tryIt(w, a, w.tidied) !== null && (isSpell(card) || !canWait(w, [a])))),
+  spell: w => mine(w, w.tidied).hand.filter(isSpell)
+    .some(card => plays(boardOf(w.tidied, w.uid), card).some(a => tryIt(w, a, w.tidied) !== null)),
 
   /** A spell I can't cast now, but could after sacrificing landscapes. */
   spellAfterSacrifice: w => mine(w, w.tidied).hand.filter(isSpell).some(card => {
@@ -695,12 +753,12 @@ const REASONS: { readonly [R in ResponseReason]: (w: Window) => boolean } = {
    * My Ancient, a new one for a Cancel, or Study, where using it now gains me something that waiting
    * would lose: everybody has an Ancient until they use it, and nearly everybody a spell in the yard
    * and something to give up for it, so a use that only comes to something else later is no reason.
-   * A block by the Insects of my Nest of Swarm is a reason as any block is (block), whatever it comes to.
+   * Insects of my Nest of Swarm that could block are a reason as any block is (block), whatever it comes to.
    * Last Breath only at 1 WP or less, where it costs none: it would save a being then. With more WP it is
    * for a danger alone, or everybody with ten cards in the yard would stop for each scratch. The other
    * abilities are for the play phase, which no pass answers.
    */
-  ability: w => swarmBlocks(w).some(plan => make(w, plan, w.tidied) !== null)
+  ability: w => (swarmCanBlock(w.state, w.uid) && can(w, 'useAncient', w.tidied))
     || [...ancientPlans(w), ...studyPlans(w)].some(plan => gainsNow(w, plan))
     || (mine(w, w.tidied).willPower <= 1 && gainsNow(w, [LAST_BREATH])),
 
@@ -715,32 +773,18 @@ const REASONS: { readonly [R in ResponseReason]: (w: Window) => boolean } = {
       || GENERATORS.ritualDraw(boardOf(w.state, w.uid)).some(a => tryIt(w, a)?.pendingRitualPopup !== undefined);
   },
 
-  /** At blocks: a legal block, also by a being that first comes back from the ritual zone. */
-  block: w => w.kind === 'blocks' && can(w, 'declareBlockers', w.tidied),
+  /** At blocks: a legal block, also by a being that first comes back from the ritual zone, or one that I can still take back: Done Blocking is mine to say. */
+  block: w => w.kind === 'blocks' && (can(w, 'declareBlockers', w.tidied) || can(w, 'withdrawBlockers')),
 
   /**
-   * Passing can cost me what I could still change:
-   * - the window decides the game, whoever wins it, or opens a final-blow window, or
-   *   leaves me below 1 WP. Also when nothing helps, and when I would win: whether the
-   *   opponent can strike back is in their hand, and stopping only then would tell;
-   * - giving something up can't wait: it would be lost to the stack or in combat, or it
-   *   changes how the stack resolves;
-   * - the opponent's next move could finish me before I act again, and landscapes
-   *   sacrificed now, or Last Breath, would prevent it;
-   * - it leaves me without a landscape in the opponent's turn: they can end it next, and I lose
-   *   the game. Also when nothing helps, as above.
+   * Passing can cost me what I could still change: the game (couldLose), or something that I could give up and that
+   * can't wait: it would be lost to the stack or in combat, or it changes how the stack resolves.
    */
-  danger: w => isDecided(w.end) || mine(w, w.end).willPower < 1
-    || anyTimePlans(w).some(plan => !canWait(w, plan))
-    || (canBeFinished(w, w.state) && (!canBeFinished(w, w.harvested) || lastBreathInReach(w)))
-    || (w.state.currentTurn !== w.uid && landless(mine(w, w.end))),
+  danger: w => couldLose(w) || anyTimePlans(w).some(plan => !canWait(w, plan)),
 
-  /**
-   * I still have a ritual's target or a new Ancient to choose, or a ritual's message has just come up. Or the damage
-   * choice, which the attacker may make over a live stack: the damage is dealt before the stack resolves.
-   */
+  /** I still have a ritual's target or a new Ancient to choose, or a ritual's message has just come up. */
   decision: w => w.state.pendingRitualPopup !== undefined
-    || (['resolveRitualTarget', 'cancelRitualTarget', 'reselectAncient', 'chooseDamageMode'] as const).some(t => can(w, t)),
+    || (['resolveRitualTarget', 'cancelRitualTarget', 'reselectAncient'] as const).some(t => can(w, t)),
 };
 
 /**
@@ -751,11 +795,40 @@ const REASONS: { readonly [R in ResponseReason]: (w: Window) => boolean } = {
  * a wait that is not `uid`'s, and a finished game.
  */
 export function responseReasons(state: GameState, uid: Uid, ctx: LegalCtx): ResponseReason[] {
+  const w = windowOf(state, uid, ctx);
+  return w ? reasonsIn(w) : ['decision'];
+}
+
+/** The window that `uid` could pass in `state`, or null when there is none. */
+function windowOf(state: GameState, uid: Uid, ctx: LegalCtx): Window | null {
   const wait = getPending(state);
-  if (!wait || !WINDOWS.has(wait.kind) || !attempt(state, uid, PASS, ctx)) return ['decision'];
+  if (!wait || !WINDOWS.has(wait.kind) || !attempt(state, uid, PASS, ctx)) return null;
   const tidied = tidy(state, uid, ctx);
-  const w: Window = {
-    state, uid, ctx, kind: wait.kind, tidied, end: projectWindow(tidied, ctx), harvested: harvest(tidied, uid, ctx),
+  return { state, uid, ctx, kind: wait.kind, tidied, end: projectWindow(tidied, ctx), harvested: harvest(tidied, uid, ctx) };
+}
+const reasonsIn = (w: Window): ResponseReason[] => (Object.keys(REASONS) as ResponseReason[]).filter(reason => REASONS[reason](w));
+
+/**
+ * Why auto-pass stops for `uid` here: responseReasons, but in a quiet window (isQuiet) only what waiting would lose. Empty:
+ * it passes. Of the spells that is one that wins now, unless one's own play phase is still to come: the other player could
+ * win before the next window that stops. A danger is new only after the damage, with the card that the other player has just
+ * drawn, and in one's own end step, where the turn could end with a loss; in the other windows it was the same in the one before.
+ * A ritual that lies ready can be formed later, but for one that takes one's own turn, as that ends.
+ */
+export function stopReasons(state: GameState, uid: Uid, ctx: LegalCtx): ResponseReason[] {
+  const w = windowOf(state, uid, ctx);
+  if (!w) return ['decision'];
+  const reasons = reasonsIn(w);
+  if (!isQuiet(state, uid)) return reasons;
+  const theirTurn = state.currentTurn !== uid;
+  const wins = () => (theirTurn || state.phase === 'end') && winsFromHand(w);
+  const keeps: { readonly [R in ResponseReason]?: () => boolean } = {
+    ability: () => true,
+    decision: () => true,
+    danger: () => state.combatStep === 'after' || (state.phase === 'draw' && theirTurn) || (state.phase === 'end' && couldLose(w)),
+    spell: wins,
+    spellAfterSacrifice: wins,
+    ritualFires: () => !theirTurn && state.phase === 'end' && readyRitual(state, uid) !== undefined && readyRitual(w.end, uid) === undefined,
   };
-  return (Object.keys(REASONS) as ResponseReason[]).filter(reason => REASONS[reason](w));
+  return reasons.filter(reason => keeps[reason]?.() ?? false);
 }

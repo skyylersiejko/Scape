@@ -2,9 +2,33 @@
 import type { GameState, PlayerGameState } from '../../types';
 import { CARD_DEFS } from '../constants';
 import { getOpponentState, getPlayerState, playCard, setPlayerState } from '../engine';
-import { opponentOf } from '../pending';
-import { inPlay } from '../rules';
+import { finalBlowStriker, opponentOf } from '../pending';
+import { inPlay, isOnePlayers } from '../rules';
 import { illegal, type ActionHandler, type HandlerTable, type Target, type Uid } from './types';
+
+/**
+ * Why `actor` can't cast or use anything now, or null when they can: they need priority, and nobody acts while the
+ * cards stand up, the attackers or the blockers are chosen (rules.ts isOnePlayers), or the damage choice is open. In a final-blow
+ * window its own gate decides (finalBlow.ts).
+ */
+export function castError(state: GameState, actor: Uid): string | null {
+  if (state.priorityPlayer !== actor) return 'you do not hold priority';
+  if (finalBlowStriker(state)) return null;
+  if (state.pendingDamageChoice) return 'choose the combat damage mode first';
+  if (!isOnePlayers(state)) return null;
+  return state.phase === 'combat' ? `not while the ${state.combatStep === 'blocks' ? 'blockers' : 'attackers'} are chosen` : 'not in the replenish phase';
+}
+
+/**
+ * Why `actor` can't do now what only their own play phase is for, with nothing on the stack, as in Magic: play a landscape
+ * or a being, use an ability of the Rituals window (abilities.ts), or give up their Ancient and two landscapes (sacrifice.ts).
+ */
+export function mainActionError(state: GameState, actor: Uid): string | null {
+  if (state.currentTurn !== actor) return 'only on your own turn';
+  if (state.priorityPlayer !== actor) return 'you do not hold priority';
+  if (state.phase !== 'play1' && state.phase !== 'play2') return 'only in a main phase';
+  return state.stack.length > 0 ? 'not while cards are on the stack' : null;
+}
 
 /** Moves one card from a player's hand to the end of their yard, with no line in the log. `state` itself when it isn't in that hand. */
 export function discardFromHand(state: GameState, uid: Uid, cardId: string): GameState {
@@ -62,7 +86,9 @@ function sacrificeForWasp(state: GameState, uid: Uid): GameState {
 const playCardHandler: ActionHandler<'playCard'> = (state, actor, { cardId, target, pay }) => {
   const card = getPlayerState(state, actor).hand.find(c => c.id === cardId);
   if (!card) return illegal('that card is not in your hand');
-  if (state.priorityPlayer !== actor) return illegal('you do not hold priority');
+  const isSpell = CARD_DEFS[card.defId]?.type === 'spell';
+  const notNow = castError(state, actor) ?? (isSpell ? null : mainActionError(state, actor));
+  if (notNow) return illegal(notNow);
   if (card.defId !== 'wasp' && pay) return illegal('only Wasp has an alternate cost');
   if (card.defId === 'wasp' && !pay) return illegal('Wasp needs its alternate cost: a card to discard, a third landscape to exhaust, or one to give up');
   const wrongTarget = spellTargetError(state, actor, card.defId, target);

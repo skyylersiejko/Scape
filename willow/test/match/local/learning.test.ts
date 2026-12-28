@@ -8,9 +8,8 @@ import { DEVICE_LINEAGE_KEY, EMPTY_LINEAGE, readLineage, writeLineage } from '..
 import { memoryStore, type KeyValueStore } from '../../../src/net/store';
 import { STUDY_AFTER_MS, onLearning, willowLearning, type LearningNews } from '../../../src/match/local/learning';
 import type { LocalController } from '../../../src/match/LocalController';
-import { PLAYER, game, keepsOneBack } from '../../willow/lineage-games';
+import { LESSON, PLAYER, game, keepsOneBack } from '../../willow/lineage-games';
 
-const LEARNED = 'k|me:in,in,mf|them:wa|wp:4|dp:0';
 /** A device where the account u1 plays, learning on (or off). */
 function device(on = true): KeyValueStore {
   const store = memoryStore({ [DEVICE_ACHIEVEMENTS_KEY]: JSON.stringify({ of: 'u1', got: {}, willow: 0, combat: 0 }) });
@@ -19,8 +18,8 @@ function device(on = true): KeyValueStore {
 }
 let heard: LearningNews['phase'][] = [];
 let off: () => void = () => {};
-/** Seed 4 against the player who keeps a blocker back: the game in which Willow learns that. */
-const play = (setup: (ctl: LocalController) => void) => game(4, keepsOneBack, undefined, undefined, setup);
+/** The game against the player who keeps a blocker back in which Willow learns something. */
+const play = (setup: (ctl: LocalController) => void) => game(LESSON.seed, keepsOneBack, undefined, undefined, setup);
 /** Lets the game's window come in, and the study run on the page. */
 const after = () => vi.advanceTimersByTimeAsync(STUDY_AFTER_MS + 2_000);
 
@@ -56,7 +55,7 @@ describe('Willow learns after the game', () => {
     await after();
     expect(heard).toEqual(['quiet', 'studying', 'learned']);
     const kept = readLineage(store);
-    expect(Object.values(kept.e).map((l) => l.k)).toEqual([LEARNED]);
+    expect(Object.values(kept.e).map((l) => l.k)).toEqual([LESSON.k]);
     expect([kept.v, kept.dirty.length]).toEqual([2, 1]); // the database's copy follows at the next round
   });
 

@@ -139,6 +139,12 @@ describe('the gist of a decision', () => {
     expect(new Set(blocked).size, 'two Insects, one blocker each').toBe(2);
     expect(movesOfGist(b2, P2, 'b', 'b:-')).toEqual([{ t: 'finishBlocks' }]);
     expect(movesOfGist(b2, P2, 'b', 'b:ce>in')).toBeNull();
+    // An attacker that its player has put into the ritual zone is one all the same.
+    const zone = position({ at: 'blocks', me: { field: ['pondus'] }, opp: { zone: ['merfolk*'] }, attackers: ['merfolk'] }, P2);
+    expect(situationOf(zone, P2)).toBe('b|at:mf|me:po|wp:2');
+    expect(movesOfGist(zone, P2, 'b', 'b:po>mf')).toEqual([
+      { t: 'declareBlockers', pairs: [[idOf(zone, P2, 'pondus'), idOf(zone, P1, 'merfolk')]] }, { t: 'finishBlocks' },
+    ]);
   });
 
   it('a decision longer than its limit is none a lesson keeps', () => {

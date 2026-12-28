@@ -45,12 +45,12 @@ export const CARD_DEFS: Record<string, CardDef> = {
   },
   'cancel': {
     id: 'cancel', name: 'Cancel', type: 'spell', spellType: 'cancel', cost: 3, dots: 3,
-    description: 'Counter target spell or being. Or exile it from your hand for its cost: choose a new Ancient.',
+    description: 'Counter a card on the stack, a spell or a being. Or exile it from your hand for its cost: choose a new Ancient.',
     imageUrl: `${CARD_IMAGE_BASE}cancel.png`
   },
   'ignite': {
     id: 'ignite', name: 'Ignite', type: 'spell', spellType: 'ignite', cost: 1, dots: 1,
-    description: 'Deal 2 damage to any target, and 1 more for each other Ignite on the stack.',
+    description: 'Deal 2 damage to any target, and 1 more for each other Ignite cast on the same stack.',
     imageUrl: `${CARD_IMAGE_BASE}ignite.png`
   },
   'grow': {

@@ -37,6 +37,8 @@ async function enter(page: FakePage, online: OnlineSnapshot | null = null) {
       return [text('.friends-name'), text('.friends-activity'), text('.friends-unread')].filter((part) => part !== null).join(' ');
     }),
     openThread: (uid: string) => look.find(`#lobby-friends-list [data-uid="${uid}"] .friends-open`).click(),
+    /** Whether a phone's People tab has its mark (lobby.css). */
+    waits: () => look.find('#lobby-friends').classList.contains('is-waiting'),
     leave() {
       panels.dispose();
       place.remove();
@@ -102,7 +104,7 @@ describe('in one look', () => {
     const lobby = await enter(ann);
     expect(lobby.all('#lobby-friends-requests .friends-name')).toEqual(['Fay', 'Eve', 'Dan']);
     expect(lobby.seen('#lobby-friends-requests-more')).toBe('2 more on the friends page');
-    expect(lobby.seen('#lobby-friends-summary')).toBe('5 requests');
+    expect([lobby.seen('#lobby-friends-summary'), lobby.waits()]).toEqual(['5 requests', true]);
     lobby.press('#lobby-friends-request-fay [data-action="accept"]');
     await settle(1_000);
     expect(server.value('friends/ann/fay')).toEqual({ at: expect.any(Number) });
@@ -122,12 +124,12 @@ describe('in one look', () => {
     for (let s = 1; s <= 12; s++) writes(server, 'bob', 'ann', s);
     const lobby = await enter(ann, snapshotOf([user('bob', 'Bob')]));
     expect(lobby.rows()).toEqual(['Bob Online 9+']);
-    expect(lobby.seen('#lobby-friends-summary')).toBe('1 online · 12 unread');
+    expect([lobby.seen('#lobby-friends-summary'), lobby.waits()]).toEqual(['1 online · 12 unread', true]);
     lobby.openThread('bob');
     await settle();
     lobby.press('#btn-dm-back');
     expect(lobby.rows()).toEqual(['Bob Online']);
-    expect(lobby.seen('#lobby-friends-summary')).toBe('1 online');
+    expect([lobby.seen('#lobby-friends-summary'), lobby.waits()]).toEqual(['1 online', false]);
     expect(document.activeElement).toBe(lobby.find('#lobby-friends-list [data-uid="bob"] .friends-open'));
   });
 

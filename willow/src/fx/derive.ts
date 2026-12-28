@@ -5,7 +5,7 @@ import type { CardInstance, GameState, PlayerGameState } from '../types';
 import type { GameAction, Uid } from '../game/actions/types';
 import type { GameEvent } from '../game/events';
 import { CARD_DEFS } from '../game/constants';
-import { getPlayerState } from '../game/engine';
+import { findStackRitual, foreseenPlays, getPlayerState } from '../game/engine';
 import { damagePrevented, isBeing, isLandscape } from '../game/rules';
 import type { SoundName } from './sounds';
 
@@ -78,16 +78,9 @@ function givenUp(action: GameAction): readonly string[] {
 const other = (state: GameState, uid: Uid): Uid => (state.player1 === uid ? state.player2 : state.player1);
 
 /** What a Double Cancel Spike gives `uid` back: the price of the two Cancels right under the Spike. */
-function refunded({ stack, stackHistoryPlays: plays }: GameState, uid: Uid): number {
-  const at = plays.findIndex((p, i) => p.defId === 'spike' && plays[i - 1]?.defId === 'cancel' && plays[i - 2]?.defId === 'cancel');
-  return at < 0 ? 0 : stack.slice(at - 2, at).filter(e => e.playerId === uid).reduce((sum, e) => sum + e.paid, 0);
-}
-
-/** The cards of the stack that a Cancel above them took, as the stack resolves from its top. */
-function countered(state: GameState): Set<string> {
-  const gone = new Set<string>();
-  for (const { id, cardDefId, target } of [...state.stack].reverse()) if (cardDefId === 'cancel' && !gone.has(id) && target) gone.add(target);
-  return gone;
+function refunded(before: GameState, after: GameState, uid: Uid): number {
+  const ritual = before.stack.length > 0 && after.stack.length === 0 ? findStackRitual(foreseenPlays(before)) : null;
+  return ritual?.name !== 'Double Cancel Spike' ? 0 : ritual.plays.slice(0, -1).filter(e => e.playerId === uid).reduce((sum, e) => sum + e.paid, 0);
 }
 
 /**
@@ -120,7 +113,7 @@ export function derive(change: Change, me: Uid): Fx[] {
 
   // ── The stack, from its top ──
   const stays = new Set(after.stack.map(e => e.id));
-  const lost = countered(before);
+  const lost = new Set(foreseenPlays(before).flatMap(({ id, takenBy }) => (takenBy === undefined ? [] : [id])));
   const steps = new Map<string, number>();
   let clock = 0;
   const lines = events.flatMap(e => (e.k === 'log' ? e.lines : []));
@@ -152,7 +145,7 @@ export function derive(change: Change, me: Uid): Fx[] {
     const spot = was.get(id)?.spot;
     return spot && (spot.zone === 'play' || spot.zone === 'ritual') ? spot : undefined;
   };
-  if (before.combatStep === 'pre-damage' && after.combatStep === 'none' && !damagePrevented(after)) {
+  if (before.combatStep === 'pre-damage' && after.combatStep === 'after' && !damagePrevented(after)) {
     const attacker = getPlayerState(before, before.currentTurn);
     const defender = other(before, before.currentTurn);
     const { blockers } = getPlayerState(before, defender);
@@ -229,7 +222,7 @@ export function derive(change: Change, me: Uid): Fx[] {
   for (const uid of [before.player1, before.player2]) {
     // The Double Cancel Spike gives back what its Cancels cost, in the move that its damage comes in.
     const refund = events.some(e => e.k === 'popup' && e.message.includes('DOUBLE CANCEL SPIKE'))
-      ? refunded(before, uid) : 0;
+      ? refunded(before, after, uid) : 0;
     if (refund > 0) {
       fx.push({ k: 'number', at: hurtAt + 2 * STEP, on: whose(uid), n: refund });
       say('heal', hurtAt + 2 * STEP);

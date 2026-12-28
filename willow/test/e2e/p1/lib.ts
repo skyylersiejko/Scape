@@ -608,6 +608,13 @@ async function tapAt(page: Page, selector: string, onCovered?: (by: string) => v
 async function tapAction(p: Person, action: Action, at: number): Promise<boolean> {
   const { page } = p.player;
   const onCovered = (by: string) => void p.covers.push({ at, by, what: action.label });
+  // A phone's hand: a tap brings it up over the board before one of its cards is taken, and one beside it puts it away.
+  const inHand = action.selector.startsWith('#hand-cards');
+  const other = await page.$(inHand ? '.game-screen.phone:not(.hand-up)' : '.game-screen.phone.hand-up');
+  if (other) {
+    if (!(await tapAt(page, inHand ? action.selector : '.center-turn-label', onCovered))) return false;
+    await sleep(450); // it moves for .15 s, and two taps at once are a double tap
+  }
   if (!action.then) return tapAt(page, action.selector, onCovered);
   if (!(await tapAt(page, action.selector, onCovered))) return false;
   const opened = await page.waitForSelector('#card-sheet', { timeout: 2_000 }).then(() => true, () => false);

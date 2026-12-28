@@ -105,11 +105,15 @@ describe.skipIf(!ENABLED)(`rare states in the browsers (${PROJECT})`, () => {
     // The striker comes back first: its popup, then the opponent's line about it.
     await comeBack(world.url, striker);
     await striker.page.waitForSelector('#final-blow-overlay', { timeout: 20_000 });
-    const label = `Final blow: harvest ${strikePlan.harvest.length}, cast ${strikePlan.castDefIds.map((d) => CARD_DEFS[d]?.name ?? d).join(' + ')}`;
+    const n = strikePlan.harvest.length;
+    const paid = n === 0 ? 'Cast' : `Give up ${n} landscape${n === 1 ? '' : 's'}, cast`;
+    const label = `${paid} ${strikePlan.castDefIds.map((d) => CARD_DEFS[d]?.name ?? d).join(' + ')}`;
     expect(await read(striker.page, '#final-blow-strike')).toBe(label);
-    expect(await read(striker.page, '#final-blow-decline')).toBe('Accept defeat');
+    expect(await read(striker.page, '#final-blow-decline')).toBe(`Don't strike: ${victim.guest} wins`);
+    // The opponent's page has missed it, and explains it all the same, over the board's own line.
     await comeBack(world.url, victim);
     await until('the opponent told', () => read(victim.page, '#final-blow-info'), (now) => now === `${striker.guest} is at 0 WP: final blow?`, 20_000);
+    expect(await read(victim.page, '#their-final-blow-overlay')).toContain(`${striker.guest} may strike once more with an Ignite or a Spike.`);
     const shots: Record<string, string> = {
       popup: await shot(striker.page, 'rare-01-final-blow-popup'),
       opponent: await shot(victim.page, 'rare-02-final-blow-opponent'),

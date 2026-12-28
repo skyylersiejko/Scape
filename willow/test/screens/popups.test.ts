@@ -4,8 +4,8 @@
 import { describe, expect, it } from 'vitest';
 import { getOpponentState, makeInstance } from '../../src/game/engine';
 import {
-  damageChoicePopup, newAncientPopup, noContestPopup, passButton, resultPopup, ritualTargetPopup, ritualsPopup, settingsPopup, stackColumn,
-  stackPopup, stopPopup, turnPopup, yardPopup,
+  autoPassPopup, damageChoicePopup, finalBlowPopup, newAncientPopup, noContestPopup, passButton, pausePopup, resultPopup, ritualTargetPopup, ritualsPopup,
+  settingsPopup, stackColumn, stackPopup, stackResultPopup, stopPopup, stoppedPopup, theirAncientPopup, theirFinalBlowPopup, turnPopup, yardPopup,
 } from '../../src/screens/board/popups';
 import type { Seat } from '../../src/screens/board/words';
 import type { GameState } from '../../src/types';
@@ -45,7 +45,11 @@ describe('the windows over the board', () => {
     ] as GameState['stack'] };
     const page = draw(stackPopup(s, willow));
     expect(words(page, '.stack-entry-info')).toEqual(["2 Cancel (YOU) → Willow's Ignite (1)", '1 Ignite (Willow) → You']);
-    expect(words(page, '.priority-banner-player')).toEqual(['[bolt] Answer, or pass to Willow.']);
+    // Whoever cast the top card goes on first, then the other one may answer it.
+    const banner = (state: GameState, whose: 'player' | 'theirs') => words(draw(stackPopup(state, willow)), `.priority-banner-${whose}`);
+    expect(banner(s, 'player')).toEqual(['[bolt] Add a card, or pass.']);
+    expect(banner({ ...s, priorityPlayer: WILLOW }, 'theirs')).toEqual(['[bolt] They may answer.']);
+    expect(banner({ ...s, stack: s.stack.slice(0, 1) }, 'player')).toEqual(['[bolt] Answer it, or pass.']);
     expect(stackPopup({ ...s, stack: [] }, willow)).toBe('');
   });
 
@@ -119,11 +123,13 @@ describe('the windows over the board', () => {
     const s: GameState = { ...combat(), pendingRitualTarget: { ritualName: 'Flock Control', uid: HUMAN } };
     const withLand = withPlayer(s, WILLOW, (p) => ({ ...p, battlefield: [...p.battlefield, makeInstance('landscape', 'b2')] }));
     const aims = [{ target: 'opponent', label: 'Willow' }];
-    expect(words(draw(ritualTargetPopup(withLand, willow, aims)), '.btn-target')).toEqual(['Insect (1/1)']);
+    expect(words(draw(ritualTargetPopup(withLand, willow, aims)), '.btn-target')).toEqual(['Insect (1/1), blocking']);
     const ignite: GameState = { ...s, pendingRitualTarget: { ritualName: 'Ignite Surge', uid: HUMAN, igniteBoost: 1 } };
     const page = draw(ritualTargetPopup(ignite, willow, aims));
     expect(words(page, '.btn-target')).toEqual(['[target] Willow']);
-    expect(words(page, '.dialog-text')).toEqual(['Ritual Ignite deals 3 damage and costs 1 WP. Choose a target.']);
+    expect(words(page, '.dialog-text')).toEqual(['The Ignite deals 3 damage and costs 1 WP. Choose its target.', "The ritual's cards are already in your yard."]);
+    // Closing it takes nothing back: the cards are given up already.
+    expect(words(page, '#btn-cancel-ritual-target')).toEqual(['No target: the cards stay in your yard']);
   });
 
   it('the phase stop, the settings and the turn: what only a local game has', () => {
@@ -132,10 +138,15 @@ describe('the windows over the board', () => {
     const fx = ['[bell] Sound: On', '[bell] Volume: 2 of 4(press for the next step)', '[bolt] Animations: On'];
     const buttons = (online: boolean, tips = true) => words(draw(settingsPopup(online, false, tips)), '.dialog-choices button');
     const tipsOn = '[ritual] Ritual tooltips: On(hover a ritual to read its rule)';
-    expect(buttons(false)).toEqual(['[pause] Pause Game', '[home] Leave this game(it ends)', '[flag] Concede', '[bug] Report a Bug', tipsOn, ...fx]);
+    const passOn = '[bolt] Auto-pass: On(stops where it matters)';
+    expect(buttons(false)).toEqual(['[pause] Pause Game', '[home] Leave this game(it ends)', '[flag] Concede', '[bug] Report a Bug', tipsOn, passOn, ...fx]);
+    // Online auto-pass has its switch in the corner of the board (ui/match/AutoPassChip.ts).
     expect(buttons(true)).toEqual(['[home] Exit to Lobby(game stays active)', '[flag] Concede', '[bug] Report a Bug', tipsOn, ...fx]);
+    const passes = (on: boolean) => draw(settingsPopup(false, false, true, false, on)).querySelector('#btn-settings-autopass')!;
+    expect([passes(true), passes(false)].map((b) => [seen(b), b.getAttribute('aria-pressed')]))
+      .toEqual([[passOn, 'true'], ['[bolt] Auto-pass: Off(stops at every step)', 'false']]);
     expect(buttons(true, false).at(-4)).toBe('[ritual] Ritual tooltips: Off(off on this device)');
-    const off = draw(settingsPopup(true, false, true, false, { sound: false, volume: 4, motion: false }));
+    const off = draw(settingsPopup(true, false, true, false, true, { sound: false, volume: 4, motion: false }));
     expect(words(off, '.dialog-choices button').slice(-3)).toEqual(['[bell] Sound: Off', '[bell] Volume: 4 of 4(press for the next step)', '[bolt] Animations: Off']);
     expect(off.querySelector<HTMLButtonElement>('#btn-settings-volume')!.disabled).toBe(true);
     // A placement game against Willow (N20.10): leaving it costs the placement game.
@@ -157,13 +168,29 @@ describe('the windows over the board', () => {
     expect(back(true)).toBe('Return to Lobby');
   });
 
+  it('for a screen reader each is a dialog, by the name of its title', () => {
+    const s = combat();
+    const windows = [
+      yardPopup(s, willow, 'mine'), yardPopup(s, willow, 'opp'), stackResultPopup(s, s, willow, [], []), theirAncientPopup(s, willow, WILLOW, 'misty_isle'),
+      resultPopup({ ...s, winner: HUMAN, endReason: 'life' }, willow), noContestPopup('No contest'), newAncientPopup(s.p1State), damageChoicePopup(s),
+      ritualTargetPopup({ ...s, pendingRitualTarget: { ritualName: 'Flock Control', uid: HUMAN } }, willow, []), finalBlowPopup(s, willow),
+      theirFinalBlowPopup(s, willow), ritualsPopup(() => true), settingsPopup(false, false), autoPassPopup(), pausePopup(), stopPopup(null), stoppedPopup('combat'),
+    ].map((html) => draw(html));
+    for (const page of windows) {
+      const box = page.querySelector('.overlay > .dialog')!;
+      const name = page.querySelector(`#${box.getAttribute('aria-labelledby')}`);
+      expect([box.getAttribute('role'), box.getAttribute('aria-modal'), name?.classList.contains('dialog-title')], page.querySelector('.overlay')!.id).toEqual(['dialog', 'true', true]);
+      expect(name!.textContent!.trim()).not.toBe('');
+    }
+  });
+
   it("the other player's name stays text", () => {
     const over: GameState = { ...combat(), winner: WILLOW, endReason: 'life' };
     const { ancient } = getOpponentState(over, HUMAN);
     const all = draw([
       turnPopup(false, hostile), resultPopup(over, hostile), yardPopup(over, hostile, 'opp'), noContestPopup(HOSTILE),
       stackPopup({ ...over, stack: [{ id: 's1', cardDefId: 'ignite', playerId: WILLOW, target: WILLOW }] as GameState['stack'] }, hostile),
-      newAncientPopup({ ...over.p1State, ancient }),
+      finalBlowPopup(over, hostile), theirFinalBlowPopup(over, hostile), newAncientPopup({ ...over.p1State, ancient }),
     ].join(''));
     expect(all.querySelectorAll('img[src="x"]')).toHaveLength(0);
     expect(all.textContent).toContain(HOSTILE);

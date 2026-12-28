@@ -9,7 +9,7 @@ import * as derived from '../../src/fx/derive';
 import { GameScreen } from '../../src/screens/GameScreen';
 import { P1 } from '../reducer/fixtures';
 import { position, type Spec } from '../legal/positions';
-import { FakeOnlineController, T, mount } from '../match/local/fakes';
+import { DESKTOP, FakeOnlineController, PHONE, T, mount, windowSize } from '../match/local/fakes';
 
 let screen: GameScreen | null = null;
 let played: string[] = [];
@@ -68,6 +68,30 @@ describe('a move', () => {
     expect(getPlayerState(t.ctl.state, P1).willPower).toBe(1);
     expect(t.el.querySelector('.my-wp-circle')!.textContent).toContain('1');
   });
+});
+
+it("on a phone's board a card flies from where it lay in the raised hand to its picture on the stack", async () => {
+  windowSize(PHONE);
+  try {
+    // The top of each picture's flight (its middle less 51 px): the raised hand's card 499, the tucked one's 779, the stack's 199.
+    vi.mocked(Element.prototype.getBoundingClientRect).mockImplementation(function (this: Element) {
+      const top = this.matches('.hand-card') ? (this.closest('.hand-up') ? 500 : 780) : this.matches('.stack-card-preview') ? 200 : 10;
+      return { left: 10, top, width: 70, height: 100 } as DOMRect;
+    });
+    const flights: string[][] = [];
+    HTMLElement.prototype.animate = function (frames) {
+      flights.push((frames as Keyframe[]).map(f => /, (\d+)px/.exec(String(f.transform))?.[1] ?? ''));
+      return {} as Animation;
+    };
+    const t = open({ me: { wp: 20, hand: ['grow'], field: ['landscape'] }, opp: { field: ['landscape'] } });
+    t.el.querySelector('#hand-cards .card')!.dispatchEvent(new PointerEvent('pointerover', { bubbles: true, pointerType: 'mouse' }));
+    expect(t.el.classList.contains('hand-up')).toBe(true);
+    await t.click('#hand-cards .card');
+    expect(t.ctl.state.stack).toHaveLength(1);
+    expect(flights).toContainEqual(['499', '199']);
+  } finally {
+    windowSize(DESKTOP);
+  }
 });
 
 describe('the settings', () => {

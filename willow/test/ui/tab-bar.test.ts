@@ -2,6 +2,7 @@
 // The row of tabs (ui/TabBar.ts): one is open, the keyboard moves along those that are there, and a
 // bar with nothing to choose is not shown.
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { iconUrl } from '../../src/ui/icons';
 import { TabBar } from '../../src/ui/TabBar';
 
 type Fruit = 'apple' | 'pear' | 'plum';
@@ -39,6 +40,13 @@ describe('TabBar', () => {
   it('a tab may have a short name beside its own: the stylesheet shows one of them', () => {
     const bar = new TabBar<Fruit>({ tabs: [{ id: 'apple', label: 'Crab apple', short: 'Crab' }, { id: 'pear', label: 'Pear' }], selected: 'pear', onSelect: () => {}, label: 'Fruit', class: 'fruit-tabs' });
     expect([...bar.el.children].map((tab) => [...tab.childNodes].map((node) => node.textContent))).toEqual([['Crab apple', 'Crab'], ['Pear']]);
+  });
+
+  it('a tab may have a picture before its word, which stays its name', () => {
+    const bar = new TabBar<Fruit>({ tabs: [{ id: 'apple', label: 'Apple', icon: 'leaf' }, { id: 'pear', label: 'Pear' }], selected: 'pear', onSelect: () => {}, label: 'Fruit', class: 'fruit-tabs' });
+    const [apple, pear] = [...bar.el.children];
+    expect([apple!.firstElementChild?.getAttribute('src'), apple!.firstElementChild?.getAttribute('aria-hidden'), apple!.textContent]).toEqual([iconUrl('leaf'), 'true', 'Apple']);
+    expect(pear!.children).toHaveLength(0);
   });
 
   it('a press opens a tab and says so once; the open one again says nothing', () => {

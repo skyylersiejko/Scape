@@ -1,144 +1,137 @@
-// The board of a phone or a small window (style.css): each side's zones one under the other, its piles (the
-// deck and the yard) at the end, the hand at the foot. What a side has no room for on a low screen scrolls.
-import type { GamePhase } from '../../types';
-import { finalBlowStriker } from '../../game/pending';
-import { landless, standingLandscapes } from '../../game/rules';
+// The board of a phone, laid out as MTG Arena's phone app has its own (styles/phone.css). The same pieces for both
+// ways to hold it, and the styles put them in their places: sideways, the better one, the two sides face each other and
+// the buttons have a column at the right; upright everything stands one under the other. At the top the other player:
+// their WP, name and hand. Each side has its beings towards the middle and behind them, small, its Ancient, landscapes,
+// deck and yard. Between the sides one slim line: the phase or the step of the fight, whose turn it is, whose priority
+// or whose clock runs, and what to do; each said once. One big button for the next step that the game waits for, the
+// second choice in a place of its own beside it, and the rare ones behind a round button. At the foot the player's hand,
+// tucked in: a tap brings it up (GameScreen.raiseHand).
+import { isBeing } from '../../game/rules';
 import { icon } from '../../ui/icons';
-import { discardThreeButton, ground, piles, stopButton, willowThinks, wpLook, type View } from './view';
-import { PHASES, logHtml, phaseOf } from './words';
+import type { CardInstance, PlayerGameState } from '../../types';
+import { fan, lies, upright } from './cards';
+import { stackPopup } from './popups';
+import { discardThreeButton, ground, groundUrl, piles, stopButton, wpLook, type View } from './view';
+import { whatNow } from './wideBoard';
+import { logHtml, stepName } from './words';
 
-/** How much of the log's end its bar holds. */
+/** How much of the log's end is there. */
 const LOG_LINES = 6;
-
-/** What happens in a phase, beside its name in the middle. */
-const WHAT: Readonly<Record<GamePhase, string>> = {
-  replenish: 'untapping & refresh', draw: 'each player draws a card', play1: 'play cards · summon beings',
-  combat: 'combat', play2: 'play cards · summon beings', end: 'wrapping up',
-};
+/** How many of the hand's cards stand side by side when a phone held upright shows it. */
+const HAND_ROW = 4;
+/** The most beings that stand in one row where a side is high enough for more, and in two (phone.css, .in-rows). */
+const ONE_ROW = 5;
+const TWO_ROWS = 14;
 
 export function phoneBoard(v: View): string {
-  const { gs, table, ps, opp, myTurn, myPriority, them, face, lands, forming, cards } = v;
-  const combat = gs.phase === 'combat';
-  /** What the mouse can do here, in the player's own play phases. (A finger has the card's sheet.) */
-  const tip = (text: string): string => (myTurn && (gs.phase === 'play1' || gs.phase === 'play2') ? `<span class="mouse-tip">(${text})</span>` : '');
+  const { gs, seat, table, ps, opp, myTurn, myPriority, them, forming, cards } = v;
   const theirPiles = piles(v, 'theirs');
   const myPiles = piles(v, 'mine');
+  /** A side's beings, those that are still on the stack at the end of the row. */
+  const beings = (id: string, look: string, side: PlayerGameState, row: readonly CardInstance[], zone: string): string => {
+    const standing = [...row.map(c => lies(c, v.attacking(c))), ...side.limbo.filter(isBeing).map(() => false)];
+    const rows = standing.length <= ONE_ROW ? 1 : standing.length <= TWO_ROWS ? 2 : 3;
+    return `
+          <div class="front-row">
+            <div class="battlefield-zone ${look} fan ${rows > 1 ? 'in-rows' : ''}" id="${id}"${id === 'my-being-zone' ? ' data-drop="being"' : ''} style="${fan(standing)};--rows:${rows};--cols:${Math.ceil(standing.length / rows)}">${zone}</div>
+          </div>`;
+  };
   return `
-      ${infoBar(v)}
+      <div class="game-info-bar">
+        <div class="opp-wp-circle" title="${them}'s WP"><span class="wp-value ${wpLook(opp.willPower)}">${opp.willPower}</span></div>
+        <div class="opp-hand-row">
+          <span class="wp-label-opp">${them}</span>
+          <div class="opp-hand-cards fan" style="${upright(opp.hand.length)}">${v.theirHand}</div>
+          <span class="hand-count">${icon('hand', { label: 'Cards in hand' })}${opp.hand.length}</span>
+        </div>
+        <button id="btn-rules" class="btn-settings" title="Rules" aria-controls="rules-panel">${icon('book', { label: 'Rules' })}</button>
+        <button id="btn-settings" class="btn-settings" title="Settings">${icon('gear', { label: 'Settings' })}</button>
+      </div>
+
       <div class="game-area">
         ${ground(gs.phase)}
-        <div class="opponent-area ${myPriority ? '' : 'priority-active'}">
-          ${myPriority ? '' : `<div class="priority-field-label priority-field-theirs">${icon('bolt')} ${them} has priority</div>`}
-          <div class="opp-hand-row opp-hand-center">
-            <div class="opp-wp-circle"><span class="wp-value ${wpLook(opp.willPower)}">${opp.willPower}</span></div>
-            <span class="zone-label">${face} HAND (${opp.hand.length})</span>
-            <div class="opp-hand-cards">${v.theirHand}</div>
-          </div>
-          <div class="area-row">
-            <div class="ancient-col">
-              ${cards.oppAncient}
-              <div class="zone-label">ANCIENT</div>
-            </div>
-            <div class="opp-zones-col">
-              <div class="landscape-col">
-                <div class="zone-label">${icon('landscape', { label: 'Landscapes' })} (${v.oppLandscapes.length})</div>
-                <div class="landscape-zone opp-landscape-zone" id="opp-landscapes">${cards.oppLandscapes}</div>
-              </div>
-              <div class="opp-being-col">
-                <div class="zone-label">${face} BEINGS</div>
-                <div class="battlefield-zone opp-being-zone ${v.picksAttacker ? 'block-targets-active' : ''}" id="opp-being-zone">${cards.oppBeings}</div>
-              </div>
-            </div>
+        <div class="opponent-area ${myPriority ? '' : 'priority-active'}"${v.attackZone ? ' data-drop="attack"' : ''}>
+          <div class="back-row">
+            <div class="ancient-col">${cards.oppAncient}</div>
+            ${landscapes('opp-landscapes', 'opp-landscape-zone', v.oppLandscapes, cards.oppLandscapes)}
             <div class="piles">${theirPiles.deck}${theirPiles.yard}</div>
           </div>
+          ${beings('opp-being-zone', `opp-being-zone ${v.picksAttacker ? 'block-targets-active' : ''}`, opp, v.oppBeings, cards.oppBeings)}
         </div>
 
-        <div class="center-phase-banner">
-          <span class="center-phase-text">${phaseOf(gs.phase).name.toUpperCase()}${combat ? ` · ${gs.combatStep.toUpperCase()}` : ''}</span>
-          <span class="center-turn-label ${myTurn ? 'turn-yours' : 'turn-theirs'}">${whoseTurn(v)}</span>
-          <span class="center-phase-desc">${combat ? `Combat · ${gs.combatStep}`
-            : !myTurn && landless(ps) ? 'no landscape in play: you lose when this turn ends'
-            : table.needsLandscape() ? 'no landscape in play: you lose when your turn ends' : WHAT[gs.phase]}</span>
+        <div class="center-phase-banner" style="background-image:url('${groundUrl(gs.phase)}')">
+          <span class="center-phase-text">${gs.phase === 'combat' ? icon('attack') : ''}${stepName(gs).toUpperCase()}</span>
+          <span class="center-turn-label ${myTurn ? 'turn-yours' : 'turn-theirs'}">${myTurn ? 'Your turn' : `${v.face} ${them}'s turn`}</span>
+          ${myPriority ? `<span class="priority-mine">${icon('bolt')} Your priority</span>` : `<span class="priority-theirs">${icon('bolt')} ${them}'s priority</span>`}
+          ${v.clock}
+          ${line(v)}
         </div>
 
         <div class="player-area ${myPriority ? 'priority-active' : ''}">
-          ${myPriority ? `<div class="priority-field-label priority-field-player">${icon('bolt')} YOUR PRIORITY</div>` : ''}
-          <div class="player-main-row">
-            <div class="ancient-col">
-              ${cards.myAncient}
-              <div class="zone-label">ANCIENT</div>
-              ${myPriority && ps.ancient ? '<span class="mouse-tip">(dbl-click: use it)</span>' : ''}
-              ${ps.ancient ? '' : '<div class="small-print">SACRIFICED</div>'}
-            </div>
-            <div class="player-zones-col">
-              ${v.attackZone ? `
-              <div class="zone-label is-attack">${icon('attack')} ATTACK ZONE</div>
-              <div class="attack-zone" id="attack-zone" data-drop="attack">${cards.attackers}</div>` : ''}
-              ${v.blocking ? `<div class="zone-label is-blocks">${icon('block')} Click your being → click attacker to block (multiple beings can block the same attacker)</div>` : ''}
-              <div class="zone-label">${icon('being')} BEINGS ${tip(`drag from hand · ${icon('landscape', { label: 'landscapes' })}${standingLandscapes(ps).length} free`)}</div>
-              <div class="battlefield-zone my-being-zone" id="my-being-zone" data-drop="being">${cards.myBeings}</div>
-              <div class="zone-label">${icon('landscape')} LANDSCAPES (${v.myLandscapes.length}) · ${lands.played}/${lands.most} ${tip('drag from hand · right-click → Sacrifice')}</div>
-              <div class="landscape-zone my-landscape-zone" id="my-landscapes" data-drop="landscape">${cards.myLandscapes}</div>
-            </div>
-            <div class="player-side-col">
-              <div class="ritual-col">
-                <div class="zone-label ritual-zone-label">${icon('ritual')} RITUAL</div>
-                ${forming.length > 0 ? `<div class="ritual-hint-active">${forming.map(name => `${icon('ritual')} ${name}`).join('<br>')}</div>` : ''}
-                ${v.ritualHead}
-                <div class="ritual-zone ${forming.length > 0 ? 'ritual-zone-forming' : ''}" id="ritual-zone" data-drop="ritual">${
-                  cards.ritual || `<div class="ritual-hint">Drag ${icon('landscape', { label: 'landscapes' })}/${icon('being', { label: 'beings' })}/${icon('spell', { label: 'spells' })}<br>to form rituals</div>`}</div>
-                <div class="small-print ritual-count">${ps.ritualZone.length}/${forming.length > 0 ? '?' : '2'}</div>
-              </div>
-              <div class="piles">${myPiles.yard}${myPiles.deck}</div>
-            </div>
+          ${beings('my-being-zone', 'my-being-zone', ps, v.myBeings, cards.myBeings)}
+          <div class="back-row">
+            <div class="ancient-col">${cards.myAncient}</div>
+            ${landscapes('my-landscapes', 'my-landscape-zone', v.myLandscapes, cards.myLandscapes)}
+            <div class="piles">${myPiles.yard}${myPiles.deck}</div>
           </div>
-          ${v.actionBar}
+          <div class="ritual-col">
+            ${v.ritualHead}
+            <div class="ritual-zone ${forming.length > 0 ? 'ritual-zone-forming' : ''} ${v.ritualLit ? 'ritual-lit' : ''}" id="ritual-zone" data-drop="ritual">${
+              cards.ritual || icon('ritual', { label: 'Your ritual zone' })}</div>
+          </div>
+        </div>
+
+        <div class="side-col">
+          ${table.over ? '' : `${stackPopup(gs, seat)}${nextSteps(v)}`}
         </div>
       </div>
 
-      <div class="hand-area" id="hand-area">
-        <div class="hand-label">HAND (${v.hand.length}) — drag to reorder · drag to zone to play · SPACE = pass priority</div>
-        ${discardThreeButton(table)}
-        <div class="hand-cards" id="hand-cards">${cards.hand}</div>
+      <div class="hand-area" id="hand-area" style="--rows:${Math.max(1, Math.ceil(v.hand.length / HAND_ROW))}">
+        <div class="hand-cards fan" id="hand-cards" style="${upright(v.hand.length)}">${cards.hand}</div>
       </div>
+      <div class="my-wp-circle" title="Your WP"><span class="wp-value ${wpLook(ps.willPower)}">${ps.willPower}</span></div>
       <div class="log-bar">
-        <div class="game-log" id="game-log">${logHtml(gs, v.seat, LOG_LINES)}</div>
-      </div>
-      <div class="my-wp-circle"><span class="wp-value ${wpLook(ps.willPower)}">${ps.willPower}</span></div>
-      ${willowThinks(gs, v.seat) ? `<div class="willow-thinking">${face} ${them} is thinking…</div>` : ''}`;
+        <div class="game-log" id="game-log">${logHtml(gs, seat, LOG_LINES)}</div>
+      </div>`;
 }
 
-const whoseTurn = ({ myTurn, face, them }: View): string => (myTurn ? `${icon('attack')} YOUR TURN` : `${face} ${them}'s turn`);
-
-/** The bar at the top: both players' numbers, and between them the phase, whose turn and priority it is, and the clock. At its end the rule book (ui/RulesTab.ts) and the settings. */
-function infoBar(v: View): string {
-  const { gs, seat, table, ps, opp, myTurn, myPriority, them } = v;
-  const striker = finalBlowStriker(gs);
-  const counts = (side: typeof ps): string => `<span class="side-counts">H:${side.hand.length} D:${side.deck.length}</span>`;
+/** A side's landscapes, which overlap in their little room: so how many of them still stand, and how many there are, is said too. */
+function landscapes(id: string, look: string, row: readonly CardInstance[], zone: string): string {
+  const free = row.filter(c => !c.exhausted).length;
   return `
-      <div class="game-info-bar">
-        <div class="player-stats">
-          <span class="wp-label-opp">${them}</span>
-          ${counts(opp)}
-        </div>
-        <div class="phase-col">
-          <div class="phase-indicator">
-            ${PHASES.map(({ id, name }) => `<span class="phase-step ${gs.phase === id ? 'active' : ''}">${name.slice(0, 4).toUpperCase()}</span>`).join('')}
-            <span class="combat-step">${gs.phase === 'combat' ? ` [${gs.combatStep.toUpperCase()}]` : ''}</span>
-          </div>
-          <div class="turn-info">
-            <span class="turn-banner ${myTurn ? 'is-mine' : 'is-theirs'}">${whoseTurn(v)}</span>
-            ${myPriority ? `<span class="priority-mine">${icon('bolt')} YOUR PRIORITY</span>` : `<span class="priority-theirs">${icon('bolt')} ${them}'s priority</span>`}
-            ${striker !== null && striker !== seat.uid && !table.over ? `<span id="final-blow-info" class="final-blow-info">${them} is at 0 WP: final blow?</span>` : ''}
-            ${v.clock}
-            ${stopButton(table, `${icon('pause')} Set stop`)}
-          </div>
-        </div>
-        <div class="player-stats">
-          ${counts(ps)}
-          <span class="wp-label-player">YOU</span>
-          <button id="btn-rules" class="btn-settings" title="Rules" aria-controls="rules-panel">${icon('book', { label: 'Rules' })}</button>
-          <button id="btn-settings" class="btn-settings" title="Settings">${icon('gear', { label: 'Settings' })}</button>
-        </div>
-      </div>`;
+            <div class="lands">
+              <div class="landscape-zone ${look} fan" id="${id}"${id === 'my-landscapes' ? ' data-drop="landscape"' : ''} style="${fan(row.map(c => c.exhausted))}">${zone}</div>
+              <span class="lands-count" title="${free} of ${row.length} landscapes stand">${icon('landscape', { label: 'Landscapes that stand' })}${free}/${row.length}</span>
+            </div>`;
+}
+
+/**
+ * What to do now, in the wide board's words, and in the player's own play phases how many landscapes they have played.
+ * Not while cards are on the stack, whose own box says it.
+ */
+function line(v: View): string {
+  const { gs, table, ps, myTurn, lands, forming } = v;
+  if (gs.stack.length > 0) return '';
+  const playing = myTurn && (gs.phase === 'play1' || gs.phase === 'play2') && !table.over;
+  // A tap on a being that blocks takes its block back (GameScreen.clickMyBeing).
+  const back = v.blocking && table.selected === null && Object.keys(ps.blockers).length > 0;
+  const words = back ? '<span class="center-phase-desc">Block more, or tap a blocker to take it back.</span>' : whatNow(v).replace(/\bClick\b/g, 'Tap');
+  return `<div class="what-now">
+            ${words}
+            ${playing && forming.length === 0 ? `<span class="lands-played">Landscapes: ${lands.played} of ${lands.most} played</span>` : ''}
+            ${v.canPlay ? '<span class="center-phase-desc hand-tip">Tap a card to play, hold to read.</span>' : ''}
+          </div>`;
+}
+
+/** The buttons: the next step that the game waits for, the second choice, and the round one with the rare ones in its list. */
+function nextSteps({ table, steps }: View): string {
+  const { moreOpen } = table;
+  return `
+          <div class="next-steps">
+            <div class="more ${moreOpen ? 'is-open' : ''}">
+              <button id="btn-more" class="${steps.rare.includes('pulse-anim') ? 'pulse-anim' : ''}" aria-expanded="${moreOpen}" aria-controls="more-list">${icon('more', { label: 'More to do' })}</button>
+              <div class="more-list" id="more-list">${steps.rare}${discardThreeButton(table)}${stopButton(table, `${icon('pause')} Set stop`)}<button id="btn-open-log">${icon('book')} The log</button></div>
+            </div>
+            <div class="action-bar"><div class="second-step">${steps.second}</div><div class="next-step">${steps.next}</div></div>
+          </div>`;
 }

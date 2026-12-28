@@ -3,16 +3,17 @@ import { CARD_DEFS, ANCIENTS } from '../game/constants';
 import { getPlayerState, getOpponentState } from '../game/engine';
 import type { ActionType, GameAction } from '../game/actions/types';
 import { finalBlowPlan } from '../game/finalBlow';
-import { attempt, canDo, legalActionsForCard, legalOf, whyIllegal, yardCasts, type LegalCtx } from '../game/legal';
-import { finalBlowStriker, isStarted } from '../game/pending';
+import { attempt, canDo, legalActionsForCard, legalOf, projectWindow, whyIllegal, yardCasts, type LegalCtx } from '../game/legal';
+import { finalBlowStriker, isStarted, opponentOf } from '../game/pending';
 import { isBeing, isLandscape, losesLandless, priceOf } from '../game/rules';
 import { LocalController } from '../match/LocalController';
 import type { ActResult, MatchController, MatchUpdate } from '../match/MatchController';
 import { GameClock } from '../match/local/clock';
+import { PASS_OVERDUE_MS, goesBy, readAutoPass, writeAutoPass } from '../match/autoPassSetting';
 import { WILLOW_UID, type WillowDriver } from '../match/local/WillowDriver';
-import { say } from '../ui/dom';
+import { byFinger, el, say } from '../ui/dom';
 import { esc } from '../ui/escape';
-import { icon, iconEl } from '../ui/icons';
+import { icon, iconEl, type IconName } from '../ui/icons';
 import { logLineHtml } from '../ui/logText';
 import { giveBack, keepsSpace } from '../ui/keyboard';
 import { refusalText, whyNotFromYard, whyNotPlay } from '../ui/refusals';
@@ -21,6 +22,7 @@ import {
   type GameQuestion, type SheetItemId, type SheetView,
 } from '../ui/CardActionSheet';
 import { RotateHint, lockZoom } from '../ui/RotateHint';
+import { LATE_PRESS_MS, latePresses } from '../ui/match/latePresses';
 import { RulesTab, type SideTab } from '../ui/RulesTab';
 import { skinUrl } from '../ui/skin';
 import { BoardFx } from '../fx/BoardFx';
@@ -33,20 +35,24 @@ import { BoardDialogs, exilePrice, type Aim } from './board/dialogs';
 import { attachDragging, type Zone } from './board/dragging';
 import { phoneBoard } from './board/phoneBoard';
 import {
-  RITUALS, damageChoicePopup, finalBlowPopup, newAncientPopup, noContestPopup, pausePopup, resultPopup, ritualPopup, ritualTargetPopup,
-  ritualsPopup, settingsPopup, stackPopup, stackResultPopup, stopPopup, stoppedPopup, theirAncientPopup, turnPopup, yardPopup,
+  RITUALS, autoPassPopup, damageChoicePopup, finalBlowPopup, logPopup, newAncientPopup, noContestPopup, pausePopup, resultPopup, ritualTargetPopup,
+  ritualsPopup, settingsPopup, stackPopup, stackResultPopup, stopPopup, stoppedPopup, theirAncientPopup, theirFinalBlowPopup, turnPopup, yardPopup,
 } from './board/popups';
+import { smallBoard } from './board/smallBoard';
 import { boardData, boardView, moreAttackers, type Table } from './board/view';
 import { wideBoard } from './board/wideBoard';
 import { inWords, ownedCard, targetOf, type Seat } from './board/words';
 import '../styles/board.css';
+import '../styles/phone.css';
 
 // ── Timing ───────────────────────────────────────────────────────────────────
 /** How often the countdown repaints. */
 const TICK_MS = 250;
 
-/** A window with room for the whole board at once (styles/board.css). Any other has the phones' board. */
+/** A window with room for the whole board at once (styles/board.css). */
 const WIDE = '(min-width: 901px) and (min-height: 600px)';
+/** One with room for the small board (style.css), such as a tablet held upright. A smaller one has a phone's, held either way (styles/phone.css). */
+const SMALL = '(min-width: 601px) and (min-height: 600px)';
 /** A second click this near the first one is in the same spot (guardDoubleClick). */
 const SAME_SPOT_PX = 24;
 /**
@@ -57,25 +63,37 @@ const SAME_SPOT_PX = 24;
 const DOUBLE_CLICK_MS = 200;
 
 /** What lies over the board whatever is drawn under it: for a while, or all game long (the Rules tab). */
-const PASSING = '#ritual-toast, #notice-toast, #block-svg, .rotate-hint, .rules-tab';
+const PASSING = '#ritual-toast, #notice-toast, #block-svg, .rotate-hint, .rules-tab, .announcer';
+
+/** What is read out of a window that comes by itself (board/popups.ts, `data-aloud`): its title and its lines, not its buttons. */
+const ALOUD = '.dialog-title, .turn-popup-title, .dialog-body :is(p, li)';
+/** The place for it has to be on the page this long before its words come, or a screen reader says nothing. */
+const ALOUD_AFTER_MS = 100;
+
+/** The window that explains auto-pass, in a game against Willow: once it is read, it doesn't come again. */
+const AUTO_PASS_TOLD = autoPassPopup();
 
 /** The other player of a local game. */
 export const WILLOW_USER = { uid: WILLOW_UID, name: 'Willow' } as const;
 
 type NavCallback = (screen: string, data?: Record<string, unknown>) => void;
 
+/** A card that the player sees (boardCard): whose it is, and where it lies. */
+interface SeenCard {
+  readonly card: CardInstance;
+  readonly mine: boolean;
+  readonly zone: 'hand' | 'battlefield' | 'ritual' | 'ancient' | 'stack' | 'yard';
+}
+/** The card is still one of the board's, and not over: on the stack or in a yard it can only be read. */
+const isOnBoard = ({ zone }: SeenCard): boolean => zone !== 'stack' && zone !== 'yard';
+
 /** A window over the board that the player opens: one at a time. */
-type OwnWindow = 'yard' | 'their-yard' | 'rituals' | 'settings' | 'stop';
+type OwnWindow = 'yard' | 'their-yard' | 'rituals' | 'settings' | 'stop' | 'log';
 /** What closes it: its button, and a click beside it. */
 const CLOSES = [
   'btn-close-yard', 'graveyard-overlay', 'btn-close-ritual-modal', 'ritual-modal-overlay',
-  'btn-settings-close', 'settings-overlay', 'btn-bp-close', 'breakpoint-picker-overlay',
+  'btn-settings-close', 'settings-overlay', 'btn-bp-close', 'breakpoint-picker-overlay', 'btn-close-log', 'log-overlay',
 ] as const;
-
-/** The player's main pointer is a finger (a phone or a tablet): no hover, no double-click. */
-function coarsePointer(): boolean {
-  return typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
-}
 
 /** What follows from having none, in the questions about the last landscape. */
 const NO_LANDSCAPE = 'Whoever has no landscape in play when a turn ends, yours or theirs, loses the game.';
@@ -133,29 +151,37 @@ export class GameScreen {
   /** The ritual messages of the newest move that raised any, not shown yet, one per line (showUnshownPopup). */
   private unshownPopup: string | null = null;
   /**
-   * What happened that the player is to read before going on, as windows with OK, the first one shown: the stack's
-   * result, the other player's Ancient (board/popups.ts). Against Willow the game waits while one is there.
+   * What the player is to read before going on, as windows with OK, the first one shown: the stack's result, the
+   * other player's Ancient, what auto-pass is (board/popups.ts). Against Willow the game waits while one is there.
    */
   private toRead: string[] = [];
   private gameState: GameState;
   private selectedCard: string | null = null;
   /** On the wide board, the Cancel of the hand that the player aims at a card on the stack, also `selectedCard` (castCancel). */
   private cancelling: string | null = null;
-  /** The last click that counted: the button it pressed (null: none) and where (guardDoubleClick). */
-  private lastClick: { button: string | null; x: number; y: number } = { button: null, x: 0, y: 0 };
+  /** The last click that counted: what it pressed (null: nothing that takes a press), how far the game was, and where (guardDoubleClick). */
+  private lastClick: { what: string | null; when: string; x: number; y: number } = { what: null, when: '', x: 0, y: 0 };
   /** When the last click came, whether it counted or not (guardDoubleClick). */
   private lastClickAt = -Infinity;
 
   /** Willow's side of a local game, and its clock; null online, where there is neither. */
   private readonly driver: WillowDriver | null;
 
+  /** After a pass that the game made for the player against Willow: a press that comes late does nothing else (online: ui/match/AutoPassChip.ts). */
+  private readonly late = latePresses();
+
+  /** The window that waits for the player goes by without them: the board shows it as one that is not theirs. */
+  private passing = false;
+  /** That window, and the timer that gives it to the player if it doesn't go by (watchPass). */
+  private goingBy: { readonly gs: GameState; readonly timer: ReturnType<typeof setTimeout> } | null = null;
+  /** The window that should have gone by and didn't: the player's to pass. */
+  private stuckAt: GameState | null = null;
+
   /** The screen was left: nothing acts or draws any more. */
   private destroyed = false;
 
   /** Online: the viewer's final blow is being sent, one move after another. */
   private strikeInFlight = false;
-  /** Online: Choose Attackers is being sent, one step after the other (nextPhase). */
-  private stepsInFlight = false;
 
   // Every setTimeout this screen schedules is registered with its clock so `destroy()`
   // can cancel all of them.
@@ -166,22 +192,29 @@ export class GameScreen {
 
   // UI state
   private gamePhase: 'ancient-selection' | 'playing' = 'ancient-selection';
-  /** The window over the board that the player has opened. */
+  /** The window over the board that the player has opened, and the button that they opened it from with the keyboard (its id). */
   private opened: OwnWindow | null = null;
+  private openedBy = '';
+  /** The last click came from the mouse or a finger, not from a key. */
+  private pointed = false;
   private handOrder: string[] = [];
   private phaseBreakpoint: GamePhase | null = null;
   private breakpointHitPhase: GamePhase | null = null;
   private gamePaused = false;
   /** The in-app question on screen (ui/CardActionSheet.ts), or null. */
   private question: GameQuestion | null = null;
-  /** The card action sheet on screen: its card, whether its details are open, when it opened. */
-  private sheet: { cardId: string; details: boolean; openedAt: number } | null = null;
+  /** The card action sheet on screen: its card, whether that was one of the board's (isOnBoard), whether its details are open, when it opened. */
+  private sheet: { cardId: string; onBoard: boolean; details: boolean; openedAt: number } | null = null;
   /** The wide board's log is open: all of its lines, not only the last. */
   private logOpen = false;
+  /** On a phone's board, the list behind the round button is open. */
+  private moreOpen = false;
   /** The board as it was drawn last, and of how many parts (boardParts). */
   private drawn = { html: '', parts: 0 };
-  /** Whether the scrolling field (a phone's board) has been shown at its foot once. */
-  private fieldPlaced = false;
+  /** How many lines the game's log had then. */
+  private logged = 0;
+  /** Where the small board's field has been scrolled to; null while it shows its foot, your side, as it does first. */
+  private fieldAt: number | null = null;
   /** Touch and hold, and a finger's taps on the cards (ui/CardActionSheet.ts). */
   private readonly gestures: CardGestures;
   /** Stops the mouse's drags of the cards (board/dragging.ts), the one under way included. */
@@ -200,16 +233,24 @@ export class GameScreen {
   });
   /** The tab under the Rules tab, from the screen's owner; null in a game against Willow. */
   private readonly side: SideTab | null;
+  /** Where a screen reader hears of the windows that come by themselves, and what it says now (readAloud). */
+  private readonly announcer = el('div', { class: 'announcer', attrs: { role: 'status' } });
+  private aloud = '';
+  private aloudTimerId: ReturnType<typeof setTimeout> | null = null;
   private readonly dialogs: BoardDialogs;
   private readonly blockLines: BlockLines;
-  /** The blocks are drawn by where the cards are: again when the board comes onto the page or changes its size. */
-  private readonly sizes = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(() => this.showBlocks());
+  /** The board has come onto the page, or changed its size: its field is put in its place, and the blocks, which are drawn by where the cards are, are drawn again. */
+  private readonly sizes = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(() => {
+    this.placeField();
+    this.showBlocks();
+  });
   /** Gives the page its zoom back (taken while the board is on screen). */
   private readonly releaseZoom: () => void;
-  /** Whether the window has room for the wide board; null where nothing can say (the phones' board then). */
+  /** Whether the window has room for the wide board, and for the small one; null where nothing can say (the small board then). */
   private readonly wide = typeof matchMedia === 'function' ? matchMedia(WIDE) : null;
-  /** The window has got room for the other board. Not under a dialog, which a render would close: the next one draws it. */
-  private readonly onWide = () => {
+  private readonly small = typeof matchMedia === 'function' ? matchMedia(SMALL) : null;
+  /** The window has got room for another board. Not under a dialog, which a render would close: the next one draws it. */
+  private readonly onSize = () => {
     if (!this.container.querySelector('.overlay')) this.render();
   };
 
@@ -233,17 +274,25 @@ export class GameScreen {
     this.container = document.createElement('div');
     this.container.className = 'game-screen';
     this.tips = attachRitualTips(this.container);
+    // Before all that takes a click, the taps of the gestures included.
+    this.container.addEventListener('click', (e) => this.guardDoubleClick(e), true);
     // A finger's way to the card actions: the listeners stay on the root through every render.
     this.gestures = new CardGestures(this.container, this.clock, {
       longPress: (cardId) => this.openSheet(cardId),
       tap: (cardId) => this.tapCard(cardId),
+      drawHand: (up) => { if (this.gamePhase === 'playing') this.raiseHand(up); },
     });
-    this.container.addEventListener('click', (e) => this.guardDoubleClick(e), true);
     this.container.addEventListener('click', (e) => {
       this.click(e);
       if (!this.hasOpenModal()) giveBack(e);
     });
     this.container.addEventListener('contextmenu', (e) => this.rightClick(e));
+    this.container.addEventListener('pointerover', (e) => this.hoverHand(e));
+    // A scroll doesn't bubble: it is heard on its way down.
+    this.container.addEventListener('scroll', ({ target }) => {
+      if (!(target instanceof Element) || !target.matches('.game-area')) return;
+      this.fieldAt = target.scrollTop + target.clientHeight < target.scrollHeight - 1 ? target.scrollTop : null;
+    }, true);
     this.releaseDrags = attachDragging(this.container, {
       onZone: (cardId, zone) => this.dropOnZone(cardId, zone),
       onHandCard: (cardId, onto) => this.reorderHand(cardId, onto),
@@ -297,7 +346,11 @@ export class GameScreen {
         this.stopCancelling();
         return;
       }
-      if (e.key === 'Escape' && this.opened === 'yard' && !e.defaultPrevented && [...this.container.querySelectorAll('.overlay')].at(-1)?.id === 'graveyard-overlay') {
+      if (e.key === 'Escape' && (this.moreOpen || this.handUp) && !this.hasOpenModal()) {
+        this.putAway();
+        return;
+      }
+      if (e.key === 'Escape' && this.opened !== null && !e.defaultPrevented && [...this.container.querySelectorAll('.overlay')].at(-1) === this.ownWindow()) {
         this.open(null);
         return;
       }
@@ -329,11 +382,19 @@ export class GameScreen {
     if (!this.matchOver(this.gameState)) this.tickId = setInterval(() => this.updateTimerDisplay(), TICK_MS);
 
     // Willow takes the other seat of a local game. Online there is no Willow.
-    this.driver = this.local?.startWillow(this.clock) ?? null;
+    this.driver = this.local?.startWillow(this.clock, pass => this.passFor(pass)) ?? null;
+    if (this.local) document.body.append(this.late.shields);
 
-    this.wide?.addEventListener('change', this.onWide);
+    for (const size of [this.wide, this.small]) size?.addEventListener('change', this.onSize);
+    // A page that comes back to its match while the other player may strike has not seen them fall to 0.
+    if (this.seat.online && this.theyMayStrike(this.gameState)) this.toRead.push(theirFinalBlowPopup(this.gameState, this.seat));
     this.render();
     this.sizes?.observe(this.container);
+  }
+
+  /** The other player has fallen to 0 and has a last strike before the game ends. Once it is on the stack it is this player's to answer, with no window over it. */
+  private theyMayStrike(gs: GameState): boolean {
+    return !this.matchOver(gs) && gs.stack.length === 0 && finalBlowStriker(gs) === opponentOf(gs, this.seat.uid);
   }
 
   getElement(): HTMLElement {
@@ -396,26 +457,31 @@ export class GameScreen {
     }, 3500);
   }
 
-  /**
-   * A short message for this player only, e.g. a move the game refused.
-   * Never part of the shared game log. Like the ritual toast it lives until the
-   * next render: show it after rendering. On the wide board it stands in the line
-   * in the middle, which covers no card; on a phone it looks like the ritual toast.
-   */
+  /** What the game refused, and why, with its sound. */
   private showNoticeToast(msg: string): void {
     this.fx.refused();
+    this.notice('warning', msg);
+  }
+
+  /**
+   * A short message for this player only. Never part of the shared game log. Like the
+   * ritual toast it lives until the next render: show it after rendering. On the wide
+   * board it stands in the line in the middle, which covers no card; elsewhere it looks
+   * like the ritual toast.
+   */
+  private notice(sign: IconName, msg: string): void {
     this.container.querySelector('#notice-toast')?.remove();
     const toast = document.createElement('div');
     toast.id = 'notice-toast';
     toast.className = 'ritual-toast';
     const band = this.container.classList.contains('wide') ? this.container.querySelector('.center-phase-banner') : null;
-    const sign = document.createElement('div');
-    sign.className = 'ritual-toast-icon';
-    sign.append(iconEl('warning', { size: band ? 16 : 32 }));
+    const mark = document.createElement('div');
+    mark.className = 'ritual-toast-icon';
+    mark.append(iconEl(sign, { size: band ? 16 : 32 }));
     const text = document.createElement('div');
     text.className = 'ritual-toast-msg';
     text.textContent = msg;
-    toast.append(sign, text);
+    toast.append(mark, text);
     (band ?? this.container).appendChild(toast);
     this.clock.later(() => {
       toast.classList.add('ritual-toast-fade');
@@ -453,16 +519,19 @@ export class GameScreen {
     this.toldTimerId = this.clock.later(() => {
       this.toldTimerId = null;
       this.told = null;
-      this.render();
+      // A drawing would take away the window that was opened since.
+      if (this.container.querySelector('.overlay')) this.container.querySelector('.pile.is-told')?.classList.remove('is-told');
+      else this.render();
     }, 2000);
   }
 
   /** The player has read the window with OK that is shown: the next one, or the board; against Willow the game goes on when none is left. */
   private dismissTold(): void {
     if (this.toRead.length === 0) return;
-    this.toRead.shift();
-    this.render();
+    const autoPass = readAutoPass();
+    if (this.toRead.shift() === AUTO_PASS_TOLD && autoPass.explained === false) writeAutoPass({ ...autoPass, explained: 'willow' });
     if (this.toRead.length === 0) this.haltOrGoOn();
+    this.render();
   }
 
   private dismissTurnPopup(): void {
@@ -494,20 +563,22 @@ export class GameScreen {
     const before = this.gameState;
     const said = u.events.flatMap(e => (e.k === 'popup' ? [e.message] : []));
     const waiting = this.toRead.length;
-    // The stack has resolved: what each card did, and its rituals after it, in a window with OK. A game that
-    // ended with it shows its result instead. One card alone says what it did on the board, and raises no
-    // ritual: a stack ritual takes two cards or more.
-    if (u.move !== null && before.stack.length >= 2 && u.state.stack.length === 0 && !u.state.winner && !u.state.aborted) {
+    // The other player has used their Ancient. It can have emptied the stack, so it comes before what became of that.
+    if (u.move?.action.t === 'useAncient' && u.move.by !== this.seat.uid) {
+      const ancient = getPlayerState(before, u.move.by).ancient;
+      if (ancient) this.toRead.push(theirAncientPopup(before, this.seat, u.move.by, ancient.defId, u.move.action.target));
+    }
+    // The stack is empty: what each card did, and their ritual after them, in a window with OK. A
+    // game that ended with it shows its result instead. One card alone says what it did on the board, and raises
+    // no ritual: a stack ritual takes two cards or more.
+    if (u.move !== null && before.stack.length > 0 && before.stackHistoryPlays.length >= 2 && u.state.stack.length === 0 && !u.state.winner && !u.state.aborted) {
       const log = u.events.flatMap(e => (e.k === 'log' ? e.lines : []));
       this.toRead.push(stackResultPopup(before, u.state, this.seat, said, log));
     } else if (said.length > 0) {
       this.unshownPopup = said.join('\n');
     }
-    // The other player has used their Ancient.
-    if (u.move?.action.t === 'useAncient' && u.move.by !== this.seat.uid) {
-      const ancient = getPlayerState(before, u.move.by).ancient;
-      if (ancient) this.toRead.push(theirAncientPopup(before, this.seat, u.move.by, ancient.defId, u.move.action.target));
-    }
+    // What it means for this player that the other one may strike now.
+    if (!before.finalBlow && this.theyMayStrike(u.state)) this.toRead.push(theirFinalBlowPopup(u.state, this.seat));
     if (this.toRead.length !== waiting) this.haltOrGoOn();
     if (u.noContest) this.noContest = u.noContest.why || 'No contest';
     const stop = this.phaseBreakpoint;
@@ -547,6 +618,8 @@ export class GameScreen {
     this.discardModalScheduled = false;
     // Every panel closes; renderGame draws none of the state's prompts either.
     this.opened = null;
+    this.moreOpen = false;
+    this.raiseHand(false);
     this.breakpointHitPhase = null;
     this.gamePaused = false;
     this.question = null;
@@ -625,14 +698,15 @@ export class GameScreen {
     if (!this.act(action)) this.render();
   }
 
-  /** Where a move of the player's would lead, or null when the rules refuse it. */
-  private whatIf(action: GameAction): GameState | null {
-    return attempt(this.ctl.state, this.seat.uid, action, this.rules());
+  /** Where a move of the player's would lead, or null when the rules refuse it. `passed`: once both have passed in the window it opens. */
+  private whatIf(action: GameAction, passed = false): GameState | null {
+    const next = attempt(this.ctl.state, this.seat.uid, action, this.rules());
+    return next && passed ? projectWindow(next, this.rules()) : next;
   }
 
   /** Whether the player's turn can't end now without losing them the game: they have no landscape in play. */
   private needsLandscape(): boolean {
-    const end = this.whatIf({ t: 'endTurn' });
+    const end = this.whatIf({ t: 'endTurn' }, true);
     // The other player may be the one without: then the turn's end wins.
     return end?.endReason === 'noLandscapes' && end.winner !== this.seat.uid;
   }
@@ -643,7 +717,8 @@ export class GameScreen {
    */
   private goOn(action: GameAction): void {
     if (this.isHalted()) return;
-    const next = this.whatIf(action);
+    // Where it leads when the other player only passes.
+    const next = this.whatIf(action, true);
     const ending = next !== null && (next.phase === 'end' || next.winner !== undefined);
     if (!ending || !this.needsLandscape()) {
       this.act(action);
@@ -658,21 +733,19 @@ export class GameScreen {
   }
 
   /**
-   * Next Phase. On the wide board, at the start of combat, it is Choose Attackers: one press goes on to them, through
-   * the step before (engine.ts advancePhase). Online the second step goes out once the first has come back.
+   * Against Willow the game passes for the player, who has nothing to do in a window that they saw. The first time
+   * on this device a window says so instead, and the game passes once they have read it.
    */
-  private nextPhase(): void {
-    if (this.stepsInFlight) return;
-    const gs = this.ctl.state;
-    if (!(this.wide?.matches && gs.phase === 'combat' && gs.combatStep === 'none')) return this.goOn({ t: 'advancePhase' });
-    if (this.isHalted()) return;
-    const steps: GameAction[] = [{ t: 'advancePhase' }, { t: 'advancePhase' }];
-    if (!this.seat.online) {
-      steps.every(step => this.act(step));
+  private passFor(pass: () => void): void {
+    if (readAutoPass().explained === false) {
+      this.toRead.push(AUTO_PASS_TOLD);
+      this.haltOrGoOn();
+      this.render();
       return;
     }
-    this.stepsInFlight = true;
-    void this.submitInOrder(steps).finally(() => { this.stepsInFlight = false; });
+    this.late.hold();
+    pass();
+    this.late.release(this.destroyed ? 0 : LATE_PRESS_MS);
   }
 
   /** Online: send `actions` one after another; stop at the first one refused (submit says why). */
@@ -690,7 +763,7 @@ export class GameScreen {
     const words = el?.querySelector<HTMLElement>('.priority-timer-text');
     if (!el || !words) return;
     const d = this.driver ? this.driver.countdown : this.gameState.deadline;
-    el.hidden = !d || this.matchOver(this.gameState) || this.isHalted();
+    el.hidden = !d || this.matchOver(this.gameState) || this.isHalted() || this.passing;
     if (!d || el.hidden) return say(words, '');
     const remaining = Math.max(0, d.at - this.ctl.now());
     const mine = d.actors.includes(this.seat.uid);
@@ -704,13 +777,14 @@ export class GameScreen {
   // ── FINAL BLOW ───────────────────────────────────────────────────────────
   //
   // A player who hits zero may get a final-blow window (`state.finalBlow`, see
-  // game/finalBlow.ts): on its empty stack only the striker acts, and it keeps
-  // priority after each blow until it passes. The engine opens, gates and
+  // game/finalBlow.ts): on its empty stack only the striker acts, and they keep
+  // priority after each blow until they pass, and have it back after an answer. The engine opens, gates and
   // decides windows; the screen draws the striker's popup and plays its choice.
 
-  /** The viewer's own final-blow window is open on its empty stack: the popup's moment. */
-  private isOwnWindowOnEmptyStack(gs: GameState): boolean {
-    return finalBlowStriker(gs) === this.seat.uid && gs.stack.length === 0 && !this.matchOver(gs);
+  /** The viewer may strike and a pass would lose, as the last card on the stack is not theirs: with nothing there yet, or once the other player has answered. The popup's moment. */
+  private strikesOrLoses(gs: GameState): boolean {
+    return finalBlowStriker(gs) === this.seat.uid && gs.priorityPlayer === this.seat.uid
+      && gs.stack.at(-1)?.playerId !== this.seat.uid && !this.matchOver(gs);
   }
 
   /**
@@ -720,7 +794,7 @@ export class GameScreen {
    */
   private strikeFinalBlow(): void {
     const gs = this.ctl.state;
-    if (this.isHalted() || this.strikeInFlight || !this.isOwnWindowOnEmptyStack(gs)) return;
+    if (this.isHalted() || this.strikeInFlight || !this.strikesOrLoses(gs)) return;
     const plan = finalBlowPlan(gs, this.seat.uid);
     if (!plan) return;
     if (this.seat.online) {
@@ -731,9 +805,9 @@ export class GameScreen {
     if (!plan.actions.every(action => this.act(action))) this.showNoticeToast('That final blow is not possible any more.');
   }
 
-  /** U1 "Accept defeat": the striker's pass on its window's empty stack, which declines. */
+  /** U1 "Accept defeat": the striker's pass without a card of theirs on top, which declines. */
   private declineFinalBlow(): void {
-    if (this.isHalted() || !this.isOwnWindowOnEmptyStack(this.ctl.state)) return;
+    if (this.isHalted() || !this.strikesOrLoses(this.ctl.state)) return;
     this.act({ t: 'passPriority' });
   }
 
@@ -764,7 +838,7 @@ export class GameScreen {
     }).join('');
 
     // Both open the Ancient's sheet, whose Use Ancient uses it.
-    const howToUse = `${coarsePointer() ? 'Touch and hold your Ancient' : 'Click your Ancient, then Use Ancient,'} during the game to use its ability. It leaves the game with that, so choose wisely.`;
+    const howToUse = `${byFinger() ? 'Touch and hold your Ancient' : 'Click your Ancient, then Use Ancient,'} during the game to use its ability. It then leaves the game.`;
     const ps = getPlayerState(this.gameState, this.seat.uid);
     const sheetView = this.sheetView(this.gameState);
     // In a small window the picker scrolls: it keeps its place when it is drawn again.
@@ -845,10 +919,7 @@ export class GameScreen {
   private fxSetting(change: () => void): void {
     change();
     this.fx.settingsChanged();
-    // Drawn anew, the window has new buttons: the keyboard stays on the one that was pressed.
-    const at = this.container.contains(document.activeElement) ? document.activeElement?.id : '';
     this.render();
-    if (at) this.container.querySelector<HTMLElement>(`#${at}`)?.focus({ preventScroll: true });
   }
 
   /** Concede: the settings close and the game ends as the player's loss. */
@@ -881,22 +952,20 @@ export class GameScreen {
 
   // ── The card action sheet (ui/CardActionSheet.ts) ──────────────────────────
 
-  /**
-   * A card the player sees on the board: their own in the hand, in play, in the ritual zone or as
-   * the Ancient; the opponent's in play, in the ritual zone or as the Ancient. Null otherwise.
-   */
-  private boardCard(gs: GameState, cardId: string): { card: CardInstance; mine: boolean; zone: 'hand' | 'battlefield' | 'ritual' | 'ancient' } | null {
-    const mine = getPlayerState(gs, this.seat.uid);
-    const theirs = getOpponentState(gs, this.seat.uid);
-    for (const [ps, isMine] of [[mine, true], [theirs, false]] as const) {
-      if (ps.ancient?.id === cardId) return { card: ps.ancient, mine: isMine, zone: 'ancient' };
-      const inPlay = ps.battlefield.find(c => c.id === cardId);
-      if (inPlay) return { card: inPlay, mine: isMine, zone: 'battlefield' };
-      const inRitual = ps.ritualZone.find(c => c.id === cardId);
-      if (inRitual) return { card: inRitual, mine: isMine, zone: 'ritual' };
+  /** A card the player sees: either's in play, in the ritual zone, as the Ancient, on the stack or in the yard, and their own in the hand. Null otherwise. */
+  private boardCard(gs: GameState, cardId: string): SeenCard | null {
+    const me = getPlayerState(gs, this.seat.uid);
+    for (const ps of [me, getOpponentState(gs, this.seat.uid)]) {
+      const mine = ps === me;
+      for (const [zone, cards] of [
+        ['ancient', ps.ancient ? [ps.ancient] : []], ['battlefield', ps.battlefield], ['ritual', ps.ritualZone], ['stack', ps.limbo], ['yard', ps.yard],
+        ['hand', mine ? ps.hand : []],
+      ] as const) {
+        const card = cards.find(c => c.id === cardId);
+        if (card) return { card, mine, zone };
+      }
     }
-    const inHand = mine.hand.find(c => c.id === cardId);
-    return inHand ? { card: inHand, mine: true, zone: 'hand' } : null;
+    return null;
   }
 
   /**
@@ -907,31 +976,85 @@ export class GameScreen {
   private openSheet(cardId: string, mouse = false): void {
     const gs = this.gameState;
     if (this.destroyed || this.matchOver(gs) || this.question) return;
-    if (!this.boardCard(gs, cardId)) return;
-    this.sheet = { cardId, details: mouse, openedAt: this.clock.now() - (mouse ? SHEET_GUARD_MS : 0) };
+    const seen = this.boardCard(gs, cardId);
+    if (!seen) return;
+    this.sheet = { cardId, onBoard: isOnBoard(seen), details: mouse, openedAt: this.clock.now() - (mouse ? SHEET_GUARD_MS : 0) };
     this.render();
   }
 
   /**
-   * A finger's tap on a card. The player's own Ancient, landscapes and cards in the ritual zone
-   * have no tap action (the mouse uses them with a double- or right-click), and neither has the
-   * hand while the Ancient is chosen: the tap opens their sheet. Every other card keeps its tap.
+   * A finger's tap on a card. Where it has nothing else to do, it opens the card's sheet: a finger has no pointer to rest
+   * on a card and read it. On a phone's board a tap on the hand, tucked in, only brings it up.
    */
   private tapCard(cardId: string): boolean {
     const where = this.boardCard(this.gameState, cardId);
-    if (!where?.mine) return false;
-    const landscape = CARD_DEFS[where.card.defId]?.type === 'landscape';
-    if (this.gamePhase === 'playing' && where.zone !== 'ancient' && where.zone !== 'ritual'
-        && !(where.zone === 'battlefield' && landscape)) return false;
+    if (where && this.gamePhase === 'playing' && this.onPhone) {
+      const hand = where.zone === 'hand';
+      if (this.putAway(hand)) return true;
+      if (hand && !this.handUp) {
+        this.raiseHand(true);
+        return true;
+      }
+    }
+    if (!where || this.tapDoes(where)) return false;
     this.openSheet(cardId);
     return true;
+  }
+
+  /** Whether a tap on this card is a move, or picks one: a card of the hand is played, and in a fight the beings attack and block. The player's own yard has buttons on its cards. */
+  private tapDoes({ card, mine, zone }: SeenCard): boolean {
+    const gs = this.gameState;
+    if (this.gamePhase !== 'playing') return false; // the hand, while the Ancient is chosen
+    if (zone === 'hand' || (zone === 'yard' && mine)) return true;
+    if (gs.phase !== 'combat' || !isOnBoard({ card, mine, zone }) || !isBeing(card)) return false;
+    const myTurn = gs.currentTurn === this.seat.uid;
+    return mine ? zone === 'battlefield' && gs.combatStep === (myTurn ? 'attackers' : 'blocks') : this.pickedBlocker() !== null;
+  }
+
+  // ── What a phone's board has open: the hand, and the list behind the round button ──────────
+
+  /** The board on the screen is a phone's (board/phoneBoard.ts). */
+  private get onPhone(): boolean {
+    return this.container.classList.contains('phone');
+  }
+
+  private get handUp(): boolean {
+    return this.container.classList.contains('hand-up');
+  }
+
+  /** The hand comes up whole from the foot of a phone's board, or is tucked in again: by a tap, or drawn there. The styles move it: nothing is drawn anew. */
+  private raiseHand(up: boolean): void {
+    const cards = getPlayerState(this.gameState, this.seat.uid).hand.length;
+    this.container.classList.toggle('hand-up', up && this.onPhone && cards > 0);
+  }
+
+  /** The mouse brings it up while it is on it. (A finger taps it: tapCard, click.) */
+  private hoverHand(e: PointerEvent): void {
+    const on = e.target as Element;
+    if (e.pointerType === 'mouse' && this.onPhone && !on.closest('.overlay')) this.raiseHand(on.closest('#hand-area') !== null);
+  }
+
+  /** Closes the list, and tucks the hand in unless it is what was pressed (`hand`). True: one of them was open. */
+  private putAway(hand = false): boolean {
+    const open = this.moreOpen || (this.handUp && !hand);
+    if (!hand) this.raiseHand(false);
+    if (this.moreOpen) this.openMore(false);
+    return open;
+  }
+
+  /** The list behind the round button opens or closes. The board is drawn anew: the keyboard stays on the button. */
+  private openMore(open: boolean): void {
+    const had = this.container.querySelector('.more')?.contains(document.activeElement);
+    this.moreOpen = open;
+    this.render();
+    if (had) this.container.querySelector<HTMLElement>('#btn-more')?.focus({ preventScroll: true });
   }
 
   /** The open sheet as it is now, or null (and closed) when its card has left the board. */
   private sheetView(gs: GameState): SheetView | null {
     if (!this.sheet) return null;
     const where = this.boardCard(gs, this.sheet.cardId);
-    if (!where) {
+    if (!where || (this.sheet.onBoard && !isOnBoard(where))) {
       this.sheet = null;
       return null;
     }
@@ -942,10 +1065,13 @@ export class GameScreen {
     // pressing it says why (useAncientFlow).
     if (where.mine && where.zone === 'ancient' && !actions.some(a => a.t === 'useAncient')) actions.push({ t: 'useAncient' });
     const items = sheetItems(actions);
-    // With nothing to do with it but read it, or discard it with two more, the details at once.
-    const only = items.every(({ id }) => id === 'details' || id === 'discard-three');
+    // With nothing to do with it but read it, or discard it with two more, the details at once. They stay: the card may
+    // come into play while it is read.
+    if (items.every(({ id }) => id === 'details' || id === 'discard-three')) this.sheet = { ...this.sheet, details: true };
     const whose = where.mine ? getPlayerState(gs, this.seat.uid) : getOpponentState(gs, this.seat.uid);
-    return { card: where.card, mine: where.mine, price: priceOf(whose, where.card).cost, items, details: this.sheet.details || only };
+    // What the next Grow costs, too: on the stack and in the yard it is what the card says.
+    const price = isOnBoard(where) ? priceOf(whose, where.card).cost : CARD_DEFS[where.card.defId]?.cost ?? 0;
+    return { card: where.card, mine: where.mine, price, items, details: this.sheet.details };
   }
 
   private attachSheetListeners(): void {
@@ -981,7 +1107,10 @@ export class GameScreen {
       case 'exile-cancel': this.tryMove({ t: 'exileCancel', cardId: sheet.cardId }); break;
       case 'discard-three': this.dialogs.discardThree([sheet.cardId]); break;
       case 'sacrifice-landscape': this.sacrificeLandscapeFlow(sheet.cardId); break;
-      case 'ritual-add': this.tryMove({ t: 'ritualAdd', cardId: sheet.cardId }); break;
+      case 'ritual-add':
+        this.raiseHand(false); // what comes next, a being or the gold button, is on the board under it
+        this.tryMove({ t: 'ritualAdd', cardId: sheet.cardId });
+        break;
       case 'ritual-remove': this.returnFromRitual(sheet.cardId); break;
       case 'ritual-draw': this.giveUpFlow({ t: 'ritualDraw' }); break;
       case 'attack':
@@ -1056,20 +1185,26 @@ export class GameScreen {
     // The card action sheet, with what its card allows now (it is drawn afresh with the board).
     const sheetView = over ? null : this.sheetView(gs);
     const wide = this.wide?.matches ?? false;
+    const phone = !(this.small?.matches ?? true);
     this.container.classList.toggle('wide', wide);
+    this.container.classList.toggle('phone', phone);
+    if (!phone) this.moreOpen = false;
+    this.raiseHand(this.handUp); // on another board, or with its last card gone, it goes down
     this.container.classList.toggle('is-still', !fxSettings().motion);
-    Object.assign(this.container.dataset, boardData(gs, this.seat.uid));
+    this.passing = !over && gs !== this.stuckAt && goesBy(gs, this.seat.uid, this.rules());
     const cancelling = this.aimedCancel(gs, wide && !over);
+    Object.assign(this.container.dataset, boardData(gs, this.seat.uid, this.passing));
     const view = boardView(gs, {
-      seat: this.seat, wide, over, handOrder: this.handOrder, selected: this.selectedCard, cancelling, cardBacks: this.cardBacks,
-      stop: this.phaseBreakpoint, logOpen: this.logOpen, told: this.told, ritualTips: ritualTipsOn(), can: t => this.can(t),
+      seat: this.seat, wide, phone, over, handOrder: this.handOrder, selected: this.selectedCard, cancelling, cardBacks: this.cardBacks,
+      stop: this.phaseBreakpoint, logOpen: this.logOpen, moreOpen: this.moreOpen, told: this.told, ritualTips: ritualTipsOn(), passing: this.passing,
+      can: t => this.can(t),
       needsLandscape: () => this.needsLandscape(),
       yardLit: () => !over && (this.can('study') || this.can('cultivate')),
       plays: () => legalOf(gs, this.seat.uid, 'playCard', this.rules()).map(a => a.cardId),
     });
     const html = `
-      ${wide ? wideBoard(view) : phoneBoard(view)}
-      ${over ? this.ending(gs) : this.windows(gs, wide)}
+      ${wide ? wideBoard(view) : phone ? phoneBoard(view) : smallBoard(view)}
+      ${over ? this.ending(gs) : this.windows(gs, !wide && !phone)}
       ${sheetView ? sheetHtml(sheetView) : ''}
       ${!over && this.question ? questionHtml(this.question) : ''}
     `;
@@ -1079,11 +1214,32 @@ export class GameScreen {
     this.rulesTab.update();
     // A tooltip whose element is drawn away goes with it.
     this.tips.check();
+    this.readAloud();
 
     this.showBlocks();
     this.updateTimerDisplay();
+    this.watchPass();
     if (!over) this.dialogs.reopen();
     this.scheduleDiscardModal();
+  }
+
+  /**
+   * A window that is drawn as one that goes by has no button, no countdown and online no Space key either. But its pass
+   * is made elsewhere, and may be refused or never sent. So a window that stays is drawn as the player's own after a
+   * moment, and before half of the time left to answer it is over. While the game stands still nothing goes by.
+   */
+  private watchPass(): void {
+    const gs = this.gameState;
+    const watched = this.passing && !this.isHalted();
+    if (watched && this.goingBy?.gs === gs) return;
+    this.clock.clearLater(this.goingBy?.timer ?? null);
+    this.goingBy = null;
+    if (!watched) return;
+    const left = this.seat.online && gs.deadline ? gs.deadline.at - this.ctl.now() : Infinity;
+    this.goingBy = { gs, timer: this.clock.later(() => {
+      this.stuckAt = gs;
+      this.render();
+    }, Math.max(0, Math.min(PASS_OVERDUE_MS, left / 2))) };
   }
 
   /**
@@ -1110,27 +1266,80 @@ export class GameScreen {
     this.blockLines.show(this.gameState, this.seat.uid, this.selectedCard);
   }
 
+  /**
+   * A window that comes by itself leaves the keyboard where it is: the player may be writing in the chat. So a screen
+   * reader hears it from a place of its own, which stays through every drawing: the words of the one on top.
+   */
+  private readAloud(): void {
+    const top = [...this.container.querySelectorAll('[data-aloud]')].at(-1);
+    const lines = [...(top?.querySelectorAll(ALOUD) ?? [])].map(line => line.textContent!.replace(/\s+/g, ' ').trim());
+    const words = lines.join('\n');
+    if (words === this.aloud) return;
+    this.aloud = words;
+    this.clock.clearLater(this.aloudTimerId);
+    const write = (): void => this.announcer.replaceChildren(...lines.map(line => el('p', null, line)));
+    // The first drawing is made before the screen is on the page. Once the match is over, nothing is scheduled any more.
+    if (this.announcer.isConnected || this.matchOver(this.gameState)) write();
+    else this.aloudTimerId = this.clock.later(write, ALOUD_AFTER_MS);
+  }
+
   /** The parts of the board on the screen now: a dialog laid over it is one more, a question that was answered one less. */
   private boardParts(): number {
     return [...this.container.children].filter(part => !part.matches(PASSING)).length;
   }
 
+  /** The small board's field scrolls when both sides don't fit (style.css): it keeps its place through every drawing. */
+  private placeField(): void {
+    const field = this.container.querySelector('.game-area');
+    if (field) field.scrollTop = this.fieldAt ?? field.scrollHeight;
+  }
+
+  /** Where the keyboard is in the window that the player has opened, which stays there while the game goes on behind it: as a selector, or ''. */
+  private keysAt(): string {
+    const at = document.activeElement;
+    const own = this.ownWindow();
+    if (!(at instanceof HTMLElement) || !own?.contains(at)) return '';
+    return at.id ? `#${at.id}` : at.dataset.yardCard ? `.yard-press[data-yard-card="${at.dataset.yardCard}"]` : `#${own.id} > .dialog`;
+  }
+
+  /** The window that the player has opened, and how far it is scrolled. */
+  private readingAt(): { own: string | undefined; at: number } {
+    const own = this.ownWindow();
+    return { own: own?.id, at: own?.querySelector('.dialog-body')?.scrollTop ?? 0 };
+  }
+
+  /**
+   * The window that the player has opened stays at what is being read. The log counts from its newest line (dialogs.css:
+   * 0 or less): what has come since lies under what is read, and at the newest line it goes with the new ones.
+   */
+  private readOn(was: { own: string | undefined; at: number }): void {
+    const lines = this.gameState.log.length;
+    const own = this.ownWindow();
+    const body = own?.querySelector('.dialog-body');
+    if (body && was.at !== 0 && own?.id === was.own) {
+      const more = lines > this.logged ? [...body.querySelectorAll<HTMLElement>('.game-log-entry')].slice(this.logged - lines) : [];
+      body.scrollTop = was.at - more.reduce((sum, line) => sum + line.offsetHeight, 0);
+    }
+    this.logged = lines;
+  }
+
   private drawBoard(html: string, over: boolean): void {
-    // On a phone the field may scroll (style.css): it keeps its place across drawings, and the first
-    // one that can scroll it shows its foot (your side and the action bar).
-    const fieldTop = this.container.querySelector('.game-area')?.scrollTop ?? null;
     const toast = over ? null : this.container.querySelector('#ritual-toast');
-    // All but the Rules tab, which keeps what is typed in its search and where the keyboard is.
-    const tab = this.rulesTab.element;
+    const reading = this.readingAt();
+    const keysAt = this.keysAt();
+    // All but the Rules tab, which keeps what is typed in its search and where the keyboard is, and the place that is read out.
+    const stay: readonly Node[] = [this.rulesTab.element, this.announcer];
     const board = document.createElement('template');
     board.innerHTML = html;
-    for (const node of [...this.container.childNodes]) if (node !== tab) node.remove();
+    for (const node of [...this.container.childNodes]) if (!stay.includes(node)) node.remove();
     this.container.prepend(board.content);
-    if (tab.parentNode !== this.container) this.container.append(tab);
-    // The small board's top bar has the side tab's button, before the book: the bar is drawn anew, the button is kept.
+    for (const node of stay) if (node.parentNode !== this.container) this.container.append(node);
+    // The top bar of a board without the side tab has its button, before the book: the bar is drawn anew, the button is kept.
     if (this.side) this.container.querySelector('.game-info-bar #btn-rules')?.before(this.side.barButton);
     this.drawn = { html, parts: this.boardParts() };
     this.fx.redrawn();
+    if (keysAt) this.container.querySelector<HTMLElement>(keysAt)?.focus({ preventScroll: true });
+    this.readOn(reading);
 
     // A ritual's toast has its own time, whatever is drawn meanwhile.
     if (toast) {
@@ -1139,11 +1348,7 @@ export class GameScreen {
     }
     const log = this.container.querySelector('#game-log');
     if (log) log.scrollTop = log.scrollHeight;
-    const field = this.container.querySelector<HTMLElement>('.game-area');
-    if (field && field.scrollHeight > field.clientHeight && getComputedStyle(field).overflowY === 'auto') {
-      field.scrollTop = this.fieldPlaced && fieldTop !== null ? fieldTop : field.scrollHeight;
-      this.fieldPlaced = true;
-    }
+    this.placeField();
 
     this.attachSheetListeners();
     this.attachQuestionListeners();
@@ -1156,13 +1361,12 @@ export class GameScreen {
     return gs.winner && this.noContest === null ? resultPopup(gs, this.seat, this.placement) : noContestPopup(this.noContest ?? 'The game ended before it started.');
   }
 
-  /** The windows over the board: what goes on, what the state asks of the player, and what they have opened. The later one lies over the earlier. The wide board has the stack in a column of its own. */
-  private windows(gs: GameState, wide: boolean): string {
+  /** The windows over the board: what goes on, what the state asks of the player, and what they have opened. The later one lies over the earlier. Only the small board (`small`) has the stack and the ritual zone in windows: the others have a place for them. */
+  private windows(gs: GameState, small: boolean): string {
     const { seat } = this;
     const ps = getPlayerState(gs, seat.uid);
     return [
-      !wide && stackPopup(gs, seat),
-      !wide && ritualPopup(gs, seat),
+      small && stackPopup(gs, seat),
       this.opened === 'yard' && yardPopup(gs, seat, 'mine', yardCasts(gs, seat.uid, this.rules())),
       this.opened === 'their-yard' && yardPopup(gs, seat, 'opp'),
       // It waits while somebody has a final blow: the rules refuse the choice there, and the window, which has
@@ -1170,12 +1374,13 @@ export class GameScreen {
       ps.needsNewAncient && finalBlowStriker(gs) === null && newAncientPopup(ps),
       gs.pendingRitualTarget?.uid === seat.uid && ritualTargetPopup(gs, seat, this.dialogs.toDamage()),
       gs.pendingDamageChoice && gs.currentTurn === seat.uid && damageChoicePopup(gs),
-      this.isOwnWindowOnEmptyStack(gs) && finalBlowPopup(gs, seat),
+      this.strikesOrLoses(gs) && finalBlowPopup(gs, seat),
       this.opened === 'rituals' && ritualsPopup(t => this.can(t)),
       this.turnPopupVisible && turnPopup(gs.currentTurn === seat.uid, seat),
       this.gamePaused && pausePopup(),
-      this.opened === 'settings' && settingsPopup(seat.online, this.gamePaused, ritualTipsOn(), this.placement, fxSettings()),
+      this.opened === 'settings' && settingsPopup(seat.online, this.gamePaused, ritualTipsOn(), this.placement, readAutoPass().on, fxSettings()),
       this.opened === 'stop' && stopPopup(this.phaseBreakpoint),
+      this.opened === 'log' && logPopup(gs, seat),
       this.breakpointHitPhase && stoppedPopup(this.breakpointHitPhase),
       // What happened, over everything else until its OK.
       this.toRead[0],
@@ -1194,6 +1399,11 @@ export class GameScreen {
     'btn-settings-ritual-tips': () => {
       setRitualTips(!ritualTipsOn());
       this.tips.hide();
+      this.render();
+    },
+    'btn-settings-autopass': () => {
+      writeAutoPass({ on: !readAutoPass().on, explained: true });
+      this.driver?.next();
       this.render();
     },
     'btn-settings-sound': () => this.fxSetting(() => setSound(!fxSettings().sound)),
@@ -1240,7 +1450,7 @@ export class GameScreen {
     },
 
     // Moves
-    'btn-next-phase': () => this.nextPhase(),
+    'btn-next-phase': () => this.goOn({ t: 'advancePhase' }),
     'btn-end-turn': () => this.goOn({ t: 'endTurn' }),
     'btn-pass-priority': () => this.handlePassPriority(),
     'btn-pass-in-stack': () => this.handlePassPriority(),
@@ -1248,6 +1458,8 @@ export class GameScreen {
       this.logOpen = !this.logOpen;
       this.render();
     },
+    'btn-more': () => this.openMore(!this.moreOpen),
+    'btn-open-log': () => this.open('log'),
     'btn-attack-all': () => {
       const cardIds = moreAttackers(getPlayerState(this.gameState, this.seat.uid)).map(c => c.id);
       if (cardIds.length > 0) this.act({ t: 'declareAttackers', cardIds, on: true });
@@ -1270,8 +1482,9 @@ export class GameScreen {
     ...Object.fromEntries(RITUALS.map(({ t, id }) => [id, () => this.dialogs[t]()])),
   };
 
-  private click(e: Event): void {
+  private click(e: MouseEvent): void {
     const on = e.target as HTMLElement;
+    this.pointed = e.detail > 0;
     // The Rules tab listens for itself.
     if (on.closest('.rules-tab')) return;
     const button = on.closest('button');
@@ -1279,9 +1492,18 @@ export class GameScreen {
     const id = button ? button.id : on.id;
     // The match is over: there is only the way back.
     if (this.matchOver(this.gameState) && id !== 'btn-back-lobby') return;
+    if (this.onPhone && id !== 'btn-more' && !on.closest('.overlay')) {
+      const hand = on.closest('#hand-area') !== null;
+      if (this.putAway(hand) && !button) return;
+      if (hand && !on.closest('.card')) {
+        this.raiseHand(!this.handUp);
+        return;
+      }
+    }
     const does = this.does[id];
     if (does) does();
     else if (button) this.choose(button);
+    else if (this.onPhone && on.closest('.log-bar')) this.open('log');
     else this.clickCard(on.closest<HTMLElement>('.card, .ancient-select-card'));
   }
 
@@ -1364,10 +1586,24 @@ export class GameScreen {
     return true;
   }
 
-  /** Opens one of the player's own windows over the board, or closes the one that is open. */
+  /**
+   * Opens one of the player's own windows over the board, or closes the one that is open. The keyboard goes into it, and
+   * back to the button it was opened from; after the mouse or a finger the space bar is the board's again (ui/keyboard.ts).
+   */
   private open(which: OwnWindow | null): void {
+    if (which !== null && this.opened === null) {
+      const from = document.activeElement;
+      this.openedBy = !this.pointed && this.container.contains(from) ? from!.id : '';
+    }
     this.opened = which;
     this.render();
+    const to = which !== null ? this.ownWindow()?.querySelector<HTMLElement>('.dialog') : this.openedBy ? this.container.querySelector<HTMLElement>(`#${this.openedBy}`) : null;
+    to?.focus({ preventScroll: true });
+  }
+
+  /** The window that the player has opened, on the screen. */
+  private ownWindow(): HTMLElement | null {
+    return [...this.container.querySelectorAll<HTMLElement>('.overlay')].find(({ id }) => (CLOSES as readonly string[]).includes(id)) ?? null;
   }
 
   private pause(on: boolean): void {
@@ -1399,22 +1635,37 @@ export class GameScreen {
    * A click is the second of a double click when the browser counts it so and it comes within
    * 0.2 s of the one before (DOUBLE_CLICK_MS), in the same spot: a finger's two quick taps count
    * as a double click when they are only near each other.
+   *
+   * A finger's double tap is slower (SHEET_GUARD_MS), and where the first tap brought something else under it, the
+   * browser counts the second one as a first. Only the button (the box to tick, the link) that was pressed first takes
+   * it, and only while the game has not gone on: against Willow the same button stands there again at once, and Next
+   * Phase would skip the second play phase, a pass let one card more of the stack resolve, an OK close a window unread.
+   * (Who presses it on and on goes on with the first tap after that time.) Everywhere else the first tap has answered
+   * already: with the hand that came up, a card's sheet, the being that attacks, or the window that opened or closed.
+   * (A press of the keyboard has no `detail`.)
    */
   private guardDoubleClick(e: MouseEvent): void {
     const on = e.target as Element;
-    const pressed = on.closest('button');
-    const button = pressed && `${pressed.id || pressed.outerHTML} ${(pressed.textContent ?? '').replace(/\d+/g, '').trim()}`;
+    // The box in a label is pressed with it: some browsers count that press too.
+    const pressed = on.closest('label') ?? on.closest('button, input, select, a');
+    const what = pressed && `${pressed.id || pressed.outerHTML} ${(pressed.textContent ?? '').replace(/\d+/g, '').trim()}`;
     const last = this.lastClick;
+    const same = what === last.what;
+    const { turnNumber, phase, combatStep, stack } = this.gameState;
+    const when = [turnNumber, phase, combatStep, stack.length, this.toRead.length].join();
     const now = Date.now();
-    const soon = now - this.lastClickAt < DOUBLE_CLICK_MS;
-    this.lastClickAt = now;
-    const second = e.detail > 1 && soon && Math.hypot(e.clientX - last.x, e.clientY - last.y) < SAME_SPOT_PX;
-    if (second && (button !== last.button || on.closest('#hand-cards, #attack-zone'))) {
+    const finger = this.gestures.byFinger && e.detail > 0;
+    const soon = now - this.lastClickAt < (finger ? SHEET_GUARD_MS : DOUBLE_CLICK_MS);
+    const second = (finger || e.detail > 1) && soon && Math.hypot(e.clientX - last.x, e.clientY - last.y) < SAME_SPOT_PX;
+    const counts = same && (finger ? pressed && when === last.when : !on.closest('#hand-cards, #attack-zone'));
+    if (second && !counts) {
+      if (!(finger && same && pressed)) this.lastClickAt = now;
       e.preventDefault();
-      e.stopPropagation();
+      e.stopImmediatePropagation();
       return;
     }
-    this.lastClick = { button, x: e.clientX, y: e.clientY };
+    this.lastClickAt = now;
+    this.lastClick = { what, when, x: e.clientX, y: e.clientY };
   }
 
   /**
@@ -1423,7 +1674,9 @@ export class GameScreen {
    * for that.
    */
   private handlePassPriority(): void {
-    if (this.can('passPriority') && !this.isOwnWindowOnEmptyStack(this.gameState)) this.goOn({ t: 'passPriority' });
+    // Online the pass that the game makes for them is on its way already.
+    if (this.passing && this.seat.online) return;
+    if (this.can('passPriority') && !this.strikesOrLoses(this.gameState)) this.goOn({ t: 'passPriority' });
   }
 
   // ── Cards ───────────────────────────────────────────────────────────────────
@@ -1472,6 +1725,8 @@ export class GameScreen {
     }
     const type = CARD_DEFS[card.defId]?.type;
     if (zone !== undefined && type !== 'spell' && type !== zone) return; // the other kind's row
+    this.fx.leaves(card.id);
+    this.raiseHand(false); // the card goes onto the board under it
     this.selectedCard = null;
     this.cancelling = null;
     switch (card.defId) {
@@ -1487,7 +1742,11 @@ export class GameScreen {
     }
   }
 
-  /** The player's being, clicked in a fight: it attacks, or comes back; on defense it is picked to block, or put down. */
+  /**
+   * The player's being, clicked in a fight: it attacks, or comes back; on defense it is picked to block, or put down. A
+   * finger has no right click (takeBackBlock), and a phone's board says "tap" to the mouse too: there a press on a being
+   * that blocks takes the block back as well.
+   */
   private clickMyBeing(cardId: string): void {
     const gs = this.gameState;
     if (gs.phase !== 'combat') return;
@@ -1495,7 +1754,9 @@ export class GameScreen {
     if (gs.combatStep === 'attackers' && myTurn) {
       this.tryMove({ t: 'declareAttackers', cardIds: [cardId], on: !getPlayerState(gs, this.seat.uid).attackers.includes(cardId) });
     } else if (gs.combatStep === 'blocks' && !myTurn) {
-      this.selectedCard = this.selectedCard === cardId ? null : cardId;
+      const picks = this.selectedCard !== cardId;
+      if (picks && (this.gestures.byFinger || this.onPhone)) this.takeBackBlock(cardId);
+      this.selectedCard = picks ? cardId : null;
       this.render();
     }
   }
@@ -1589,6 +1850,8 @@ export class GameScreen {
 
   destroy(): void {
     this.destroyed = true;
+    this.late.release(0);
+    this.late.shields.remove();
     if (this.tickId !== null) clearInterval(this.tickId);
     // Every timer of this screen, and Willow's.
     this.clock.clearAllTimeouts();
@@ -1598,7 +1861,7 @@ export class GameScreen {
       document.removeEventListener('keydown', this.keyHandler);
       this.keyHandler = null;
     }
-    this.wide?.removeEventListener('change', this.onWide);
+    for (const size of [this.wide, this.small]) size?.removeEventListener('change', this.onSize);
     this.rulesTab.dispose();
     this.tips.detach();
     this.fx.dispose();

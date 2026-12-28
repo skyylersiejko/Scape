@@ -15,18 +15,25 @@ describe('getPending', () => {
   const cases: Array<[string, GameState, ReturnType<typeof getPending>]> = [
     ['before the picks', pregameState(), { kind: 'pregame', actors: [P1, P2] }],
     ['a forced discard', turnState(P1, P1, { pendingDiscard: { uid: P2, n: 1 } }), { kind: 'discard', actors: [P2] }],
-    ['a stack, before a damage choice', { ...withStack(combatState(P1, 'pre-damage'), P1, P2), pendingDamageChoice: true },
+    ['guard: a stack comes before a damage choice', { ...withStack(combatState(P1, 'pre-damage'), P1, P2), pendingDamageChoice: true },
       { kind: 'stack', actors: [P2] }],
     ['the damage choice', { ...combatState(P2, 'pre-damage'), pendingDamageChoice: true }, { kind: 'damageChoice', actors: [P2] }],
     ['the blocks step', combatState(P1, 'blocks', P1), { kind: 'blocks', actors: [P2] }],
-    ['a stack during blocks', withStack(combatState(P1, 'blocks'), P2, P1), { kind: 'stack', actors: [P1] }],
+    ['a stack once the attack is declared', withStack(combatState(P1, 'attacked'), P2, P1), { kind: 'stack', actors: [P1] }],
     ['pre-damage', combatState(P1, 'pre-damage', P2), { kind: 'predamage', actors: [P2] }],
     ['the opponent holding priority', turnState(P1, P2), { kind: 'respond', actors: [P2] }],
+    ['the opponent holding priority once the attack is declared', combatState(P1, 'attacked', P2), { kind: 'respond', actors: [P2] }],
+    ['the opponent holding priority in the end step', turnState(P1, P2, { phase: 'end' }), { kind: 'respond', actors: [P2] }],
     ['replenish', turnState(P2, P2, { phase: 'replenish' }), { kind: 'early', actors: [P2] }],
-    ['draw', turnState(P1, P1, { phase: 'draw' }), { kind: 'early', actors: [P1] }],
+    // The turn player too only answers in these: a pass, or a card.
+    ['draw', turnState(P1, P1, { phase: 'draw' }), { kind: 'respond', actors: [P1] }],
+    ['end', turnState(P1, P1, { phase: 'end' }), { kind: 'respond', actors: [P1] }],
+    ['attacked', combatState(P2, 'attacked'), { kind: 'respond', actors: [P2] }],
+    ['after the damage', combatState(P1, 'after'), { kind: 'respond', actors: [P1] }],
     ['play1', turnState(P1), { kind: 'main', actors: [P1] }],
+    ['before the attackers', combatState(P1, 'pre'), { kind: 'respond', actors: [P1] }],
     ['attackers', combatState(P2, 'attackers'), { kind: 'main', actors: [P2] }],
-    ['end', turnState(P1, P1, { phase: 'end' }), { kind: 'main', actors: [P1] }],
+    ['play2', turnState(P2, P2, { phase: 'play2' }), { kind: 'main', actors: [P2] }],
     ['a finished game', turnState(P1, P1, { winner: P1 }), null],
     ['an aborted game', turnState(P1, P1, { aborted: { why: 'desync' } }), null],
     // A final-blow window: its striker decides while the stack is empty.
@@ -82,13 +89,14 @@ describe('computeDeadline', () => {
   it.each([
     ['main', turnState(P1, P1, { cfg }), 5_000],
     ['blocks', { ...combatState(P1, 'blocks', P2), cfg }, 7_000],
-    ['early', turnState(P1, P1, { phase: 'draw', cfg }), 5_000],
+    ['early', turnState(P1, P1, { phase: 'replenish', cfg }), 5_000],
+    ['respond', turnState(P1, P1, { phase: 'draw', cfg }), 5_000],
     ['recycle', turnState(P1, P1, { pendingRecycle: { uid: P1 }, cfg }), 5_000],
     ['pregame', pregameState({ cfg }), 2_000],
     ['main, no config', turnState(P1), 30_000],
-  ] as const)('%s uses its timer', (_name, state, ms) => {
+  ] as const)('%s uses its timer', (name, state, ms) => {
     const d = computeDeadline(state, { now: T0, online: true });
-    expect(d?.at).toBe(T0 + ms);
+    expect([d?.kind, d?.at]).toEqual([name.split(',')[0], T0 + ms]);
     expect(deadlineMatches(d, getPending(state))).toBe(true);
   });
 

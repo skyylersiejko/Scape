@@ -11,7 +11,7 @@
 import type { CardInstance, GameState, PlayerGameState } from '../../types';
 import type { ActionOf, ActionType, CardId, GameAction, Target, Uid } from '../../game/actions/types';
 import { CARD_DEFS } from '../../game/constants';
-import { getOpponentState, getPlayerState } from '../../game/engine';
+import { getOpponentState, getPlayerState, threeOfAName } from '../../game/engine';
 import { attempt, legalOf, whyIllegal, yardCasts, type LegalCtx, type YardUse } from '../../game/legal';
 import { finalBlowStriker, owedChoice } from '../../game/pending';
 import { damageOf, inPlay, isBeing, isLandscape, losesLandless, powerOf, priceOf, studyDamage, studyWorth } from '../../game/rules';
@@ -20,6 +20,7 @@ import { iconEl, type IconName } from '../../ui/icons';
 import { refusalText } from '../../ui/refusals';
 import { kindOf } from './cards';
 import { canStillPay, onlyWay } from './payment';
+import { asItIs, asTarget, doing, nameOf } from './words';
 import '../../styles/dialogs.css';
 
 /** The game's screen, as its dialogs need it. */
@@ -133,18 +134,6 @@ export function exilePrice(me: PlayerGameState, cancelId: CardId): string {
     + (me.ancient ? ` The new one takes the place of ${nameOf(me.ancient)}.` : '');
 }
 
-/** A card and its numbers: "Merfolk (2/2)", "Ignite (1WP)", "Landscape". */
-function nameOf(c: CardInstance): string {
-  const def = CARD_DEFS[c.defId];
-  if (!def) return c.defId;
-  if (def.type === 'being') return `${def.name} (${def.power}/${def.toughness})`;
-  return def.type === 'spell' ? `${def.name} (${def.cost}WP)` : def.name;
-}
-
-/** A card as it is now, with what tells two copies in play apart: "Landscape, exhausted". */
-const asItIs = (c: CardInstance): string =>
-  nameOf(c) + (c.exhausted ? ', exhausted' : '') + (c.counters > 0 ? `, ${c.counters} damage` : '');
-
 /** The first of the cards that read the same: copies are one choice. */
 function unlike(cards: readonly CardInstance[], read: (c: CardInstance) => string): CardInstance[] {
   const seen = new Set<string>();
@@ -208,7 +197,9 @@ export class BoardDialogs {
 
   /** An Ignite or a Spike from the hand. */
   aim(cardId: CardId): void {
-    this.target(cardId, { title: 'Choose a Target', sign: 'bolt', text: 'Click a target or cancel.', close: 'Cancel' }, this.toDamage());
+    const aims = this.toStrike();
+    // How many there are: on a low screen the list may end between two of them.
+    this.target(cardId, { title: 'Choose a Target', sign: 'bolt', text: `Choose ${aims.length === 1 ? 'the target' : `one of ${aims.length} targets`}, or cancel.`, close: 'Cancel' }, aims);
   }
 
   /** A Cancel from the hand: which card on the stack it takes, or that it leaves the game for a new Ancient. */
@@ -246,14 +237,22 @@ export class BoardDialogs {
   /** What damage can be aimed at: the other player and their beings, then the player's own beings. */
   toDamage(): Aim[] {
     const beings = (ps: PlayerGameState, whose: string): Aim[] =>
-      inPlay(ps).filter(isBeing).map(c => ({ target: c.id, label: whose + nameOf(c) }));
+      inPlay(ps).filter(isBeing).map(c => ({ target: c.id, label: whose + asTarget(ps, c) }));
     return [{ target: 'opponent', label: this.host.opponent },
       ...beings(getOpponentState(this.host.state(), this.host.uid), ''), ...beings(this.mine(), 'Your ')];
   }
 
+  /** What an Ignite or a Spike is aimed at. Where that makes Three of a Name, the being says what comes of it: it is spared, and the others of its name are hit. */
+  private toStrike(): Aim[] {
+    return this.toDamage().map((aim) => {
+      const others = threeOfAName(this.host.state(), this.host.uid, aim.target).length;
+      return others === 0 ? aim : { ...aim, label: `${aim.label}: spared, the ${others} others are hit` };
+    });
+  }
+
   /** What a spell is aimed at. Nothing: it takes no target. */
   private aimsOf(spell: CardInstance): readonly Aim[] {
-    return damageOf(spell.defId) > 0 ? this.toDamage() : spell.defId === 'cancel' ? this.host.onTheStack() : [];
+    return damageOf(spell.defId) > 0 ? this.toStrike() : spell.defId === 'cancel' ? this.host.onTheStack() : [];
   }
 
   private targetChoice(target: Target, label: string, action: GameAction): Choice {
@@ -379,11 +378,11 @@ export class BoardDialogs {
 
   /** What the player gives up for `card`: cards worth its price exactly. Where there is one way only it is ticked already. */
   private giveUp(card: CardInstance, use: YardUse, aim: Aim | undefined, before?: readonly CardId[]): void {
-    const { battlefield, attackers, blockers } = this.mine();
+    const mine = this.mine();
+    const { battlefield } = mine;
     const cards = use === 'study' ? battlefield.filter(c => studyWorth(c) > 0) : battlefield.filter(isBeing);
     const worth = use === 'study' ? studyWorth : use === 'cultivate' ? powerOf : () => 1;
     const need = use === 'study' ? costOf(card) : use === 'cultivate' ? powerOf(card) : 1;
-    const doing = (c: CardInstance): string => (Object.hasOwn(blockers, c.id) ? 'blocking' : attackers.includes(c.id) ? 'attacking' : '');
     const { name } = CARD_DEFS[card.defId];
     const target = aim?.target;
     const action = (ids: CardId[]): GameAction => (use === 'study' ? { t: 'study', yardSpellId: card.id, sacrificeIds: ids, ...(target === undefined ? {} : { target }) }
@@ -391,9 +390,9 @@ export class BoardDialogs {
       : { t: 'nourish', beingId: ids[0], yardLandscapeId: card.id });
 
     const price = el('div', { class: 'give-cards', attrs: { role: 'group', 'aria-label': 'What you give up' } },
-      cards.map(c => givenCard(c, use === 'nourish' ? '' : use === 'study' ? `worth ${worth(c)}` : `${worth(c)} power`, doing(c))));
+      cards.map(c => givenCard(c, use === 'nourish' ? '' : use === 'study' ? `worth ${worth(c)}` : `${worth(c)} power`, doing(mine, c))));
     const inputs = [...price.querySelectorAll('input')];
-    const ticked = before?.filter(id => cards.some(c => c.id === id)) ?? onlyWay(cards, need, worth, c => `${asItIs(c)} ${doing(c)}`) ?? [];
+    const ticked = before?.filter(id => cards.some(c => c.id === id)) ?? onlyWay(cards, need, worth, c => `${asItIs(c)} ${doing(mine, c)}`) ?? [];
     for (const box of inputs) box.checked = ticked.includes(box.value);
     const keep = (): void => {
       const now = tickedIn(price);
@@ -411,7 +410,7 @@ export class BoardDialogs {
       return [
         use === 'nourish' ? '' : `Given up: ${given()} of ${need}${use === 'cultivate' ? ' power' : ''}.`,
         use !== 'study' ? '' : damage === 0 ? 'You take no damage this turn.' : `You take ${damage} damage${damage >= this.mine().willPower ? ', all the WP you have' : ''}.`,
-        cards.some(c => ids.includes(c.id) && doing(c) === 'blocking') ? 'A being that blocks deals no damage once it is given up. Its attacker stays blocked.' : '',
+        cards.some(c => ids.includes(c.id) && doing(mine, c) === 'blocking') ? 'A being that blocks deals no damage once it is given up. Its attacker stays blocked.' : '',
       ].filter(Boolean).join(' ');
     };
     const being = CARD_DEFS[card.defId].type === 'being';

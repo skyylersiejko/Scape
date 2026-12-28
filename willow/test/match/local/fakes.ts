@@ -45,12 +45,14 @@ export function mount(el: HTMLElement): HTMLElement {
 
 /**
  * The window's size, and with it the board: the wide one from 901 x 600 on (GameScreen's WIDE), as in
- * the 1024 x 768 a test file starts with, else a phone's. Set before the screen is made.
+ * the 1024 x 768 a test file starts with, the small one from 601 x 600 on (SMALL), as on a tablet held
+ * upright, else a phone's. Set before the screen is made.
  */
 export function windowSize([width, height]: readonly [number, number]): void {
   (window as unknown as { happyDOM: { setViewport(size: { width: number; height: number }): void } }).happyDOM.setViewport({ width, height });
 }
 export const DESKTOP = [1024, 768] as const;
+export const TABLET = [768, 1024] as const;
 export const PHONE = [390, 844] as const;
 
 /** Pass Priority while cards lie on the stack: the stack popup's own button, or on the wide board the one between the two sides. */

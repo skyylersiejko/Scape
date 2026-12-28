@@ -200,7 +200,6 @@ describe('golden digests', () => {
     const steps = runScript(seeded());
     expect(digest(steps[0].state)).toBe('90c48a04e1ba8c42');
     expect(digest(steps[0].state, { timeless: true })).toBe('d5ac2430fcb4a91c');
-    // Protocol 7: a state keeps every ritual message raised since the last move cleared them (engine.ts raise).
-    expect(digest(steps[steps.length - 1].state)).toBe('76364eda7b083ed5');
+    expect(digest(steps[steps.length - 1].state)).toBe('76956ff00212abcf');
   });
 });

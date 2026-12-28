@@ -15,7 +15,7 @@ import {
 import type { Lineage } from '../../src/game/lineage/store';
 import { idOf, position, type Spec } from '../legal/positions';
 import { P1, P2, other } from '../reducer/fixtures';
-import { PLAYER, WILLOW, game, keepsOneBack } from './lineage-games';
+import { LESSON, PLAYER, WILLOW, game, keepsOneBack } from './lineage-games';
 
 describe('"clearly better", and the dice where Willow can\'t decide', () => {
   it('by a card on average and on 5 deals of 6', () => {
@@ -69,12 +69,12 @@ describe('the deals of a study', () => {
 
 describe('the study of a game', () => {
   it('finds the move of the player that beat hers, and keeps it as a lesson in its situation', () => {
-    const { tape } = game(4, keepsOneBack);
-    const result = studyAll({ decisions: tape.decisions, player: PLAYER, lineage: {}, seed: 'g4', at: 7 });
+    const { tape } = game(LESSON.seed, keepsOneBack);
+    const result = studyAll({ decisions: tape.decisions, player: PLAYER, lineage: {}, seed: `g${LESSON.seed}`, at: 7 });
     expect(result.cut).toBe(false);
     expect(result.compared).toBeGreaterThan(0);
     expect(Object.values(result.lineage)).toEqual([
-      { k: 'k|me:in,in,mf|them:wa|wp:4|dp:0', m: 'k:in.in', n: 1, g: expect.any(Number), u: 0, at: 7 },
+      { k: LESSON.k, m: LESSON.m, n: 1, g: expect.any(Number), u: 0, at: 7 },
     ]);
     expect(result.lineage.e000.g).toBeGreaterThanOrEqual(2.5);
     expect([result.learned, result.slots]).toEqual([1, ['e000']]);

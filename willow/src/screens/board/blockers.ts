@@ -41,9 +41,11 @@ function stand(root: HTMLElement, blocks: readonly Block[], side: 'under' | 'ove
     // Only the wide board gives a blocker a place of its own to leave.
     const card = root.querySelector<HTMLElement>(`.being-slot > [data-id="${blocker}"]`);
     const other = root.querySelector(`[data-id="${attacker}"]`);
-    if (!card || !other) return [];
+    // An attacker that its player has put into the ritual zone stands in no row.
+    const row = other?.closest('.fan');
+    if (!card || !other || !row) return [];
     const to = other.getBoundingClientRect();
-    const theirs = [...other.closest('.fan')!.querySelectorAll('.card')].map((c) => c.getBoundingClientRect());
+    const theirs = [...row.querySelectorAll('.card')].map((c) => c.getBoundingClientRect());
     const least = side === 'under' ? Math.max(...theirs.map((r) => r.bottom - r.height * COVER)) : Math.min(...theirs.map((r) => r.top + r.height * COVER));
     return [{ card, to, least, place: card.parentElement!.getBoundingClientRect(), middle: to.left + to.width / 2 }];
   }).sort((a, b) => a.middle - b.middle);

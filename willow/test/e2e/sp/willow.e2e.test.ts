@@ -55,7 +55,7 @@ describe('Play vs Willow (seeded, scripted player)', () => {
     expect(run.transcript.after?.playButton).toBeTruthy();
   });
 
-  it('unlocks what the player did: the win and its last combat of 25 (Multiplied), and no more, for beings of theirs were lost', () => {
+  it('unlocks what the player did: the win and its last combat of 32 (Multiplied), and no more, for beings of theirs were lost', () => {
     expect(run.flow.unlocked).toEqual(['times', 'willow']);
     expect(run.flow.notice).toContain('2 achievements unlocked');
     expect(run.flow.notice).toContain('Multiplied, Willow bows');

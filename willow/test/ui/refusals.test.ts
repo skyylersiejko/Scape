@@ -6,7 +6,7 @@ import { describe, expect, it } from 'vitest';
 import type { GameState } from '../../src/types';
 import type { Uid } from '../../src/game/actions/types';
 import { FIFTH_IMAGINATION_NEEDS_WP } from '../../src/game/actions/ancients';
-import { CANCEL_NEEDS_A_CARD } from '../../src/game/actions/plays';
+import { CANCEL_NEEDS_A_CARD, castError } from '../../src/game/actions/plays';
 import { CARD_DEFS } from '../../src/game/constants';
 import { getPlayerState } from '../../src/game/engine';
 import { legalActions } from '../../src/game/legal';
@@ -14,16 +14,20 @@ import { MATCH_MOVED_ON } from '../../src/match/online/OnlineMatchController';
 import { SENTENCES, refusalText, whyNotPlay } from '../../src/ui/refusals';
 import { NOW, playGame } from '../legal/games';
 import { SEATS, position, times, type Spec } from '../legal/positions';
+import { P1 } from '../reducer/fixtures';
 
 const root = fileURLToPath(new URL('../../src/', import.meta.url));
 /** The code that gives reasons: the rules of the game and of its moves, the online match, and the screen's own. */
 const SOURCE = ['game', 'game/actions', 'match', 'match/online', 'screens']
   .flatMap(dir => readdirSync(root + dir).filter(f => f.endsWith('.ts')).map(f => readFileSync(`${root}${dir}/${f}`, 'utf8'))).join('\n');
+/** The two that no line of it has whole (castError puts them together), as the code gives them. */
+const PUT_TOGETHER = [castError(position({ turn: 'me', at: 'attackers' }, P1), P1), castError(position({ at: 'blocks' }, P1), P1)];
 
 describe('the reasons in plain words', () => {
   it('each one is a reason that the code still gives, and a whole sentence of its own', () => {
+    const given = [SOURCE, ...PUT_TOGETHER].join('\n');
     for (const [reason, text] of Object.entries(SENTENCES)) {
-      expect(SOURCE, reason).toContain(reason);
+      expect(given, reason).toContain(reason);
       expect(text, reason).toMatch(/^[A-Z].*\.$/);
     }
   });
@@ -55,7 +59,19 @@ describe.each(SEATS)('a card in the hand of %s', (_, me) => {
     ['Not yet: Bo has priority.', { turn: 'me', holder: 'opp', me: { hand: ['landscape'] } }],
     ["On Bo's turn you can only cast spells.", { me: { hand: ['landscape'] } }],
     ["On Bo's turn you can only cast spells.", { me: { hand: ['insect'], field: ['landscape'] } }],
-    ['Landscapes and beings are played in a play phase.', { turn: 'me', at: 'attackers', me: { hand: ['insect'], field: ['landscape'] } }],
+    // Nor later in that turn: no word of the blockers, or of whose priority it is, as if they could be once that is over.
+    ["On Bo's turn you can only cast spells.", { at: 'blocks', me: { hand: ['landscape'] } }],
+    ["On Bo's turn you can only cast spells.", { at: 'blocks', me: { hand: ['insect'], field: ['landscape'] } }],
+    ["On Bo's turn you can only cast spells.", { holder: 'opp', me: { hand: ['insect'], field: ['landscape'] } }],
+    ['Not yet: Bo has priority.', { holder: 'opp', me: { hand: ['ignite'] } }],
+    ['Landscapes and beings are played in a play phase.', { turn: 'me', at: 'pre', me: { hand: ['insect'], field: ['landscape'] } }],
+    // Where one player chooses, or the cards stand up, nothing at all is cast.
+    ['Not while the attackers are chosen: cast it before or after that.', { turn: 'me', at: 'attackers', me: { hand: ['insect'], field: ['landscape'] } }],
+    ['Not while the attackers are chosen: cast it before or after that.', { turn: 'me', at: 'attackers', me: { hand: ['ignite'] } }],
+    ['Not while the blockers are chosen: cast it once they are.', { at: 'blocks', me: { hand: ['ignite'] } }],
+    ['Nobody casts anything while the cards stand up again.', { turn: 'me', at: 'replenish', me: { hand: ['ignite'] } }],
+    ['First the attacker chooses how the damage counts.', { turn: 'me', at: 'pre-damage', me: { hand: ['ignite'] }, over: { pendingDamageChoice: true } }],
+    [null, { turn: 'me', at: 'pre-damage', me: { hand: ['ignite'] } }],
     ['You can play 1 landscape this turn, and you have.', { turn: 'me', me: { hand: ['landscape'] }, over: { ...turns(1), ...played(1) } }],
     ['You can play 3 landscapes this turn, and you have.', { turn: 'me', me: { hand: ['landscape'] }, over: { ...turns(3), ...played(3) } }],
     [null, { turn: 'me', me: { hand: ['landscape'] }, over: { ...turns(3), ...played(2) } }],
@@ -79,12 +95,15 @@ describe('in whole random games', () => {
     let legal = 0;
     const said = new Set<string>();
     for (const style of ['natural', 'wild'] as const) {
-      for (let seed = 1; seed <= 4; seed++) {
+      for (let seed = 1; seed <= 10; seed++) {
         for (const s of playGame(seed, style)) {
           for (const uid of [s.player1, s.player2]) {
             const playable = new Set(legalActions(s, uid, NOW).flatMap(({ action }) => (action.t === 'playCard' ? [action.cardId] : [])));
             for (const card of getPlayerState(s, uid).hand) {
               const reason = whyNotPlay(s, uid, card, 'Bo');
+              if (CARD_DEFS[card.defId].type !== 'spell' && s.currentTurn !== uid) {
+                expect(reason, `seed ${seed} ${style}: ${card.defId}`).toBe("On Bo's turn you can only cast spells.");
+              }
               if (playable.has(card.id)) {
                 expect(reason, `seed ${seed} ${style}: ${card.defId}`).toBeNull();
                 legal += 1;

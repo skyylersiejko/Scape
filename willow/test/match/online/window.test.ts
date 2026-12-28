@@ -19,28 +19,69 @@ const other = (uid: Uid | ''): Uid => (uid === A ? B : A);
 /** The other client's replay of the whole log, from the start state. */
 const replayed = (m: WindowMatch) => replay(m.start.state, m.node.actions, { startAt: m.start.at, limits: m.limits, head: m.head });
 
-/** A seed whose first player is `uid`, and with a landscape in both hands (KEEPS). */
-const dealFor = (uid: Uid, limits: Limits): string =>
-  seedFor(uid, limits, s => [s.p1State, s.p2State].every(ps => ps.hand.some(c => c.defId === 'landscape')));
+/** A seed whose first player is `uid`, with a landscape in both hands and an Insect in theirs (WINDOWS). */
+const dealFor = (uid: Uid, limits: Limits): string => seedFor(uid, limits, s =>
+  [s.p1State, s.p2State].every(ps => ps.hand.some(c => c.defId === 'landscape')) && getPlayerState(s, uid).hand.some(c => c.defId === 'insect'));
 
-/** Five moves that keep the turn: a landscape, three cards of the hand for a new one, twice, and the two steps before the last. */
-const KEEPS: ReadonlyArray<(s: GameState, me: Uid) => unknown> = [
-  (s, me) => ({ t: 'playCard', cardId: getPlayerState(s, me).hand.find(c => c.defId === 'landscape')!.id }),
-  ...Array.from({ length: 2 }, () => (s: GameState, me: Uid) => ({ t: 'discardThree', cardIds: getPlayerState(s, me).hand.slice(0, 3).map(c => c.id) })),
-  ...Array.from({ length: 2 }, () => () => ({ t: 'advancePhase' })),
-];
+/** A move of `by` in the state it is made in. */
+type Move = (s: GameState, by: Uid) => unknown;
+const pass: Move = () => ({ t: 'passPriority' });
+const endTurn: Move = () => ({ t: 'endTurn' });
+const useAncient: Move = () => ({ t: 'useAncient' });
+const playCard = (defId: string): Move => (s, by) => ({ t: 'playCard', cardId: getPlayerState(s, by).hand.find(c => c.defId === defId)!.id });
+const threeForOne: Move = (s, by) => ({ t: 'discardThree', cardIds: getPlayerState(s, by).hand.slice(0, 3).map(c => c.id) });
+/** A landscape in play goes into the ritual zone, and back. */
+const intoTheZone: Move = (s, by) => ({ t: 'ritualAdd', cardId: getPlayerState(s, by).battlefield.find(c => c.defId === 'landscape')!.id });
+const outOfTheZone: Move = (s, by) => ({ t: 'ritualRemove', cardId: getPlayerState(s, by).ritualZone[0].id });
+/** An Insect that attacks, or no longer. */
+const attack = (on: boolean): Move => (s, by) => ({ t: 'declareAttackers', cardIds: [getPlayerState(s, by).battlefield.find(c => c.defId === 'insect')!.id], on });
+
+/** Five moves of a play phase that keep the turn. */
+const KEEPS: readonly Move[] = [playCard('landscape'), threeForOne, threeForOne, intoTheZone, outOfTheZone];
+
+interface WindowSpec {
+  /** Who has the first turn of the match. */
+  readonly turn: 'me' | 'you';
+  /** The moves that open the window. */
+  readonly moves: ReadonlyArray<readonly ['me' | 'you', Move]>;
+  /** Five moves of yours that keep it. */
+  readonly keeps: readonly Move[];
+}
+/** Windows in which `me` waits for `you`. */
+const WINDOWS = {
+  // Your play phase in the first turn: the later pick opens it.
+  first: { turn: 'you', moves: [], keeps: KEEPS },
+  // Your play phase in the second turn: my pass in your draw step opens it.
+  second: { turn: 'me', moves: [['me', endTurn], ['you', pass], ['you', pass], ['me', pass]], keeps: KEEPS },
+  // The end step of my turn. With your pass your own turn begins, in the same window.
+  end: {
+    turn: 'you',
+    moves: [['you', playCard('landscape')], ['you', endTurn], ['me', pass], ['me', pass], ['you', pass], ['me', endTurn]],
+    keeps: [pass, intoTheZone, outOfTheZone, threeForOne, threeForOne],
+  },
+  // The step before your attackers. I have answered your pass there with my Ancient, so your next one
+  // ends it, and the attackers and your play 2 follow in the same window: three waits in a row.
+  attack: {
+    turn: 'you',
+    moves: [
+      ['you', playCard('landscape')], ['you', playCard('insect')], ['you', pass], ['me', pass], ['you', pass], ['me', pass],
+      ['you', pass], ['me', useAncient], ['me', pass],
+    ],
+    keeps: [pass, attack(true), attack(false), threeForOne, threeForOne],
+  },
+} as const satisfies Record<string, WindowSpec>;
 
 /**
  * The pending player keeps the turn by acting just before each turn time runs out, until
  * its last action lands `last` ms after the start of its window (none when `last` is 0).
  */
-function keepTurnUntil(m: WindowMatch, last: number): void {
+function keepTurnUntil(m: WindowMatch, last: number, keeps = KEEPS): void {
   const me = m.pending as Uid;
   const from = m.head.ws;
   const times: number[] = [];
   for (let t = m.limits.turnMs - 100; t < last; t += m.limits.turnMs - 100) times.push(t);
   if (last > 0) times.push(last);
-  times.forEach((t, i) => m.play(me, KEEPS[i](m.state, me), from + t));
+  times.forEach((t, i) => m.play(me, keeps[i](m.state, me), from + t));
   if (m.pending !== me || m.head.ws !== from) throw new Error('the turn was handed over');
 }
 
@@ -51,18 +92,23 @@ describe.each([['the test limits', TEST_LIMITS], ['the production limits', LIMIT
   const LAST = [0, turnMs - 1, windowMs - turnMs - 1, windowMs - turnMs, windowMs - turnMs + 1, windowMs - 1_000, windowMs - 1];
 
   describe.each([['seat a', A], ['seat b', B]] as const)('%s waits for the other player', (_seat, me) => {
-    const seed = { first: dealFor(other(me), limits), second: dealFor(me, limits) };
+    const you = other(me);
+    const seed = { you: dealFor(you, limits), me: dealFor(me, limits) };
 
-    /** The other player's window, opened by the later pick or by `me` ending a turn, held until `last`. */
-    const opened = (which: 'first' | 'second', last: number): WindowMatch => {
-      const m = new WindowMatch({ limits, seed: seed[which] });
-      if (which === 'second') m.play(me, { t: 'endTurn' }, m.head.at + 700);
-      keepTurnUntil(m, last);
-      expect([m.pending, m.waiting]).toEqual([other(me), me]);
+    /** One of the other player's windows, held by them until `last`. */
+    const opened = (which: keyof typeof WINDOWS, last: number): WindowMatch => {
+      const { turn, moves, keeps }: WindowSpec = WINDOWS[which];
+      const m = new WindowMatch({ limits, seed: seed[turn] });
+      for (const [who, move] of moves) {
+        const by = who === 'me' ? me : you;
+        m.play(by, move(m.state, by), m.head.at + 700);
+      }
+      keepTurnUntil(m, last, keeps);
+      expect([m.pending, m.waiting]).toEqual([you, me]);
       return m;
     };
 
-    it.each(['first', 'second'] as const)('its claim in the %s window: the rules and the replay take it from the same millisecond on', (which) => {
+    it.each(['first', 'second', 'end', 'attack'] as const)('its claim in the %s window: the rules and the replay take it from the same millisecond on', (which) => {
       for (const last of LAST) {
         const m = opened(which, last);
         const ws = m.head.ws;
@@ -96,18 +142,17 @@ describe.each([['the test limits', TEST_LIMITS], ['the production limits', LIMIT
 
     it('a claim that the turn time allows takes a strike, whatever the clock of the player who sends it', () => {
       const m = opened('second', 0);
-      for (const at of [turnMs - 1_500, turnMs - 1_000]) m.play(other(me), { t: 'advancePhase' }, m.head.ws + at);
+      [turnMs - 1_500, turnMs - 1_000].forEach((at, i) => m.play(you, KEEPS[i](m.state, you), m.head.ws + at));
       const last = m.head.at;
       for (const skew of [2_000, 0, -800]) {
         const x = m.attempt(me, claim, last + turnMs, skew);
         expect({ skew, rules: x.rules, replay: x.replay }).toEqual({ skew, rules: true, replay: true });
-        expect([x.signed.timeouts, x.replayed!.timeouts]).toEqual([{ [other(me)]: 1 }, { [other(me)]: 1 }]);
+        expect([x.signed.timeouts, x.replayed!.timeouts]).toEqual([{ [you]: 1 }, { [you]: 1 }]);
       }
     });
 
     it('a player who does nothing in their window: each step is a strike, also one that only the window allows, and the third ends the match', () => {
-      const m = opened('second', 0);
-      const you = other(me);
+      const m = opened('attack', 0);
       const [from, over] = [m.head.ws, m.head.ws + windowMs];
       const steps: Array<readonly [byWindowOnly: boolean, strikes: number]> = [];
       while (m.state.winner === undefined) {
@@ -132,24 +177,26 @@ describe.each([['the test limits', TEST_LIMITS], ['the production limits', LIMIT
       expect(replayed(m)).toMatchObject({ ok: true, seq: m.seq });
     });
 
-    it('once the window is over, every further step can be claimed at once, until the turn is handed over', () => {
-      const m = opened('second', windowMs - 1_000);
-      const you = m.pending;
-      const turn = m.state.turnNumber;
-      let at = m.head.ws + windowMs;
-      let steps = 0;
-      while (m.pending === you) {
-        m.play(me, claim, at);
-        at += 40;
-        steps += 1;
-      }
-      expect(steps).toBeGreaterThan(0);
-      expect([m.state.turnNumber, m.state.winner, m.state.timeouts]).toEqual([turn + 1, undefined, undefined]);
-      // The new window is a whole one: the player who waited is now the one on the clock.
-      const early = m.attempt(you as Uid, claim, m.head.at + turnMs - 1);
-      expect([early.rules, early.replay]).toEqual([false, false]);
-      expect(replayed(m)).toMatchObject({ ok: true, seq: m.seq });
-    });
+    // Your draw step, or your attackers and then your play 2: no strike for any of them.
+    it.each([['end', 1, 'draw'], ['attack', 2, 'play2']] as const)(
+      'once the %s window is over, every further step can be claimed at once, until the turn is handed over', (which, steps, phase) => {
+        const m = opened(which, windowMs - 1_000);
+        const turn = m.state.turnNumber;
+        let at = m.head.ws + windowMs;
+        let claimed = 0;
+        while (m.pending === you) {
+          m.play(me, claim, at);
+          at += 40;
+          claimed += 1;
+        }
+        expect(claimed).toBe(steps);
+        expect([m.state.turnNumber, m.state.phase, m.state.winner, m.state.timeouts]).toEqual([turn, phase, undefined, undefined]);
+        // The new window is a whole one: the player who waited is now the one on the clock.
+        const early = m.attempt(you, claim, m.head.at + turnMs - 1);
+        expect([early.rules, early.replay]).toEqual([false, false]);
+        expect(replayed(m)).toMatchObject({ ok: true, seq: m.seq });
+      },
+    );
 
     it('only claimTimeout: the window lets the waiting player do nothing else', () => {
       const m = opened('second', windowMs - 1_000);
@@ -189,9 +236,14 @@ describe('random play: the rules and the replay agree on every attempt', () => {
   // Every client's clock is wrong by up to 3 s, the pending player acts, claims or idles, now
   // and then for a whole window, or takes nearly all the time of each step. The waiting player
   // tries to claim at random moments and right at both edges, or only some time after the first.
-  // With the production limits a window outlasts its 180 s only after a long run of one player's moves, and since
-  // protocol 6 the other player's answer before the attackers cuts the turn player's run in two: more games to see it.
-  it.each([['the test limits', 24, TEST_LIMITS], ['the production limits', 64, LIMITS]] as const)('%s, %i games', (_name, games, base) => {
+  // With the production limits a window outlasts its 180 s only after a long run of one player's moves, and most
+  // passes end it: more games to see it. The last limits are in no use: their window ends in the second wait of a
+  // player who does nothing (the end of the other's turn, then their own draw step).
+  it.each([
+    ['the test limits', 24, TEST_LIMITS],
+    ['the production limits', 64, LIMITS],
+    ['a window shorter than two turn times', 24, { ...TEST_LIMITS, windowMs: 5_000, windowShownMs: 4_000 }],
+  ] as const)('%s, %i games', (_name, games, base) => {
     const limits: Limits = { ...base, maxSeq: 3_000, maxActsPerPlayer: 1_499 };
     const { turnMs, windowMs } = limits;
     const seen = { byTurn: 0, byWindowOnly: 0, refused: 0, strikes: 0, strikesByWindow: 0, slow: 0, won: 0, moves: 0 };
@@ -208,12 +260,13 @@ describe('random play: the rules and the replay agree on every attempt', () => {
       let [acted, away, slow] = [false, false, false];
       // The head that another client works out from the log, beside the stored one.
       let head = m.head;
-      /** Lands `x`. The strikes it gives are checked against that, the limits and the kind of the step. */
+      /** Lands `x`. The strikes it gives are checked against that, the limits and the kind of the step. A move of their own wipes them out. */
       const land = (x: Attempt) => {
         const P = m.pending;
         const claimed = x.t === 'claimTimeout';
+        const strikes = (s: GameState) => s.timeouts?.[P] ?? 0;
+        if (!claimed && strikes(x.replayed!) > 0) wrong.push({ g, seq: m.seq, what: 'strikes', after: x.t });
         if (claimed) {
-          const strikes = (s: GameState) => s.timeouts?.[P] ?? 0;
           const cut = m.head.at + limits.turnShownMs > m.head.ws + limits.windowShownMs;
           const counts = PENDING_RULES[m.state.deadline!.kind].countsTowardAfk;
           const due = counts && !(cut && acted) ? 1 : 0;
@@ -267,10 +320,10 @@ describe('random play: the rules and the replay agree on every attempt', () => {
       if (!r.ok || r.seq !== m.seq || JSON.stringify(r.state) !== JSON.stringify(m.state)) wrong.push({ g, what: 'the whole replay', finding: r.finding });
     }
     expect(wrong).toEqual([]);
-    // Not vacuous: each case came up often. Only a strike by the window alone can't in production:
-    // whoever has done nothing in their window has lost after three steps, before it ends.
+    // Not vacuous: each case came up often. Only a strike by the window alone takes the short window:
+    // whoever does nothing waits hardly ever three times in a row (the attack window above).
     for (const [what, n] of Object.entries(seen)) {
-      expect({ what, often: n >= 5 }).toEqual({ what, often: what !== 'strikesByWindow' || 3 * turnMs >= windowMs });
+      expect({ what, often: n >= 5 }).toEqual({ what, often: what !== 'strikesByWindow' || 2 * turnMs > windowMs });
     }
   });
 });

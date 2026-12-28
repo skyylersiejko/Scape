@@ -133,6 +133,7 @@ export function mountFriendsPanel(ctx: LobbyPanelContext, options: FriendsPanelO
     add.el.hidden = view.missing !== null;
     allHint.hidden = !isSearching(ctx.mm.state());
     setText(summary, summaryText((online) => `${online} online`, rows, statuses, incoming.length, heads.total()));
+    root.classList.toggle('is-waiting', incoming.length + heads.total() > 0); // a phone's People tab says so (lobby.css)
 
     // The friend may have gone: the thread stays, as a chat of players who are no friends.
     thread?.update();

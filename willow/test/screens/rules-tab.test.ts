@@ -15,7 +15,7 @@ import { GameScreen } from '../../src/screens/GameScreen';
 import type { SideTab } from '../../src/ui/RulesTab';
 import { find } from '../../src/ui/rulesLookup';
 import { seen } from '../ui/seen';
-import { WILLOW, DESKTOP, FakeOnlineController, HUMAN, PHONE, SEED, T, genesis, mount, windowSize, withPlayer } from '../match/local/fakes';
+import { WILLOW, DESKTOP, FakeOnlineController, HUMAN, PHONE, SEED, T, TABLET, genesis, mount, windowSize, withPlayer } from '../match/local/fakes';
 
 const ANN = 'uid-ann-7f3';
 const BO = 'uid-bo-21c';
@@ -152,10 +152,10 @@ describe('the Rules tab', () => {
     const { el } = open(annsTurn());
     $(el, '#btn-rules-tab').click();
     type(el, 'ignite');
-    expect(chips(el)).toEqual(['All · 7 (on)', 'Rituals · 5', 'Rules · 1', 'Cards · 1']);
+    expect(chips(el)).toEqual(['All · 8 (on)', 'Rituals · 6', 'Rules · 1', 'Cards · 1']);
     $(el, '#rules-show-ritual').click();
-    expect(chips(el)).toEqual(['All · 7', 'Rituals · 5 (on)', 'Rules · 1', 'Cards · 1']);
-    expect(entries(el)).toEqual(['ritual: Ignite Surge (now)', 'ritual: Primal Ignite', 'ritual: Three of a Name', 'ritual: Flame Wave', 'ritual: Storm Flyer']);
+    expect(chips(el)).toEqual(['All · 8', 'Rituals · 6 (on)', 'Rules · 1', 'Cards · 1']);
+    expect(entries(el)).toEqual(['ritual: Ignite Surge (now)', 'ritual: Primal Ignite', 'ritual: Three of a Name', 'ritual: Flame Wave', 'ritual: Storm Flyer', 'ritual: Final Blow']);
     $(el, '#rules-show-card').click();
     expect(entries(el)).toEqual(['card: Ignite']);
     type(el, 'ignite zebra');
@@ -181,8 +181,11 @@ describe('the Rules tab', () => {
     expect(entries(el).filter((e) => e.endsWith('(now)'))).toEqual([
       'ritual: Ignite Surge (now)', 'ritual: Sac Ancient + 2 Lands (now)', 'ritual: Evolve (now)', 'ritual: Two for a Card (now)',
     ]);
-    // The Ignite goes onto the stack, and Bo has priority: nothing is Ann's to form until it is back.
+    // The Ignite goes onto the stack: with a card there only two landscapes for a card can still be given up.
     ann({ t: 'playCard', cardId: 'c9101', target: 'opponent' });
+    expect(entries(el).filter((e) => e.endsWith('(now)'))).toEqual(['ritual: Two for a Card (now)']);
+    // She passes, and Bo has priority: nothing is Ann's to form until it is back.
+    ann({ t: 'passPriority' });
     expect(entries(el).filter((e) => e.endsWith('(now)'))).toEqual([]);
   });
 
@@ -193,8 +196,8 @@ describe('the Rules tab', () => {
     expect(entries(el).length).toBeGreaterThan(80);
   });
 
-  it("on a phone: the book button in the board's top bar opens it, its close button closes it", () => {
-    windowSize(PHONE);
+  it.each([['on a phone', PHONE], ['on the small board', TABLET]])("%s: the book button in the board's top bar opens it, its close button closes it", (_board, size) => {
+    windowSize(size);
     const { el } = open(annsTurn());
     expect(el.classList.contains('wide')).toBe(false);
     const book = $(el, '.game-info-bar #btn-rules');
@@ -260,8 +263,8 @@ describe('with a tab under it: an online match\'s Chats tab', () => {
     expect([side.isOpen, panel(el).hidden]).toEqual([false, false]);
   });
 
-  it("on a phone its button stands before the book in the board's top bar, at every drawing, and opens it", () => {
-    windowSize(PHONE);
+  it.each([['on a phone', PHONE], ['on the small board', TABLET]])("%s its button stands before the book in the board's top bar, at every drawing, and opens it", (_board, size) => {
+    windowSize(size);
     const side = sideTab();
     const { el, ann } = openWith(side);
     const bar = () => [...el.querySelectorAll('.game-info-bar button')].map((button) => button.id).filter((id) => id === 'btn-chats' || id === 'btn-rules');

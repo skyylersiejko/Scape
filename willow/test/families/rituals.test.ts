@@ -49,15 +49,17 @@ describe('ritualAdd', () => {
 
   it.each(MODES)('%s: a card of the ritual zone is in play as before: it can be hit, and goes on attacking', (_m, ctx) => {
     const s = game({
-      phase: 'combat', combatStep: 'pre-damage',
+      phase: 'combat', combatStep: 'attacked',
       p1: { hand: [card('p1-ignite', 'ignite')], battlefield: [card('p1-merfolk', 'merfolk')], attackers: ['p1-merfolk'] },
       p2: { ritualZone: [card('p2-insect', 'insect')] },
     });
     const hidden = ok(act(s, P1, { t: 'ritualAdd', cardId: 'p1-merfolk' }, ctx));
-    const hit = passes(ok(act(hidden, P1, { t: 'playCard', cardId: 'p1-ignite', target: 'p2-insect' }, ctx)), [P2, P1], ctx);
+    const hit = passes(ok(act(hidden, P1, { t: 'playCard', cardId: 'p1-ignite', target: 'p2-insect' }, ctx)), [P1, P2], ctx);
     expect([ids(player(hit, P2).ritualZone), ids(player(hit, P2).yard)]).toEqual([[], ['p2-insect']]);
-    const struck = ok(act(passes(hit, [P1, P2], ctx), P1, { t: 'chooseDamageMode', mode: 'additive' }, ctx));
-    expect([player(struck, P2).willPower, player(struck, P1).ritualZone[0].exhausted]).toEqual([23, true]);
+    // Nobody can block it, so its player is asked how its damage counts, and it is dealt once both have passed.
+    const chosen = ok(act(passes(hit, [P1, P2], ctx), P1, { t: 'chooseDamageMode', mode: 'additive' }, ctx));
+    const struck = passes(chosen, [P1, P2], ctx);
+    expect([struck.combatStep, player(struck, P2).willPower, player(struck, P1).ritualZone[0].exhausted]).toEqual(['after', 23, true]);
   });
 
   /** P1's board and hand for both rituals with an Ignite. */

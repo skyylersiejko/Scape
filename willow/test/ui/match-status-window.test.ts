@@ -10,7 +10,7 @@ import type { MatchChromeContext } from '../../src/screens/match/chrome';
 import * as chromeItems from '../../src/screens/match/chrome-items';
 import { mountTurnWindowNotice, turnWindowItem } from '../../src/ui/match/TurnWindowNotice';
 
-const TEXT = "You've had the turn for almost 3 minutes.";
+const TEXT = "The game has waited for you for almost 3 minutes.";
 
 function mounted(limits = LIMITS) {
   let turn: TurnDeadlineView | null = null;
@@ -48,7 +48,7 @@ describe("the turn window's notice", () => {
   it('says how long the window of this build is', () => {
     const notice = mounted({ ...TEST_LIMITS, windowMs: 15_000 });
     notice.set({ mine: true, byWindow: true });
-    expect(notice.shown()).toBe("You've had the turn for almost 15 seconds.");
+    expect(notice.shown()).toBe("The game has waited for you for almost 15 seconds.");
   });
 
   it('is one of the match screen\'s items, under the opponent\'s status at the top, and presses nothing', () => {

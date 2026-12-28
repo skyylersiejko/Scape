@@ -15,6 +15,7 @@ import type { CardInstance, GameState, PlayerGameState } from '../../types';
 import type { Uid } from '../actions/types';
 import { CARD_DEFS } from '../constants';
 import { getOpponentState, getPlayerState } from '../engine';
+import { isQuiet } from '../legal';
 import { getPending } from '../pending';
 import { canAttack, damagePrevented, inPlay, isBeing, isLandscape, powerOf, priceOf } from '../rules';
 import { LINEAGE_KEY_MAX } from '../../net/contract';
@@ -31,9 +32,9 @@ export function decisionKind(state: GameState, uid: Uid): DecisionKind | null {
   const pending = getPending(state);
   if (!pending || !pending.actors.includes(uid)) return null;
   switch (pending.kind) {
-    case 'main': return state.phase === 'combat' ? (state.combatStep === 'attackers' ? 'k' : null) : 'm';
+    case 'main': return state.phase === 'combat' ? 'k' : 'm';
     case 'blocks': return 'b';
-    case 'stack': case 'respond': case 'predamage': return state.finalBlow ? null : 'a';
+    case 'stack': case 'respond': case 'predamage': return state.finalBlow || isQuiet(state, uid) ? null : 'a';
     case 'discard': return 'd';
     case 'recycle': return 'r';
     default: return null;
@@ -74,7 +75,7 @@ export function situationOf(state: GameState, uid: Uid, kind: DecisionKind | nul
       name = `k|me:${list(inPlay(me).filter(canAttack))}|them:${list(standing(them))}|wp:${band(them.willPower)}|dp:${damagePrevented(state) ? 1 : 0}`;
       break;
     case 'b': {
-      const attackers = them.battlefield.filter(c => them.attackers.includes(c.id));
+      const attackers = inPlay(them).filter(c => them.attackers.includes(c.id));
       name = `b|at:${list(attackers)}|me:${list(standing(me))}|wp:${band(me.willPower)}`;
       break;
     }

@@ -33,9 +33,10 @@ export interface PendingRule {
  * | damageChoice | turn player                  | additive                      | yes     |
  * | blocks       | defender                     | finishBlocks                  | yes     |
  * | predamage    | priority holder              | pass                          | yes     |
- * | respond      | non-turn priority holder     | hand priority back            | yes     |
+ * | respond      | priority holder              | pass                          | yes     |
  * | early        | turn player (only Willow's)  | advance                       | neutral |
- * | main         | turn player                  | advancePhase                  | yes     |
+ * | main         | turn player (their plays     | advancePhase                  | yes     |
+ * |              | and attackers)               |                               |         |
  */
 export const PENDING_RULES: Readonly<Record<PendingKind, PendingRule>> = {
   pregame: { timer: 'pregame', countsTowardAfk: false },
@@ -58,7 +59,7 @@ export const WILLOW_TIMERS: Readonly<GameConfig['timers']> = {
   blocks: 30_000,
   pregame: 60_000,
 };
-/** How long replenish and draw, in which nobody decides anything, stay on the screen against Willow before they go on by themselves. Online the turn passes through them in one move. */
+/** How long replenish, in which nobody decides anything, and a draw step that passes by itself stay on the screen against Willow. Online a turn begins with the draw. */
 export const EARLY_AUTO_MS = 1_000;
 
 /** What a game goes by: its config. A game against Willow has none: no limit on timeouts, no turn window. */
@@ -124,8 +125,9 @@ export function finalBlowStriker(state: GameState): Uid | null {
  * an empty stack (its striker decides), then the stack (it must resolve before
  * anything else; with a window open it names the priority holder too), then the
  * damage choice, the blocks step, the pre-damage window, a non-turn player holding
- * priority on an empty stack, the mechanical replenish/draw steps, and otherwise
- * the turn player's main window.
+ * priority on an empty stack, the mechanical replenish step, a step in which the turn
+ * player too only answers (the draw, the end, and those of a combat), and otherwise what
+ * they decide: their plays and their attackers.
  */
 export function getPending(state: GameState): Pending | null {
   if (state.winner || state.aborted) return null;
@@ -148,8 +150,9 @@ export function getPending(state: GameState): Pending | null {
     return { kind: 'predamage', actors: [state.priorityPlayer] };
   }
   if (state.priorityPlayer !== state.currentTurn) return { kind: 'respond', actors: [state.priorityPlayer] };
-  if (state.phase === 'replenish' || state.phase === 'draw') return { kind: 'early', actors: [state.currentTurn] };
-  return { kind: 'main', actors: [state.currentTurn] };
+  if (state.phase === 'replenish') return { kind: 'early', actors: [state.currentTurn] };
+  const answers = state.phase === 'draw' || state.phase === 'end' || (state.phase === 'combat' && state.combatStep !== 'attackers');
+  return { kind: answers ? 'respond' : 'main', actors: [state.currentTurn] };
 }
 
 /** How long a wait of this kind lasts under the state's config. */

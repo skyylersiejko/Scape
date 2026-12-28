@@ -1,4 +1,5 @@
-// Authorization matrix for the turn, priority and combat actions:
+// Authorization matrix for the turn, priority and combat actions, and for what needs only
+// priority (a card, a study, the Ancient, a Cancel exiled for a new one, Last Breath):
 // actor (turn player / non-turn player / stranger) × who holds priority × situation,
 // local and online. The expected outcome comes from a small oracle written from the
 // rules, independent of the code. It is the same in both, but for an abandon claim,
@@ -12,65 +13,93 @@ import { buildRegistry, HANDLERS } from '../../src/game/actions/registry';
 import { turnHandlers } from '../../src/game/actions/turn';
 import { computeDeadline } from '../../src/game/pending';
 import {
-  P1, P2, STRANGER, T0, baseState, cid, combatState, other, run, turnState, withStack,
+  P1, P2, STRANGER, T0, baseState, card, cid, combatState, other, patchPlayer, run, turnState, withStack,
 } from './fixtures';
 
 type Situation =
-  | 'replenish' | 'play1' | 'attackers' | 'blocks' | 'predamage' | 'damageChoice' | 'stackPlay1' | 'stackBlocks';
+  | 'replenish' | 'draw' | 'play1' | 'pre' | 'attackers' | 'attacked' | 'blocks' | 'damageChoice' | 'predamage' | 'after' | 'play2' | 'end'
+  | 'stackPlay1' | 'stackAttacked' | 'stackPredamage';
 type Role = 'T' | 'N' | 'S';
 type Mode = 'local' | 'online';
 
+/** Every step of a turn in its order, and a card on the stack in three of them. */
 const SITUATIONS: Situation[] = [
-  'replenish', 'play1', 'attackers', 'blocks', 'predamage', 'damageChoice', 'stackPlay1', 'stackBlocks',
+  'replenish', 'draw', 'play1', 'pre', 'attackers', 'attacked', 'blocks', 'damageChoice', 'predamage', 'after', 'play2', 'end',
+  'stackPlay1', 'stackAttacked', 'stackPredamage',
 ];
+/** The steps that are one player's: nobody casts anything in them. */
+const ONE_PLAYERS: Situation[] = ['replenish', 'attackers', 'blocks'];
 const ROLES: Role[] = ['T', 'N', 'S'];
 const HOLDERS: Array<'T' | 'N'> = ['T', 'N'];
 const MODES: Mode[] = ['local', 'online'];
 
+/** Ten spells in a player's yard: one to study, and enough of them for Last Breath. */
+const yardOf = (uid: string) => Array.from({ length: 10 }, (_, i) => card(`c${uid === P1 ? 1 : 2}${50 + i}`, 'ignite'));
+
 /** The situation with `turn` as the turn player and `holder` holding priority, deadline set at T0. */
 function situation(sit: Situation, turn: string, holder: string): GameState {
   const opp = other(turn);
+  // The player who does not hold priority cast the spell.
+  const cast = (at: GameState) => withStack(at, holder === turn ? opp : turn, holder);
   let s: GameState;
   switch (sit) {
-    case 'replenish': s = turnState(turn, holder, { phase: 'replenish' }); break;
-    case 'play1': s = turnState(turn, holder); break;
-    case 'attackers': s = combatState(turn, 'attackers', holder); break;
-    case 'blocks': s = combatState(turn, 'blocks', holder); break;
-    case 'predamage': s = combatState(turn, 'pre-damage', holder); break;
+    case 'replenish': case 'draw': case 'play1': case 'play2': case 'end': s = turnState(turn, holder, { phase: sit }); break;
+    case 'pre': case 'attackers': case 'attacked': case 'blocks': case 'after': s = combatState(turn, sit, holder); break;
     case 'damageChoice': s = { ...combatState(turn, 'pre-damage', holder), pendingDamageChoice: true }; break;
-    // The player who does not hold priority cast the spell.
-    case 'stackPlay1': s = withStack(turnState(turn), holder === turn ? opp : turn, holder); break;
-    case 'stackBlocks': s = withStack(combatState(turn, 'blocks'), holder === turn ? opp : turn, holder); break;
+    case 'predamage': s = combatState(turn, 'pre-damage', holder); break;
+    case 'stackPlay1': s = cast(turnState(turn)); break;
+    case 'stackAttacked': s = cast(combatState(turn, 'attacked')); break;
+    case 'stackPredamage': s = cast(combatState(turn, 'pre-damage')); break;
   }
+  for (const uid of [P1, P2]) s = patchPlayer(s, uid, { yard: yardOf(uid) });
   return { ...s, deadline: computeDeadline(s, { now: T0, online: true }) };
 }
 
-/** Who the game waits on in each situation. */
+/** Who the game waits on in each situation: the blockers are the defender's, the damage choice the attacker's, all else the priority holder's. */
 function pendingRole(sit: Situation, holder: 'T' | 'N'): Role {
-  switch (sit) {
-    case 'replenish': case 'play1': case 'attackers': return holder === 'T' ? 'T' : 'N'; // early/main vs respond
-    case 'blocks': return 'N';
-    case 'damageChoice': return 'T';
-    case 'predamage': case 'stackPlay1': case 'stackBlocks': return holder;
-  }
+  return sit === 'blocks' ? 'N' : sit === 'damageChoice' ? 'T' : holder;
 }
 
 interface Case { sit: Situation; role: Role; holder: 'T' | 'N'; mode: Mode }
 
-/** The expected outcome of each action, from the rules, not the code. */
-const ORACLE: Record<string, { action: (turn: string) => unknown; ok: (c: Case) => boolean }> = {
+/** Whoever holds priority may cast or use something, but in one player's steps and while the damage choice is open. */
+const holderMayCast = ({ sit, role, holder }: Case) => role === holder && !ONE_PLAYERS.includes(sit) && sit !== 'damageChoice';
+
+/** The expected outcome of each action, from the rules, not the code. `mine` is the actor (a stranger names the turn player's cards). */
+const ORACLE: Record<string, { action: (turn: string, mine: string) => unknown; ok: (c: Case) => boolean }> = {
   advancePhase: {
     action: () => ({ t: 'advancePhase' }),
-    ok: ({ sit, role, holder }) => role === 'T' && holder === 'T' && ['replenish', 'play1', 'attackers'].includes(sit),
+    // The blocks and the last answers before the damage end in other ways, and no step ends over a card on the stack.
+    ok: ({ sit, role, holder }) => role === 'T' && holder === 'T'
+      && ['replenish', 'draw', 'play1', 'pre', 'attackers', 'attacked', 'after', 'play2', 'end'].includes(sit),
   },
   endTurn: {
     action: () => ({ t: 'endTurn' }),
-    ok: ({ sit, role, holder }) => role === 'T' && holder === 'T' && ['replenish', 'play1'].includes(sit),
+    ok: ({ sit, role, holder }) => role === 'T' && holder === 'T' && ['replenish', 'draw', 'play1', 'play2', 'end'].includes(sit),
   },
   passPriority: {
     action: () => ({ t: 'passPriority' }),
-    ok: ({ sit, role, holder }) => role !== 'S' && sit !== 'damageChoice'
-      && (role === holder || (sit === 'blocks' && role === 'N')),
+    ok: ({ sit, role, holder }) => role === holder && sit !== 'damageChoice',
+  },
+  playCard: {
+    action: (_turn, mine) => ({ t: 'playCard', cardId: cid(mine, 'ign2'), target: 'opponent' }),
+    ok: holderMayCast,
+  },
+  study: {
+    action: (_turn, mine) => ({ t: 'study', yardSpellId: yardOf(mine)[0].id, sacrificeIds: [cid(mine, 'l1')], target: 'opponent' }),
+    ok: holderMayCast,
+  },
+  useAncient: {
+    action: () => ({ t: 'useAncient' }),
+    ok: holderMayCast,
+  },
+  exileCancel: {
+    action: (_turn, mine) => ({ t: 'exileCancel', cardId: cid(mine, 'can') }),
+    ok: holderMayCast,
+  },
+  lastBreath: {
+    action: () => ({ t: 'lastBreath' }),
+    ok: holderMayCast,
   },
   declareAttackers: {
     action: turn => ({ t: 'declareAttackers', cardIds: [cid(turn, 'mer')], on: true }),
@@ -115,7 +144,8 @@ function check(name: string, mode: Mode, now = T0 + 1): string[] {
         for (const role of ROLES) {
           const state = situation(sit, turn, holder === 'T' ? turn : other(turn));
           const ctx: ApplyCtx = { now, online: mode === 'online' };
-          const result = run(applyAction, state, actorFor(role, turn), spec.action(turn), ctx);
+          const actor = actorFor(role, turn);
+          const result = run(applyAction, state, actor, spec.action(turn, role === 'S' ? turn : actor), ctx);
           const allowed = name === 'claimTimeout' && now >= state.deadline!.at
             ? role !== 'S'
             : spec.ok({ sit, role, holder, mode });

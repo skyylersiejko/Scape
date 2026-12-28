@@ -8,7 +8,7 @@
 import type { CardInstance, GameState } from '../types';
 import type { ActionType, Uid } from '../game/actions/types';
 import { CARD_DEFS } from '../game/constants';
-import { findStackRitual, getPlayerState, unblockedAttackers } from '../game/engine';
+import { findStackRitual, foreseenPlays, getPlayerState, unblockedAttackers } from '../game/engine';
 import { opponentOf } from '../game/pending';
 import { damagePrevented, inPlay, isBeing } from '../game/rules';
 import type { MatchUpdate } from './MatchController';
@@ -113,20 +113,19 @@ const willPower = (state: GameState, uid: Uid) => getPlayerState(state, uid).wil
 /** Whether the ritual that `update` gave notice of was completed by `me`. */
 function completedRitual(me: Uid, before: GameState, { state, move }: MatchUpdate): boolean {
   if (move && RITUAL_MOVES.has(move.action.t)) return move.by === me;
-  // Any other move that gives the notice resolved the stack. A spell that the opponent studied
-  // goes into exile by itself; what is there besides, a Cancel's ritual has brought.
+  // Any other move that gives the notice resolved a card of the stack. A spell that the opponent studied
+  // goes into exile by itself; what is there besides, a Cancel's ritual has brought. The stack's own ritual
+  // comes when it is empty.
   const foe = opponentOf(state, me);
-  const studied = before.stack.filter((e) => e.studied && e.playerId === foe).length;
+  const studied = before.stack.filter((e) => e.studied && e.playerId === foe && !state.stack.some(({ id }) => id === e.id)).length;
   const exiled = getPlayerState(state, foe).exile.length - getPlayerState(before, foe).exile.length > studied;
-  return exiled || findStackRitual(before.stackHistoryPlays)?.by === me;
+  return exiled || (state.stack.length === 0 && findStackRitual(foreseenPlays(before))?.by === me);
 }
 
-/** The combat that `update` decided: who was not blocked, and the damage they did. Null when it decided none. */
-function combatOf(before: GameState, { events, move }: MatchUpdate): { by: CardInstance[]; damage: number } | null {
-  // Who runs out of time deals the sum (game/pending.ts).
-  const mode = move?.action.t === 'chooseDamageMode' ? move.action.mode
-    : events.some((e) => e.k === 'timeout' && e.kind === 'damageChoice') ? 'additive' : null;
-  if (!mode) return null;
+/** The combat whose damage `update` dealt: who was not blocked, and the damage they did. Null when it dealt none of theirs. */
+function combatOf(before: GameState, { state }: MatchUpdate): { by: CardInstance[]; damage: number } | null {
+  const mode = before.damageMode;
+  if (!mode || before.combatStep !== 'pre-damage' || state.combatStep !== 'after') return null;
   const by = unblockedAttackers(before);
   const powers = by.map((c) => CARD_DEFS[c.defId]?.power ?? 0);
   if (powers.length === 0 || damagePrevented(before)) return { by, damage: 0 };

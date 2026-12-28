@@ -45,6 +45,22 @@ describe('the tape', () => {
     expect(tape.decisions).toEqual([{ before, by: P1, kind: 'b', moves: [{ t: 'declareBlockers', pairs: [[id(P1, 'wasp'), id(P2, 'pondus')]] }, { t: 'finishBlocks' }] }]);
   });
 
+  it('a pass (Space) ends either step as its button does: the same decision', () => {
+    const attack = taped({ turn: 'me', at: 'attackers', me: { field: ['merfolk'] }, opp: { field: ['pondus'] } });
+    attack.act(P1, { t: 'declareAttackers', cardIds: [attack.id(P1, 'merfolk')], on: true });
+    attack.act(P1, { t: 'passPriority' });
+    expect([attack.ctl.state.combatStep, attack.tape.decisions.map(d => [d.kind, d.moves])]).toEqual([
+      'attacked', [['k', [{ t: 'declareAttackers', cardIds: [attack.id(P1, 'merfolk')], on: true }, { t: 'advancePhase' }]]],
+    ]);
+    const blocks = taped({ at: 'blocks', me: { field: ['merfolk'] }, opp: { field: ['insect*'] }, attackers: ['insect'] });
+    const pair: [string, string] = [blocks.id(P1, 'merfolk'), blocks.id(P2, 'insect')];
+    blocks.act(P1, { t: 'declareBlockers', pairs: [pair] });
+    blocks.act(P1, { t: 'passPriority' });
+    expect([blocks.ctl.state.combatStep, blocks.tape.decisions.map(d => [d.kind, d.moves])]).toEqual([
+      'pre-damage', [['b', [{ t: 'declareBlockers', pairs: [pair] }, { t: 'finishBlocks' }]]],
+    ]);
+  });
+
   it('landscapes given up one after another are one decision; the other player\'s move ends it', () => {
     const { ctl, tape, act, id } = taped({ me: { wp: 2, field: ['landscape', 'landscape', 'landscape'] }, stack: [['opp', 'ignite']] });
     const before = ctl.state;

@@ -1,22 +1,10 @@
 // The course of a turn: the next phase, the end of the turn, a timeout that ran out, a win
 // against a player who went away.
 import type { GameState, PendingKind } from '../../types';
-import { addLog, advancePhase as engineAdvance, getOpponentState, getPlayerState, recordPriorityPass, resetPriority } from '../engine';
+import { addLog, freshRound, getOpponentState, getPlayerState } from '../engine';
 import { deadlineMatches, getPending, timedOut, timeoutCountsTowardAfk } from '../pending';
-import { illegal, type ActionHandler, type ApplyCtx, type Dispatch, type HandlerResult, type HandlerTable, type Uid } from './types';
-
-const isIllegal = (r: HandlerResult): r is { illegal: string } =>
-  typeof (r as { illegal?: unknown }).illegal === 'string';
-
-/**
- * The turn player goes on to the next phase or step. Online that takes a new turn through replenish
- * and draw at once, since nobody decides anything there; against Willow the screen stops in them.
- */
-export function nextStep(state: GameState, { online }: ApplyCtx): GameState {
-  let next = engineAdvance(state, state.currentTurn);
-  while (online && !next.winner && (next.phase === 'replenish' || next.phase === 'draw')) next = engineAdvance(next, next.currentTurn);
-  return next;
-}
+import { nextStep, passed } from './priority';
+import { illegal, isIllegal, type ActionHandler, type Dispatch, type HandlerResult, type HandlerTable, type Uid } from './types';
 
 /** The log's line for a player whose time ran out with cards on the stack. */
 export const STACK_TIMEOUT_LOG = 'Priority timed out — auto-passed.';
@@ -24,8 +12,8 @@ export const STACK_TIMEOUT_LOG = 'Priority timed out — auto-passed.';
 export const PREGAME_ABORT_REASON = 'noancient';
 
 /**
+ * The turn player goes on: their pass on an empty stack, after which the other player may still act (priority.ts).
  * The blocks and the last answers before the damage end in other ways: finishBlocks and passPriority.
- * Before the attackers the step on is the turn player's pass: the other player may answer first (priority.ts).
  */
 const advancePhase: ActionHandler<'advancePhase'> = (state, actor, _action, ctx) => {
   if (state.currentTurn !== actor) return illegal('not your turn');
@@ -34,21 +22,20 @@ const advancePhase: ActionHandler<'advancePhase'> = (state, actor, _action, ctx)
   if (state.phase === 'combat' && (state.combatStep === 'blocks' || state.combatStep === 'pre-damage')) {
     return illegal('this step ends by passing priority');
   }
-  if (state.phase === 'combat' && state.combatStep === 'pre') {
-    // The same as passPriority there: the other player may answer, and once both have passed the attackers step begins.
-    const { state: passed, bothPassed } = recordPriorityPass(state, actor);
-    return bothPassed ? engineAdvance(passed, passed.currentTurn) : passed;
-  }
-  return nextStep(state, ctx);
+  return passed(state, actor, ctx);
 };
 
-/** Jumps to the end step and goes on from there, outside combat only. */
+/** Jumps to the end step and passes there, outside combat only: the other player may still act before the turn ends. */
 const endTurn: ActionHandler<'endTurn'> = (state, actor, _action, ctx) => {
   if (state.currentTurn !== actor) return illegal('not your turn');
   if (state.stack.length > 0) return illegal('the stack is not empty');
   if (state.priorityPlayer !== actor) return illegal('you do not hold priority');
   if (state.phase === 'combat') return illegal('cannot end the turn during combat');
-  return nextStep(resetPriority({ ...state, phase: 'end', combatStep: 'none' }, actor), ctx);
+  // Already there, it is that pass alone: the other player's pass from before still counts.
+  if (state.phase === 'end') return passed(state, actor, ctx);
+  // Nobody goes without the draw of the turn.
+  const drawn = state.phase === 'replenish' ? nextStep(state, ctx) : state;
+  return passed(freshRound({ ...drawn, phase: 'end' }, actor), actor, ctx);
 };
 
 /** Add one to each listed player's consecutive-timeout count. */

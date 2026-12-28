@@ -2,7 +2,7 @@
 // explains the ritual"; "put tool tips on all ritual based buttons (can be turned off in settings. on by default)").
 //
 // Every element of the board and its windows that makes a ritual or names one carries data-ritual="<its name>": the
-// rule book's name ("Knowledge Draw"), or a name the game writes in capitals ("KNOWLEDGE DRAW", "5-YARD RITUAL"). With a
+// rule book's name ("Knowledge Draw"), or a name the game writes in capitals ("KNOWLEDGE DRAW", "ANCIENT SACRIFICE"). With a
 // mouse or a pen on it, or the keyboard's focus, one tooltip stands beside it: the ritual's name, what kind of ritual
 // it is, its cards in their order, and the rule book's line, word for word (rulesLookup.ts, the website's rule book); a
 // stack ritual also says that it comes after the stack. A touch shows none: the touch is the press.
@@ -12,7 +12,7 @@
 import { browserStore } from '../net/store';
 import { esc } from './escape';
 import { icon } from './icons';
-import { ENTRIES, type Entry, type Recipe } from './rulesLookup';
+import { ENTRIES, STACK_RITUAL, type Entry, type Recipe } from './rulesLookup';
 import '../styles/ritualTips.css';
 
 export const RITUAL_TIPS_KEY = 'scape.ritualTips.v1';
@@ -50,12 +50,8 @@ export interface RitualTip {
 
 /** The game's names of rituals, in its messages and on its buttons, that the rule book has under another. */
 const ALIASES: Readonly<Record<string, string>> = {
-  '5-yard ritual': 'Void Cancel',
   'ancient sacrifice': 'Sac Ancient + 2 Lands',
 };
-
-/** The Rules tab's meta of a stack ritual (rulesLookup.ts). */
-const STACK_META = 'Stack ritual · whenever a stack exists';
 
 /** "Discard 3, draw 1": no ritual of the rule book's, but a line of its own (GENERAL), and a ritual's button in the game. */
 export const DISCARD_THREE = 'Discard 3, draw 1';
@@ -63,7 +59,7 @@ export const DISCARD_THREE = 'Discard 3, draw 1';
 export const RITUALS_MENU = 'Rituals';
 
 const fromEntry = (title: string, entry: Entry): RitualTip =>
-  ({ title, meta: entry.meta, recipe: entry.recipe, text: entry.text, afterStack: entry.meta === STACK_META });
+  ({ title, meta: entry.meta, recipe: entry.recipe, text: entry.text, afterStack: entry.meta === STACK_RITUAL });
 
 /** What the tooltip of `name` says; null: the name is no ritual the game knows. */
 export function ritualTip(name: string): RitualTip | null {
@@ -97,9 +93,10 @@ export const ritualAttrs = (name: string, now = ''): string => ` data-ritual="${
 
 /** The tooltip's inside. */
 export function ritualTipHtml(tip: RitualTip, now = ''): string {
-  const cards = tip.recipe.map(card => (card === 'or'
+  // An arrow stands between two cards that follow each other, and "or" alone between two that stand for each other.
+  const cards = tip.recipe.map((card, i) => (card === 'or'
     ? '<span class="ritual-tip-or">or</span>'
-    : `<span class="ritual-tip-card">${icon(card.icon)}${esc(card.words)}</span>`)).join('<span class="ritual-tip-then">→</span>');
+    : `${i > 0 && tip.recipe[i - 1] !== 'or' ? '<span class="ritual-tip-then">→</span>' : ''}<span class="ritual-tip-card">${icon(card.icon)}${esc(card.words)}</span>`)).join('');
   return `
     <div class="ritual-tip-title">${icon('ritual')} ${esc(tip.title)}</div>
     <div class="ritual-tip-meta">${esc(tip.meta)}</div>
@@ -121,7 +118,8 @@ const GAP = 8;
 
 /**
  * The tooltips of the elements with data-ritual under `root`, while `isOn()`. One at a time, in the document's body so
- * that no drawing of the screen takes it away. It goes when the pointer or the focus leaves, and on Escape. A scroll or
+ * that no drawing of the screen takes it away. It comes when the pointer moves onto its element, not when the element is
+ * drawn under a pointer at rest. It goes when the pointer or the focus leaves, and on Escape. A scroll or
  * a new window size moves it with its element while the mouse or the focus stays there, and takes it away otherwise.
  * When its element is drawn anew, it moves to the new one under a mouse that rests there, and goes otherwise.
  */
@@ -132,6 +130,8 @@ export function attachRitualTips(root: HTMLElement, isOn: () => boolean = ritual
   /** Where a mouse or a pen was last seen over the root, and whether the tooltip shown came from it (not the keyboard). */
   let pointer: { x: number; y: number } | null = null;
   let byPointer = false;
+  /** The element the mouse is on that has had its tooltip: after Escape it gets none again until the mouse has left it. */
+  let visited: HTMLElement | null = null;
 
   const hide = (): void => {
     shown?.removeAttribute('aria-describedby');
@@ -189,19 +189,24 @@ export function attachRitualTips(root: HTMLElement, isOn: () => boolean = ritual
     }
   };
 
-  const onOver = (e: PointerEvent): void => {
+  /**
+   * The mouse on an element: its tooltip, once the mouse has moved there. A window that opens under a mouse at rest
+   * has its own words to read, and a tooltip would lie over them.
+   */
+  const onPointer = (e: PointerEvent): void => {
     if (e.pointerType === 'touch') return;
+    const rests = pointer !== null && pointer.x === e.clientX && pointer.y === e.clientY;
     pointer = { x: e.clientX, y: e.clientY };
     const target = named(e.target);
+    if (rests || target === visited) return;
+    visited = target;
     if (target && root.contains(target)) show(target, true);
   };
-  const onMove = (e: PointerEvent): void => {
-    if (e.pointerType !== 'touch') pointer = { x: e.clientX, y: e.clientY };
-  };
   const onOut = (e: PointerEvent): void => {
-    if (!shown) return;
-    if (e.relatedTarget instanceof Node && shown.contains(e.relatedTarget)) return;
-    if (named(e.target) === shown) hide();
+    const left = named(e.target);
+    if (!left || (e.relatedTarget instanceof Node && left.contains(e.relatedTarget))) return;
+    if (left === visited) visited = null;
+    if (left === shown) hide();
   };
   const onFocusIn = (e: FocusEvent): void => {
     const target = named(e.target);
@@ -211,7 +216,9 @@ export function attachRitualTips(root: HTMLElement, isOn: () => boolean = ritual
     if (shown && named(e.target) === shown) hide();
   };
   const onKey = (e: KeyboardEvent): void => {
-    if (e.key === 'Escape') hide();
+    if (e.key !== 'Escape' || !shown) return;
+    hide();
+    e.preventDefault(); // this Escape was for the tooltip: the window under it stays
   };
   /** A scroll or a new window size: the tooltip moves with its element while the mouse or the focus stays on it. */
   const onShift = (): void => {
@@ -225,8 +232,8 @@ export function attachRitualTips(root: HTMLElement, isOn: () => boolean = ritual
     else hide();
   };
 
-  root.addEventListener('pointerover', onOver);
-  root.addEventListener('pointermove', onMove, { passive: true });
+  root.addEventListener('pointerover', onPointer);
+  root.addEventListener('pointermove', onPointer, { passive: true });
   root.addEventListener('pointerout', onOut);
   root.addEventListener('focusin', onFocusIn);
   root.addEventListener('focusout', onFocusOut);
@@ -250,8 +257,8 @@ export function attachRitualTips(root: HTMLElement, isOn: () => boolean = ritual
     hide,
     detach: () => {
       hide();
-      root.removeEventListener('pointerover', onOver);
-      root.removeEventListener('pointermove', onMove);
+      root.removeEventListener('pointerover', onPointer);
+      root.removeEventListener('pointermove', onPointer);
       root.removeEventListener('pointerout', onOut);
       root.removeEventListener('focusin', onFocusIn);
       root.removeEventListener('focusout', onFocusOut);

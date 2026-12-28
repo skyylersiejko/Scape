@@ -1,6 +1,6 @@
 /* The Chats tab of a match (ui/ChatDock.ts, matchTab()): its handle under the Rules handle, with the bell and the
    unread count, and its panel in the Rules panel's place (rules.css), holding the dock's list, the windows that
-   wait, and the one that is open (dock.css). The small board has no handle: a button with the count in its top
+   wait, and the one that is open (dock.css). The other boards have no handle: a button with the count in their top
    bar. A new message lights the handle and the button once; nothing comes over the board. */
 
 .chats-bell { line-height: 0; }
@@ -28,5 +28,5 @@
 .chats-panel .dock-window { width: auto; height: min(330px, 46vh); border-bottom: 2px solid #000; }
 .chats-panel .dock-window.is-folded { width: auto; height: auto; }
 
-/* The small board's button: the chat sign, and the count beside it. */
+/* Their button: the chat sign, and the count beside it. */
 .chats-button { display: inline-flex; align-items: center; gap: 4px; }

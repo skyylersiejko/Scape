@@ -3,7 +3,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { studyAll, type StudyInput, type StudyResult } from '../../../src/game/lineage/study';
 import { SLICE_MS, runStudy } from '../../../src/match/local/studyRunner';
-import { PLAYER, game, keepsOneBack } from '../../willow/lineage-games';
+import { LESSON, PLAYER, game, keepsOneBack } from '../../willow/lineage-games';
 
 type Reply = 'answer' | 'error' | 'silent';
 
@@ -30,8 +30,8 @@ const worker = (reply: Reply) => {
   return { w, make: () => w as unknown as Worker };
 };
 
-const { tape } = game(4, keepsOneBack);
-const INPUT: StudyInput = { decisions: tape.decisions, player: PLAYER, lineage: {}, seed: 'g4', at: 7 };
+const { tape } = game(LESSON.seed, keepsOneBack);
+const INPUT: StudyInput = { decisions: tape.decisions, player: PLAYER, lineage: {}, seed: `g${LESSON.seed}`, at: 7 };
 const ALL = studyAll(INPUT);
 
 afterEach(() => vi.restoreAllMocks());

@@ -6,13 +6,14 @@
 // in hand, so they nearly always have an answer. An eager one casts every spell before they
 // pass or go on, and soon has none. Other than in the mp suites both play at the same time,
 // and neither is in a hurry: they look at a window for PATIENCE_MS before they pass it by
-// hand. Who pressed what is written down, so nothing has to be guessed from times.
+// hand, also at the one before their own attackers, whose button says where the pass leads. Who pressed what is written down, so nothing has to be guessed from times.
 import type { Page } from 'playwright-core';
 import type { GameState } from '../../../src/types';
 import type { GameAction, Uid } from '../../../src/game/actions/types.ts';
-import { responseReasons, type ResponseReason } from '../../../src/game/legal.ts';
+import { stopReasons, type ResponseReason } from '../../../src/game/legal.ts';
 import { getPending } from '../../../src/game/pending.ts';
 import { applyAction } from '../../../src/game/reducer.ts';
+import { nothingNew } from '../../../src/match/autoPassSetting.ts';
 import { LIMITS } from '../../../src/net/contract.ts';
 import { clickInBox, clickVisible } from '../lib/input.ts';
 import { decideOnline, finalBlowShown, snapshot, stateKey } from '../mp/duel.ts';
@@ -21,7 +22,7 @@ import { rebuild } from '../mp/replay.ts';
 import { newTurnMemory, type Action } from '../sp/willow/policy.ts';
 import type { GameView } from '../sp/willow/probe.ts';
 
-export const PATIENCE_MS = 2_500;
+export const PATIENCE_MS = 1_800;
 /** A click is given up after this long. Its button is gone then, and if it comes back it belongs to another state. */
 const CLICK_MS = 300;
 /** A press this long after an automatic pass would still hit what the board shows next. */
@@ -123,7 +124,7 @@ async function playOne(p: Person, over: () => boolean): Promise<void> {
     if (Date.now() - changed > 60_000) throw new Error(`${p.player.name}: nothing changed for a minute: ${key.slice(0, 400)}`);
     const usual = g ? decideOnline(g, memory) : [];
     const action = (g && p.eager ? eagerly(g, usual) : usual).find((a) => !tried.has(a.key));
-    const isPass = action !== undefined && PASS_BUTTONS.includes(action.selector);
+    const isPass = action !== undefined && (PASS_BUTTONS.includes(action.selector) || (g?.phase === 'COMBAT · PRE' && action.selector === '#btn-next-phase'));
     if (!g || !action || (isPass && Date.now() - since < PATIENCE_MS)) {
       await sleep(40);
       continue;
@@ -215,6 +216,8 @@ export interface Answered {
   readonly window: string | null;
   /** Why auto-pass must leave it to them: nothing here means it may pass. */
   readonly reasons: readonly (ResponseReason | 'a deadline missed before')[];
+  /** There was nothing in it that they hadn't seen: auto-pass goes on at once then, and doesn't say so. */
+  readonly quiet: boolean;
 }
 
 /** The match's log as the server has it, played again in the reducer. */
@@ -235,7 +238,8 @@ export async function readLog(ns: Namespace, mid: string): Promise<Answered[]> {
     const missed = (before.timeouts?.[move.by] ?? 0) > 0;
     return {
       seq: move.seq, by: move.by, t: move.action.t, after, before, window,
-      reasons: missed ? ['a deadline missed before'] : responseReasons(before, move.by, { now: move.at, online: true }),
+      reasons: missed ? ['a deadline missed before'] : stopReasons(before, move.by, { now: move.at, online: true }),
+      quiet: nothingNew(before, move.by),
     };
   });
 }

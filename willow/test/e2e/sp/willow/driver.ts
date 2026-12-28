@@ -222,6 +222,8 @@ export async function runWillowGame(opts: WillowRunOptions): Promise<WillowRunRe
     flow.ancientOptions = pick.ancients!.map((a) => a.def);
     transcript.start.ancients = pick.ancients!.map((a) => a.name);
     if (!flow.ancientOptions.includes(meta.ancient)) throw new Error(`Ancient '${meta.ancient}' is not offered (${flow.ancientOptions.join(', ')})`);
+    // Willow picks hers on the game's clock, which stands still: she does it now, however long the screen took to come.
+    await tick(meta.actionGapMs);
     await p.locator(`.ancient-select-card[data-id="${meta.ancient}"]`).click({ timeout: ACTION_TIMEOUT_MS });
     virtual = 0;
 

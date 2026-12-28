@@ -1,5 +1,5 @@
-// Why the player's countdown is short: they have had the turn for almost 3 minutes, and the turn
-// window (CONTRACT.md §6.8) ends the step before its usual 30 seconds are over. The words and when
+// Why the player's countdown is short: the game has waited for them, and nobody else, for almost 3 minutes, and
+// the turn window (CONTRACT.md §6.8) ends the step before its usual 30 seconds are over. The words and when
 // they apply come from match/online/deadlines.ts; they change only with the head, so update() is
 // enough and no timer is needed.
 import { turnWindowNotice } from '../../match/online/deadlines';

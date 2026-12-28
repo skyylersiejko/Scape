@@ -86,7 +86,7 @@ export class AdminScreen implements AppScreen {
 
   private backButton(label: string): HTMLElement {
     return el('button', {
-      class: 'navbar-btn',
+      class: 'navbar-btn page-back',
       attrs: { id: 'btn-admin-back', type: 'button' },
       on: { click: () => this.ctx.navigate({ name: 'lobby' }, { replace: true }) },
     }, label);

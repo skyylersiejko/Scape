@@ -90,15 +90,18 @@
     "recipe": [
       {
         "icon": "being",
-        "words": "Being"
+        "words": "Their being",
+        "named": true
       },
       {
         "icon": "being",
-        "words": "Being"
+        "words": "Their being",
+        "named": true
       },
       {
         "icon": "being",
-        "words": "Being"
+        "words": "Their being",
+        "named": true
       },
       {
         "icon": "ignite",
@@ -145,7 +148,7 @@
   },
   {
     "name": "Double Cancel Spike",
-    "meta": "Stack ritual · whenever a stack exists",
+    "meta": "Stack ritual · on either player's turn",
     "line": [
       "STACK_RITUALS",
       0
@@ -167,7 +170,7 @@
   },
   {
     "name": "Power Summon",
-    "meta": "Stack ritual · whenever a stack exists",
+    "meta": "Stack ritual · on either player's turn",
     "line": [
       "STACK_RITUALS",
       1
@@ -190,7 +193,7 @@
   },
   {
     "name": "Flame Wave",
-    "meta": "Stack ritual · whenever a stack exists",
+    "meta": "Stack ritual · on either player's turn",
     "line": [
       "STACK_RITUALS",
       2
@@ -212,7 +215,7 @@
   },
   {
     "name": "Storm Flyer",
-    "meta": "Stack ritual · whenever a stack exists",
+    "meta": "Stack ritual · on either player's turn",
     "line": [
       "STACK_RITUALS",
       3
@@ -234,7 +237,7 @@
   },
   {
     "name": "Ancient Stasis",
-    "meta": "Stack ritual · whenever a stack exists",
+    "meta": "Stack ritual · on either player's turn",
     "line": [
       "STACK_RITUALS",
       4
@@ -252,7 +255,7 @@
   },
   {
     "name": "Knowledge Draw",
-    "meta": "Stack ritual · whenever a stack exists",
+    "meta": "Stack ritual · on either player's turn",
     "line": [
       "STACK_RITUALS",
       5
@@ -333,7 +336,7 @@
   },
   {
     "name": "Two for a Card",
-    "meta": "Ritual · any time",
+    "meta": "Ritual · on either player's turn",
     "line": [
       "GENERAL",
       7

@@ -61,7 +61,7 @@ export function landscapesOf(state: GameState, uid: Uid): { most: number; played
 
 const DAMAGE: Readonly<Record<string, number>> = { ignite: 2, spike: 4, smoldering_volcano: 3 };
 
-/** What a spell or an Ancient deals to what it is aimed at; 0 for one that deals no damage. An Ignite deals 1 more for every other one on the stack. */
+/** What a spell or an Ancient deals to what it is aimed at; 0 for one that deals no damage. An Ignite deals 1 more for every other one cast on the same stack that no Cancel takes (engine.ts, addedDamage). */
 export const damageOf = (defId: string): number => DAMAGE[defId] ?? 0;
 
 /** Whether nothing deals damage now: Misty Isle or Last Breath was used this turn. What somebody pays is no damage. */
@@ -73,3 +73,10 @@ export const studyWorth = (card: CardInstance): number => (isLandscape(card) ? 1
 /** The damage that studying `spell` does to its player, at once: twice its cost. */
 export const studyDamage = (state: GameState, spell: CardInstance): number =>
   (damagePrevented(state) ? 0 : 2 * (CARD_DEFS[spell.defId]?.cost ?? 0));
+
+/**
+ * Whether the step is one player's alone, as in Magic: the turn player's cards stand up, they choose the attackers,
+ * or the defender chooses the blockers. Nobody has a card to cast in it, and it ends when that player is done.
+ */
+export const isOnePlayers = ({ phase, combatStep }: GameState): boolean =>
+  phase === 'replenish' || (phase === 'combat' && (combatStep === 'attackers' || combatStep === 'blocks'));

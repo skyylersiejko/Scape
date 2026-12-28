@@ -11,10 +11,13 @@ import type { Uid } from '../../src/game/actions/types';
 import { getPlayerState } from '../../src/game/engine';
 import { LocalController } from '../../src/match/LocalController';
 import { GameScreen } from '../../src/screens/GameScreen';
+import { mountAutoPass } from '../../src/ui/match/AutoPassChip';
+import { LATE_PRESS_MS } from '../../src/ui/match/latePresses';
 import { iconOf, seen } from '../ui/seen';
 import { P1, P2 } from '../reducer/fixtures';
 import { idOf, position, times, type Spec } from '../legal/positions';
-import { WILLOW, FakeOnlineController, HUMAN, T, mount } from '../match/local/fakes';
+import { WILLOW, FakeOnlineController, HUMAN, T, mount, withPlayer } from '../match/local/fakes';
+import { FakeSession } from '../match/resilience/fixtures';
 
 const ANN = 'uid-ann-7f3';
 const BO = 'uid-bo-21c';
@@ -32,25 +35,35 @@ interface Table {
   state(): GameState;
   /** The id of my card of that name ('insect#2'). */
   mine(name: string): string;
+  /** The other player has priority over an empty stack, and passes it back: a phase and a turn end only with that. Willow takes a moment. */
+  theyPass(): Promise<void>;
 }
 
-function againstWillow(spec: Spec): Table {
+function againstWillow(spec: Spec, placement = false): Table {
   const ctl = new LocalController(seated(spec, HUMAN, WILLOW), HUMAN, { now: () => Date.now() });
-  screen = new GameScreen(() => {}, { controller: ctl });
-  return { el: mount(screen.getElement()), me: HUMAN, them: WILLOW, state: () => ctl.state, mine: name => idOf(ctl.state, HUMAN, name) };
+  screen = new GameScreen(() => {}, { controller: ctl, placement });
+  return {
+    el: mount(screen.getElement()), me: HUMAN, them: WILLOW, state: () => ctl.state, mine: name => idOf(ctl.state, HUMAN, name),
+    async theyPass() {
+      expect(ctl.state.priorityPlayer).toBe(WILLOW);
+      await vi.advanceTimersByTimeAsync(600);
+    },
+  };
 }
 
 /** A placement game against Willow (N20.10): the same game, counted back in the lobby. */
-function placementGame(spec: Spec): Table {
-  const ctl = new LocalController(seated(spec, HUMAN, WILLOW), HUMAN, { now: () => Date.now() });
-  screen = new GameScreen(() => {}, { controller: ctl, placement: true });
-  return { el: mount(screen.getElement()), me: HUMAN, them: WILLOW, state: () => ctl.state, mine: name => idOf(ctl.state, HUMAN, name) };
-}
+const placementGame = (spec: Spec): Table => againstWillow(spec, true);
 
 function online(spec: Spec): Table & { ctl: FakeOnlineController } {
   const ctl = new FakeOnlineController(seated(spec, ANN, BO), ANN);
   screen = new GameScreen(() => {}, { controller: ctl, opponentName: 'Bo' });
-  return { ctl, el: mount(screen.getElement()), me: ANN, them: BO, state: () => ctl.state, mine: name => idOf(ctl.state, ANN, name) };
+  return {
+    ctl, el: mount(screen.getElement()), me: ANN, them: BO, state: () => ctl.state, mine: name => idOf(ctl.state, ANN, name),
+    async theyPass() {
+      expect(ctl.arrive(BO, { t: 'passPriority' }).ok).toBe(true);
+      await vi.advanceTimersByTimeAsync(0);
+    },
+  };
 }
 
 const KINDS = [['against Willow', againstWillow, 'Willow'], ['online', online, 'Bo']] as const;
@@ -62,7 +75,7 @@ async function click(el: HTMLElement, sel: string): Promise<void> {
   await vi.advanceTimersByTimeAsync(0);
 }
 /** A click opens the Ancient's box; its Use Ancient uses it. */
-async function useAncient(t: Table): Promise<void> {
+async function useAncient(t: Pick<Table, 'el' | 'me' | 'state'>): Promise<void> {
   await click(t.el, `.card[data-id="${getPlayerState(t.state(), t.me).ancient!.id}"]`);
   await click(t.el, '#card-sheet .card-sheet-item[data-item="use-ancient"]');
 }
@@ -98,6 +111,7 @@ async function ritual(t: Table, id: string): Promise<void> {
 beforeEach(() => {
   vi.useFakeTimers({ now: T });
   localStorage.clear();
+  localStorage.setItem('scape.autopass.v1', '{"on":false,"explained":true}'); // the game waits for the player everywhere
 });
 afterEach(() => {
   screen?.destroy();
@@ -202,7 +216,9 @@ describe.each(KINDS)('Smoldering Volcano %s', (_, open, them) => {
   });
 
   it.each<[string, Spec]>([
-    ['while attackers are picked', { at: 'attackers' }],
+    ['before the attackers are chosen', { at: 'pre' }],
+    ['once they are', { at: 'attacked', attackers: ['wasp'] }],
+    ['before the damage', { at: 'pre-damage', attackers: ['wasp'] }],
     ['over a card on the stack', { stack: [['opp', 'spike']] }],
     ['on the other player\'s turn', { turn: 'opp' }],
   ])('%s as well, and then it is gone', async (_when, spec) => {
@@ -220,6 +236,18 @@ describe.each(KINDS)('Smoldering Volcano %s', (_, open, them) => {
     await useAncient(t);
     expect(overlays(t.el)).toEqual([]);
     expect(note(t.el)).toBe(`Not yet: ${them} has priority.`);
+  });
+
+  it.each<[string, Spec, string]>([
+    ['the attackers', { at: 'attackers' }, 'Not while the attackers are chosen: cast it before or after that.'],
+    ['the blockers', { turn: 'opp', at: 'blocks', attackers: ['pondus'] }, 'Not while the blockers are chosen: cast it once they are.'],
+  ])('nor while %s are chosen, and it says when', async (_what, spec, says) => {
+    const t = open({ ...VOLCANO, ...spec });
+    const before = t.state();
+    await useAncient(t);
+    expect(overlays(t.el)).toEqual([]);
+    expect(note(t.el)).toBe(says);
+    expect(t.state()).toBe(before);
   });
 });
 
@@ -436,6 +464,21 @@ describe.each(KINDS)('the forms of the rituals %s', (_, open) => {
   });
 });
 
+it('two beings of one name are told apart: by the damage they have, and by what they do in the fight', async () => {
+  const t = online({
+    turn: 'opp', at: 'pre-damage', attackers: ['merfolk'], blocks: [['wasp#2', 'merfolk']],
+    me: { hand: ['ignite'], field: ['landscape', 'wasp', 'wasp', 'insect*'] }, opp: { field: ['landscape', 'merfolk', 'merfolk', 'pondus', 'pondus'] },
+  });
+  const hurt = idOf(t.state(), t.them, 'pondus#2');
+  t.ctl.snapshot(withPlayer(t.state(), t.them, p => ({ ...p, battlefield: p.battlefield.map(c => (c.id === hurt ? { ...c, counters: 2 } : c)) })));
+  await click(t.el, '#hand-cards .card');
+  expect(q(t.el, '#target-overlay .dialog-text')!.textContent).toBe('Choose one of 8 targets, or cancel.');
+  expect(buttons(t.el, '#target-overlay')).toEqual([
+    '[target] Bo', 'Merfolk (2/2), attacking', 'Merfolk (2/2)', 'Pondus (3/3)', 'Pondus (3/3), 2 damage',
+    'Your Wasp (2/3)', 'Your Wasp (2/3), blocking', 'Your Insect (1/1), exhausted', 'Cancel',
+  ]);
+});
+
 it('Study in an answer: each spell has the targets that it has from the hand, and a Grow none', async () => {
   const t = online({
     turn: 'opp', stack: [['opp', 'ignite', 'wasp']],
@@ -505,7 +548,6 @@ describe.each(KINDS)('a turn that would end without a landscape in play %s', (_,
     ['#btn-end-turn', 'play2'],
     ['#btn-next-phase', 'play2'],
     ['#btn-pass-priority', 'play2'],
-    ['#btn-next-phase', 'end'],
     ['#btn-pass-priority', 'end'],
   ])('%s in %s asks first; no leaves the turn as it is, yes loses the game', async (end, at) => {
     const t = open({ ...NONE, at });
@@ -519,7 +561,7 @@ describe.each(KINDS)('a turn that would end without a landscape in play %s', (_,
 
     await click(t.el, end);
     await click(t.el, '#btn-question-confirm');
-    await vi.advanceTimersByTimeAsync(5000);
+    await t.theyPass();
     expect([t.state().winner, t.state().endReason]).toEqual([t.them, 'noLandscapes']);
   });
 
@@ -532,6 +574,9 @@ describe.each(KINDS)('a turn that would end without a landscape in play %s', (_,
     if (!spec.me!.field && !spec.me!.zone) getPlayerState(t.state(), t.me).hadLandscape = false;
     await click(t.el, '#btn-end-turn');
     expect(overlays(t.el)).toEqual([]);
+    // The other player may still answer in the end phase.
+    expect([t.state().phase, t.state().currentTurn]).toEqual(['end', t.me]);
+    await t.theyPass();
     expect(t.state().currentTurn).toBe(t.them);
   });
 
@@ -540,7 +585,9 @@ describe.each(KINDS)('a turn that would end without a landscape in play %s', (_,
       const t = open({ at: 'play2', me, opp: { had: true } });
       expect(q(t.el, '.center-phase-desc')!.textContent).not.toContain('you lose');
       await click(t.el, '#btn-end-turn');
-      expect([t.state().winner, t.state().endReason, q(t.el, '#game-question')]).toEqual([t.me, 'noLandscapes', null]);
+      expect(q(t.el, '#game-question')).toBeNull();
+      await t.theyPass();
+      expect([t.state().winner, t.state().endReason]).toEqual([t.me, 'noLandscapes']);
     }
   });
 
@@ -558,6 +605,8 @@ describe.each(KINDS)('a turn that would end without a landscape in play %s', (_,
   it('on the way to another phase nothing is asked', async () => {
     const t = open(NONE);
     await click(t.el, '#btn-next-phase');
+    expect(overlays(t.el)).toEqual([]);
+    await t.theyPass();
     expect([t.state().phase, overlays(t.el)]).toEqual(['combat', []]);
   });
 
@@ -612,6 +661,7 @@ it('against Willow the result says how the game was won; online the match\'s own
     const t = open({ at: 'play2', me: { had: true, field: ['insect'] }, opp: { field: ['landscape'] } });
     await click(t.el, '#btn-end-turn');
     await click(t.el, '#btn-question-confirm');
+    await t.theyPass();
     expect(overlays(t.el)).toContain('win-overlay');
     expect(q(t.el, '#win-how')?.textContent).toBe(open === againstWillow ? 'You had no landscape in play at the end of a turn.' : undefined);
     screen!.destroy();
@@ -626,6 +676,7 @@ describe('what happens by itself is said over the board, with the players\' name
     const t = online({ me: { field: ['landscape'], deck: ['landscape', 'insect', 'insect'] } });
     t.ctl.snapshot({ ...t.state(), p1State: { ...t.state().p1State, turnsWithoutLandscape: 2 } });
     await click(t.el, '#btn-end-turn');
+    await t.theyPass();
     expect([q(t.el, '#turn-popup-overlay') !== null, popup(t.el)]).toEqual([true, []]);
     await click(t.el, '#btn-turn-popup-okay');
     const said = ['[ritual]', '[sprout] You have played no landscape for three turns: one comes from the deck, exhausted.'];
@@ -646,7 +697,7 @@ describe('what happens by itself is said over the board, with the players\' name
     await ritual(t, 'btn-ritual-nourish');
     await click(t.el, '#btn-nourish-confirm');
     const [, said, sub] = popup(t.el);
-    expect(said).toMatch(/^\[landscape\] NOURISH: Insect /);
+    expect(said).toBe('[landscape] NOURISH: You give up Insect for a landscape from the yard.');
     expect(sub).toBe('RITUAL ACTIVATED');
   });
 });
@@ -680,7 +731,7 @@ it('a name that looks like markup is text in every dialog', async () => {
   const ctl = new FakeOnlineController(seated({ me: { ancient: 'smoldering_volcano' } }, ANN, BO), ANN);
   screen = new GameScreen(() => {}, { controller: ctl, opponentName: '<img src=x>' });
   const el = mount(screen.getElement());
-  await useAncient({ el, me: ANN, them: BO, state: () => ctl.state, mine: () => '' });
+  await useAncient({ el, me: ANN, state: () => ctl.state });
   expect(buttons(el, '#volcano-overlay')).toEqual(['[target] <img src=x>', 'Cancel']);
   // The only pictures are the game's own icons: the title's and the other player's.
   expect([...el.querySelectorAll('#volcano-overlay img')].map(iconOf)).toEqual(['volcano', 'target']);
@@ -717,6 +768,183 @@ describe.each(KINDS)('"Report a Bug" %s', (_, open) => {
     await click(t.el, '#btn-settings-concede');
     await click(t.el, '#btn-question-confirm');
     expect([t.state().winner, overlays(t.el)]).toEqual([t.them, ['win-overlay']]);
+  });
+});
+
+describe('against Willow the game passes for the player who has nothing to do', () => {
+  /** Willow has cast an Insect, and the player has no answer. */
+  const HER_INSECT: Spec = { turn: 'opp', stack: [['opp', 'insect']] };
+  const stored = (): unknown => JSON.parse(localStorage.getItem('scape.autopass.v1') ?? 'null');
+
+  /** The window with OK, as it reads. */
+  const told = (el: HTMLElement): string[] => [...el.querySelectorAll('.dialog.is-told :is(.dialog-title, .dialog-text)')].map(e => seen(e).trim());
+
+  it('the first time on this device a window says so, and where the switch is; the game passes once it has been read', async () => {
+    localStorage.clear(); // auto-pass is on, and nobody has been told
+    const left = againstWillow(HER_INSECT);
+    await vi.advanceTimersByTimeAsync(799);
+    expect([left.state().priorityPlayer, told(left.el)]).toEqual([HUMAN, []]);
+    await vi.advanceTimersByTimeAsync(1);
+    const WORDS = [
+      '[bolt] AUTO-PASS', 'The game passes for you when you have no response, and in steps where players rarely act, such as the draw step.',
+      'To stop at every step, turn Auto-pass off in the settings.',
+    ];
+    expect(told(left.el)).toEqual(WORDS);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect([left.state().priorityPlayer, told(left.el), stored()], 'nothing moves, and nothing is read yet').toEqual([HUMAN, WORDS, null]);
+    screen!.destroy(); // left without reading it: it comes again
+
+    const t = againstWillow(HER_INSECT);
+    await vi.advanceTimersByTimeAsync(800);
+    expect(told(t.el)).toEqual(WORDS);
+    await click(t.el, '#btn-told-ok');
+    expect(told(t.el)).toEqual([]);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect([t.state().priorityPlayer, told(t.el)]).toEqual([WILLOW, []]);
+    screen!.destroy();
+
+    const next = againstWillow(HER_INSECT);
+    await vi.advanceTimersByTimeAsync(800);
+    expect([next.state().priorityPlayer, told(next.el)]).toEqual([WILLOW, []]);
+  });
+
+  it('whoever has read that window still finds the words beside the switch in their first match online: it is another switch', async () => {
+    localStorage.clear();
+    const hint = (): boolean => {
+      const item = mountAutoPass(new FakeSession(ANN));
+      item.dispose();
+      return !item.el!.querySelector<HTMLElement>('#auto-pass-hint')!.hidden;
+    };
+    const t = againstWillow(HER_INSECT);
+    await vi.advanceTimersByTimeAsync(800);
+    await click(t.el, '#btn-told-ok');
+    expect(hint()).toBe(true);
+    // Whoever has used the switch in the settings knows enough.
+    await click(t.el, '#btn-settings');
+    await click(t.el, '#btn-settings-autopass');
+    expect(hint()).toBe(false);
+  });
+
+  it('whoever has read those words online gets no window against Willow', async () => {
+    localStorage.clear();
+    const item = mountAutoPass(new FakeSession(ANN));
+    item.el!.querySelector<HTMLElement>('#btn-auto-pass-ok')!.click();
+    item.dispose();
+    const t = againstWillow(HER_INSECT);
+    await vi.advanceTimersByTimeAsync(800);
+    expect([t.state().priorityPlayer, told(t.el)]).toEqual([WILLOW, []]);
+  });
+
+  it('a window with nothing new to see goes by sooner, and without a word', async () => {
+    localStorage.clear();
+    const t = againstWillow({ turn: 'opp', at: 'draw' });
+    await vi.advanceTimersByTimeAsync(150);
+    expect([t.state().priorityPlayer, note(t.el), stored()]).toEqual([WILLOW, undefined, null]);
+  });
+
+  /** The board shows the window that waits for the player as theirs: its button, its countdown. */
+  const theirs = (el: HTMLElement): boolean[] => [q(el, '#btn-pass-priority') !== null, !q(el, '#priority-timer')!.hidden];
+
+  it('while the game stands still, a window that goes by is not drawn as the player\'s: it goes by afterwards', async () => {
+    localStorage.setItem('scape.autopass.v1', '{"on":true,"explained":true}');
+    const t = againstWillow({ turn: 'opp', at: 'draw' });
+    await click(t.el, '#btn-settings');
+    await click(t.el, '#btn-settings-pause');
+    const resume = q(t.el, '#btn-pause-resume')!;
+    await vi.advanceTimersByTimeAsync(10_000);
+    // Nothing was drawn anew: the keyboard stays on the button.
+    expect(q(t.el, '#btn-pause-resume')).toBe(resume);
+    expect(theirs(t.el)).toEqual([false, false]);
+    await click(t.el, '#btn-pause-resume');
+    await vi.advanceTimersByTimeAsync(999);
+    expect([t.state().priorityPlayer, theirs(t.el)]).toEqual([HUMAN, [false, false]]);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(t.state().priorityPlayer).toBe(WILLOW);
+  });
+
+  it('switched on in another tab while the player\'s clock runs, the window is theirs again after a moment', async () => {
+    const t = againstWillow({ turn: 'opp', at: 'draw' });
+    expect(theirs(t.el)).toEqual([true, true]);
+    localStorage.setItem('scape.autopass.v1', '{"on":true,"explained":true}');
+    await redraw();
+    expect(theirs(t.el)).toEqual([false, false]);
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(theirs(t.el)).toEqual([true, true]);
+  });
+
+  it('Space just after that was meant for the window that has gone: it does nothing, and works again half a second later', async () => {
+    localStorage.setItem('scape.autopass.v1', '{"on":true,"explained":true}');
+    // The player's own play phase. Willow has cast an Ignite and passed; the player has no answer.
+    const t = againstWillow({ turn: 'me', stack: [['opp', 'ignite']], over: { passedBy: WILLOW } });
+    const space = () => document.body.dispatchEvent(new KeyboardEvent('keydown', { code: 'Space', bubbles: true, cancelable: true }));
+    const where = () => [t.state().stack.length, t.state().phase, t.state().priorityPlayer];
+    await vi.advanceTimersByTimeAsync(800);
+    expect(where()).toEqual([0, 'play1', HUMAN]); // the Ignite has resolved: now Space would end the phase
+    space();
+    await vi.advanceTimersByTimeAsync(LATE_PRESS_MS - 1);
+    space();
+    expect(where()).toEqual([0, 'play1', HUMAN]);
+    await vi.advanceTimersByTimeAsync(1);
+    space();
+    expect(where()).toEqual([0, 'play1', WILLOW]);
+  });
+
+  it.each([
+    ['on, and the window that is open goes by', false, '[bolt] Auto-pass: On(stops where it matters)', WILLOW],
+    ['off, and the window that is open stays', true, '[bolt] Auto-pass: Off(stops at every step)', HUMAN],
+  ] as const)('the settings switch it %s', async (_what, before, says, holder) => {
+    localStorage.setItem('scape.autopass.v1', JSON.stringify({ on: before, explained: false }));
+    const t = againstWillow(HER_INSECT);
+    await vi.advanceTimersByTimeAsync(700);
+    await click(t.el, '#btn-settings');
+    await click(t.el, '#btn-settings-autopass');
+    const button = q(t.el, '#btn-settings-autopass')!;
+    expect([seen(button), button.getAttribute('aria-pressed'), stored()]).toEqual([says, String(!before), { on: !before, explained: true }]);
+    await vi.advanceTimersByTimeAsync(800);
+    // Whoever has used the switch needs no explanation.
+    expect([t.state().priorityPlayer, note(t.el)]).toEqual([holder, undefined]);
+  });
+
+  it('switched on with the keyboard, which stays there, also when the game passes behind the settings', async () => {
+    localStorage.setItem('scape.autopass.v1', '{"on":false,"explained":true}');
+    const t = againstWillow(HER_INSECT);
+    await click(t.el, '#btn-settings');
+    const button = () => q(t.el, '#btn-settings-autopass')!;
+    button().focus();
+    await click(t.el, '#btn-settings-autopass');
+    expect([button().getAttribute('aria-pressed'), t.state().priorityPlayer]).toEqual(['true', HUMAN]);
+    expect(document.activeElement).toBe(button());
+    await vi.advanceTimersByTimeAsync(800);
+    expect(t.state().priorityPlayer).toBe(WILLOW);
+    expect(document.activeElement).toBe(button());
+  });
+});
+
+describe('the switches of the settings', () => {
+  it.each(KINDS)('%s: the keyboard stays on each one that it presses', async (kind, open) => {
+    const t = open({});
+    await click(t.el, '#btn-settings');
+    const switches = [...t.el.querySelectorAll('#settings-overlay [aria-pressed]')].map(b => b.id.replace('btn-settings-', ''));
+    expect(switches).toEqual(['ritual-tips', ...(kind === 'online' ? [] : ['autopass']), 'sound', 'motion']);
+    for (const name of switches) {
+      const button = () => q(t.el, `#btn-settings-${name}`)!;
+      const before = button().getAttribute('aria-pressed');
+      button().focus();
+      await click(t.el, `#btn-settings-${name}`);
+      expect(button().getAttribute('aria-pressed'), name).not.toBe(before);
+      expect(document.activeElement, name).toBe(button());
+    }
+  });
+
+  it('a question over them takes the keyboard, and what is drawn meanwhile does not take it back', async () => {
+    const t = online({});
+    await click(t.el, '#btn-settings');
+    q(t.el, '#btn-settings-concede')!.focus();
+    await click(t.el, '#btn-settings-concede');
+    expect(document.activeElement).toBe(q(t.el, '#btn-question-cancel'));
+    t.ctl.snapshot({ ...t.state(), log: [...t.state().log, 'more'] });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(document.activeElement).toBe(q(t.el, '#btn-question-cancel'));
   });
 });
 

@@ -15,7 +15,7 @@ import {
 } from '../../src/screens/board/popups';
 import { logHtml, type Seat } from '../../src/screens/board/words';
 import { LOG_SIGNS, logLineHtml } from '../../src/ui/logText';
-import { WILLOW, DESKTOP, HUMAN, PHONE, T, genesis, mount, windowSize, withPlayer } from '../match/local/fakes';
+import { WILLOW, DESKTOP, HUMAN, PHONE, T, TABLET, genesis, mount, windowSize, withPlayer } from '../match/local/fakes';
 import { iconOf, seen } from './seen';
 
 /** An emoji, or a symbol drawn as one (✓ ✕ ⋯ ▴ ▶): what the game shows as an icon instead. */
@@ -150,7 +150,7 @@ describe('the boards', () => {
     return s;
   }
 
-  it.each([['wide', DESKTOP], ['phone', PHONE]] as const)('the %s board, its card box and a question: no emoji', (_, size) => {
+  it.each([['wide', DESKTOP], ['small', TABLET], ['phone', PHONE]] as const)('the %s board, its card box and a question: no emoji', (_, size) => {
     windowSize(size);
     const ctl = new LocalController(busy(), HUMAN, { now: () => Date.now() });
     screen = new GameScreen(() => {}, { controller: ctl });

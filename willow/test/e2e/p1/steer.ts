@@ -123,7 +123,7 @@ type Goal = 'finalBlow' | 'win';
 /**
  * The candidates of `actor` in the order the policy wants them; the first the reducer takes
  * is played. Empty when the policy has nothing for this state. For a plain win the striker
- * hurts all it can and the other player only passes.
+ * attacks down to 3 or less and ends it with its Volcano; the other player only passes.
  */
 function wishes(s: GameState, actor: Uid, striker: Uid, knobs: Knobs, rand: () => number, goal: Goal = 'finalBlow'): GameAction[] {
   const pending = getPending(s);
@@ -165,7 +165,6 @@ function wishes(s: GameState, actor: Uid, striker: Uid, knobs: Knobs, rand: () =
   // A plain win: nothing to keep back, all the way down.
   const lowEnough = goal === 'win' ? false : ready(s, striker);
   const reachOf = (state: GameState) => (goal === 'win' ? 0 : reach(state, striker));
-  const floor = goal === 'win' ? -Infinity : 1;
   const target = (a: { target?: string }) => a.target === 'opponent';
   const lands = shuffled(of('playCard').filter((a) => typeOf(card(a.cardId)) === 'landscape'), rand);
   const beings = of('playCard')
@@ -177,8 +176,8 @@ function wishes(s: GameState, actor: Uid, striker: Uid, knobs: Knobs, rand: () =
     if (landsOf(s, actor) < (isStriker ? knobs.strikerLands : knobs.victimLands)) out.push(...lands);
     out.push(...beings);
     if (isStriker) {
-      // Down to what the blows can finish, never below 1.
-      if (!lowEnough && x > reachOf(s) && x - 3 >= floor) out.push(...volcano);
+      // Down to what the blows can finish, never below 1; for a plain win it is the last move, or none.
+      if (goal === 'win' ? x <= 3 : !lowEnough && x > reachOf(s) && x - 3 >= 1) out.push(...volcano);
     } else {
       const blows = of('playCard').filter((a) => isBlow(card(a.cardId)) && target(a));
       const affordable = (a: Extract<GameAction, { t: 'playCard' }>) => x - (CARD_DEFS[card(a.cardId)!.defId]?.cost ?? 0) >= 1;
@@ -201,7 +200,7 @@ function wishes(s: GameState, actor: Uid, striker: Uid, knobs: Knobs, rand: () =
     const left = opponentWp - attacking;
     const next = readyBeings(s, actor).find((c) => {
       const power = CARD_DEFS[c.defId]?.power ?? 0;
-      if (isStriker) return !lowEnough && left > reachOf(s) && left - power >= floor;
+      if (isStriker) return !lowEnough && left > reachOf(s) && left - power >= 1;
       return lowEnough || left - power >= knobs.keepStriker;
     });
     if (next) out.push(...of('declareAttackers').filter((a) => a.on && a.cardIds.length === 1 && a.cardIds[0] === next.id));
@@ -263,7 +262,8 @@ export function planFinalBlow(start: GameState, opts: PlanOptions): SteerPlan | 
 /**
  * Plays rollouts from `start` until `winner` wins outright ('life': the other player hits 0 with
  * no final blow to strike): the steps up to and including the winning move, which carries the
- * claim. The other player only passes. Null when no rollout did.
+ * claim. The other player only passes. The winning move is the winner's own, their Volcano's: combat
+ * damage comes with the other player's pass, whose claim would be their yes to it. Null when no rollout did.
  */
 export function planWin(start: GameState, winner: Uid, opts: Omit<PlanOptions, 'striker'>): SteerPlan | null {
   const tries = opts.tries ?? 20;
@@ -287,7 +287,7 @@ export function planWin(start: GameState, winner: Uid, opts: Omit<PlanOptions, '
       }
       if (!moved) break;
     }
-    if (s.winner === winner && s.endReason === 'life') return { striker: winner, steps, state: s, tries: t + 1 };
+    if (s.winner === winner && s.endReason === 'life' && steps.at(-1)!.by === winner) return { striker: winner, steps, state: s, tries: t + 1 };
   }
   return null;
 }

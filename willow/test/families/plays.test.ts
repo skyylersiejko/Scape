@@ -25,22 +25,48 @@ describe('playCard', () => {
     expect(next).not.toBe(s);
   });
 
-  it.each(MODES)('%s: a being goes to limbo and the stack, and priority passes', (_m, ctx) => {
+  it.each(MODES)('%s: a being goes to limbo and the stack, and its player keeps priority', (_m, ctx) => {
     const s = game({ p1: { hand: [merfolk()], battlefield: lands(P1, 3) } });
     const next = ok(act(s, P1, { t: 'playCard', cardId: 'p1-h-merfolk' }, ctx));
     expect(ids(player(next, P1).limbo)).toEqual(['p1-h-merfolk']);
     expect(next.stack.map(e => e.cardInstanceId)).toEqual(['p1-h-merfolk']);
-    expect(next.priorityPlayer).toBe(P2);
+    expect(next.priorityPlayer).toBe(P1);
     expect(player(next, P1).battlefield.filter(c => c.exhausted)).toHaveLength(2);
   });
 
-  it.each(MODES)('%s: the non-turn player holding priority may cast a spell', (_m, ctx) => {
+  it.each(MODES)('%s: the non-turn player holding priority may cast a spell, and keeps priority too', (_m, ctx) => {
     const s = game({ turn: P2, priority: P1, p1: { hand: [ignite()] } });
     const next = ok(act(s, P1, { t: 'playCard', cardId: 'p1-h-ignite', target: 'opponent' }, ctx));
     expect(next.stack).toHaveLength(1);
     expect(next.stack[0].target).toBe('opponent');
     expect(player(next, P1).willPower).toBe(24);
-    expect(next.priorityPlayer).toBe(P2);
+    expect(next.priorityPlayer).toBe(P1);
+  });
+
+  it.each(MODES)('%s: a spell can be cast with priority in every step where both players may act, in either turn', (_m, ctx) => {
+    for (const step of [
+      { phase: 'draw' }, { phase: 'play1' },
+      { phase: 'combat', combatStep: 'pre' }, { phase: 'combat', combatStep: 'attacked' },
+      { phase: 'combat', combatStep: 'pre-damage' }, { phase: 'combat', combatStep: 'after' },
+      { phase: 'play2' }, { phase: 'end' },
+    ] as const) {
+      for (const turn of [P1, P2]) {
+        const next = ok(act(game({ ...step, turn, priority: P1, p1: { hand: [ignite()] } }), P1,
+          { t: 'playCard', cardId: 'p1-h-ignite', target: 'opponent' }, ctx));
+        expect([next.stack.length, next.priorityPlayer]).toEqual([1, P1]);
+      }
+    }
+  });
+
+  it.each(MODES)('%s: rejects a spell, even with priority, where nobody casts anything: replenish, the attackers, the blockers, the damage choice', (_m, ctx) => {
+    for (const [where, reason] of [
+      [{ phase: 'replenish' }, /^not in the replenish phase$/],
+      [{ phase: 'combat', combatStep: 'attackers' }, /^not while the attackers are chosen$/],
+      [{ phase: 'combat', combatStep: 'blocks', turn: P2, priority: P1 }, /^not while the blockers are chosen$/],
+      [{ phase: 'combat', combatStep: 'pre-damage', patch: { pendingDamageChoice: true } }, /^choose the combat damage mode first$/],
+    ] as const) {
+      expectIllegal(act(game({ ...where, p1: { hand: [ignite()] } }), P1, { t: 'playCard', cardId: 'p1-h-ignite', target: 'opponent' }, ctx), reason);
+    }
   });
 
   it.each(MODES)('%s: rejects a player without priority', (_m, ctx) => {
@@ -102,7 +128,7 @@ describe('playCard targets', () => {
 
   it.each(MODES)('%s: a spell at your own being hits that one', (_m, ctx) => {
     const cast = ok(act(targetGame(), P1, { t: 'playCard', cardId: 'p1-h-ignite', target: 'p1-merfolk' }, ctx));
-    const done = [P2, P1].reduce((s, uid) => ok(act(s, uid, { t: 'passPriority' }, ctx)), cast);
+    const done = [P1, P2].reduce((s, uid) => ok(act(s, uid, { t: 'passPriority' }, ctx)), cast);
     expect([ids(player(done, P1).yard), ids(player(done, P2).battlefield)]).toEqual([['p1-h-ignite', 'p1-merfolk'], ['p2-merfolk', 'p2-land']]);
   });
 

@@ -58,37 +58,35 @@ describe.skipIf(!ENABLED)(`AFK in two browsers (${PROJECT}, E2E_LIMITS rules)`, 
       await until('victory for the other', () => winTitle(other.page), (t) => t.includes('VICTORY'), 10_000);
       await until('the claim final', () => ns.outcome(mid, L), (o) => o.kind === 'final', 10_000);
 
-      // The log: nothing but claimed timeouts, for play1, play2 and end; the third ends the match.
+      // The log: claimed timeouts for play1, play2 and end (an answer before the turn ends, as the other player's in
+      // it), the third ends the match; between them the other player's client passes the end of each step on its own.
       const m = await ns.match(mid);
       const log = movesOf(m.meta, m.actions);
-      expect(log.map((e) => e.t)).toEqual(Array.from({ length: 3 }, () => 'claimTimeout'));
-      for (const e of log) expect([idle.uid, other.uid]).toContain(e.by);
-      expect(m.result?.claim).toMatchObject({ w: other.uid, why: 'afk', seq: 3, h: m.head!.h });
-      expect(m.head).toMatchObject({ seq: 3, toAct: '' });
+      expect(log.map((e) => e.t)).toEqual(['claimTimeout', 'passPriority', 'claimTimeout', 'passPriority', 'claimTimeout']);
+      expect(log.filter((e) => e.t === 'passPriority').map((e) => e.by)).toEqual([other.uid, other.uid]);
+      const claims = log.filter((e) => e.t === 'claimTimeout');
+      for (const e of claims) expect([idle.uid, other.uid]).toContain(e.by);
+      expect(m.result?.claim).toMatchObject({ w: other.uid, why: 'afk', seq: 5, h: m.head!.h });
+      expect(m.head).toMatchObject({ seq: 5, toAct: '' });
       expect(m.result?.dispute).toBeUndefined();
       const { start, replayed } = await rebuild(mid, m, L);
       expect(replayed.finding).toBeNull();
       const timeouts = eventsOf(replayed, 'timeout');
-      expect(timeouts.map((t) => [t.uid, t.kind])).toEqual([[idle.uid, 'main'], [idle.uid, 'main'], [idle.uid, 'main']]);
+      expect(timeouts.map((t) => [t.uid, t.kind])).toEqual([[idle.uid, 'main'], [idle.uid, 'main'], [idle.uid, 'respond']]);
       expect(replayed.state).toMatchObject({ winner: other.uid, endReason: 'afk' });
       expect(replayed.state.timeouts?.[idle.uid]).toBe(L.afkLimit);
-      const own = log.filter((e) => e.by === idle.uid).length;
+      const own = claims.filter((e) => e.by === idle.uid).length;
       console.log(`afk: ${own} of 3 timeouts claimed by the idle player's own client, ${3 - own} by the waiting player's`);
       // When each claim landed after the head it ends (server time; the first after the later
       // pick): the idle player's own client claims at +turnShownMs, the waiting player's not
       // before +turnMs + DEADLINE_MARGIN_MS. Both on one head: a refused write.
-      let prevAt = start.at;
-      const timing = log.map((e, i) => {
-        const lag = e.at - prevAt;
-        prevAt = e.at;
-        return `${timeouts[i].kind} ${e.by === idle.uid ? 'own' : 'waiting'} +${lag}`;
-      });
+      const timing = claims.map((e) => `${e.by === idle.uid ? 'own' : 'waiting'} +${e.at - (log.find((x) => x.n === e.n - 1)?.at ?? start.at)}`);
       console.log(`afk: claims ${timing.join(', ')} ms after the previous head; `
         + `the waiting player claims from +${L.turnMs + DEADLINE_MARGIN_MS}`);
 
       // Both screens stay on the result; each session clears its own lock.
       expect(await views(idle.page, other.page)()).toEqual([
-        expect.objectContaining({ session: 'ended', seq: '3' }), expect.objectContaining({ session: 'ended', seq: '3' }),
+        expect.objectContaining({ session: 'ended', seq: '5' }), expect.objectContaining({ session: 'ended', seq: '5' }),
       ]);
       for (const p of [idle, other]) {
         await until(`${p.name} lock cleared`, () => ns.rest(`active/${p.uid}`), (lock) => lock === null);

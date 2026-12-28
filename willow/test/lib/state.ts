@@ -31,7 +31,7 @@ function has(table: object, key: unknown): boolean {
 
 // Records keyed by every member of a union, so the compiler keeps them complete.
 const PHASES: Record<GamePhase, true> = { replenish: true, draw: true, play1: true, combat: true, play2: true, end: true };
-const COMBAT_STEPS: Record<CombatStep, true> = { none: true, pre: true, attackers: true, blocks: true, 'pre-damage': true };
+const COMBAT_STEPS: Record<CombatStep, true> = { none: true, pre: true, attackers: true, attacked: true, blocks: true, 'pre-damage': true, after: true };
 const PENDING_KINDS: Record<PendingKind, true> = {
   pregame: true, discard: true, recycle: true, finalBlow: true, damageChoice: true, blocks: true, stack: true, predamage: true,
   early: true, respond: true, main: true,
@@ -163,9 +163,13 @@ function check(state: unknown): void {
   });
   list(s.log, 'log').forEach((line, i) => str(line, `log[${i}]`));
   list(s.stackHistoryPlays, 'stackHistoryPlays').forEach((v, i) => {
-    const h = obj(v, `stackHistoryPlays[${i}]`);
-    cardDef(h.defId, `stackHistoryPlays[${i}].defId`);
-    isPlayer(h.playerId, `stackHistoryPlays[${i}].playerId`);
+    const path = `stackHistoryPlays[${i}]`;
+    const h = obj(v, path);
+    str(h.id, `${path}.id`, true);
+    cardDef(h.defId, `${path}.defId`);
+    isPlayer(h.playerId, `${path}.playerId`);
+    int(h.paid, `${path}.paid`);
+    for (const key of ['target', 'takenBy'] as const) if (!absent(h[key])) str(h[key], `${path}.${key}`, true);
   });
 
   if (!absent(s.winner)) isPlayer(s.winner, 'winner');
@@ -179,13 +183,9 @@ function check(state: unknown): void {
     if (!absent(t.igniteBoost)) num(t.igniteBoost, 'pendingRitualTarget.igniteBoost');
   }
   if (!absent(s.pendingRecycle)) isPlayer(obj(s.pendingRecycle, 'pendingRecycle').uid, 'pendingRecycle.uid');
-  if (!absent(s.stackPassPriority)) {
-    const w = obj(s.stackPassPriority, 'stackPassPriority');
-    for (const key of ['stackOrder', 'passOrder'] as const) {
-      for (const [k, pos] of Object.entries(obj(w[key], `stackPassPriority.${key}`))) int(pos, `stackPassPriority.${key}.${k}`, 1);
-    }
-  }
+  if (!absent(s.passedBy)) isPlayer(s.passedBy, 'passedBy');
   if (!absent(s.pendingDamageChoice)) bool(s.pendingDamageChoice, 'pendingDamageChoice');
+  if (!absent(s.damageMode) && s.damageMode !== 'additive' && s.damageMode !== 'multiplicative') fail('damageMode', `unknown mode ${JSON.stringify(s.damageMode)}`);
   if (!absent(s.finalBlow)) {
     const f = obj(s.finalBlow, 'finalBlow');
     isPlayer(f.uid, 'finalBlow.uid');

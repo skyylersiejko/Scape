@@ -9,6 +9,7 @@ import { applyAction } from '../../src/game/reducer';
 import { willowsMoves } from '../../src/game/ai';
 import { derive, type Change, type Fx } from '../../src/fx/derive';
 import { idOf, position, times, type Spec } from '../legal/positions';
+import { playsOf } from '../lib/stack';
 import { P1, P2, T0, local } from '../reducer/fixtures';
 
 function move(before: GameState, by: Uid, action: GameAction): Change {
@@ -23,7 +24,21 @@ const seen = (spec: Spec, by: Uid, action: (s: GameState) => GameAction): Fx[] =
 };
 const sounds = (fx: readonly Fx[]) => fx.flatMap(f => (f.k === 'sound' ? [f.name] : []));
 const numbers = (fx: readonly Fx[]) => fx.flatMap(f => (f.k === 'number' ? [[typeof f.on === 'string' ? f.on : f.on.zone, f.n]] : []));
+/** When a sound begins, if it is heard at all. */
+const soundAt = (fx: readonly Fx[], name: string) => fx.find(f => f.k === 'sound' && f.name === name)?.at;
 const pass: GameAction = { t: 'passPriority' };
+/** P1's attack with how it counts to be chosen first (Spec.over). */
+const choosing = { pendingDamageChoice: true };
+/** P1 has the damage added up, makes `more` moves, and both pass: the last pass deals it. Nothing is seen of the damage before that. */
+function damage(start: GameState, more: readonly GameAction[] = []): Change {
+  let s = start;
+  for (const action of [{ t: 'chooseDamageMode', mode: 'additive' } as const, ...more, pass]) {
+    const change = move(s, P1, action);
+    expect(derive(change, P1).filter(f => f.k === 'clash' || f.k === 'number' || (f.k === 'sound' && f.name === 'hit')), action.t).toEqual([]);
+    s = change.after;
+  }
+  return move(s, P2, pass);
+}
 
 describe('single moves', () => {
   it('a landscape played', () => {
@@ -67,11 +82,9 @@ describe('single moves', () => {
   });
 
   it('combat: each attacker strikes, at its blocker or at the player', () => {
-    let s = position({ turn: 'me', at: 'pre-damage', me: { field: ['pondus', 'merfolk'] }, opp: { wp: 20, field: ['insect'] }, attackers: ['pondus', 'merfolk'], blocks: [['insect', 'pondus']] }, P1);
-    s = move(move(s, P1, pass).after, P2, pass).after;
-    const change = move(s, P1, { t: 'chooseDamageMode', mode: 'additive' });
+    const change = damage(position({ turn: 'me', at: 'pre-damage', me: { field: ['pondus', 'merfolk'] }, opp: { wp: 20, field: ['insect'] }, attackers: ['pondus', 'merfolk'], blocks: [['insect', 'pondus']], over: choosing }, P1));
     const fx = derive(change, P1);
-    expect(change.after.combatStep).toBe('none');
+    expect(change.after.combatStep).toBe('after');
     const clashes = fx.flatMap(f => (f.k === 'clash' ? [typeof f.against === 'string' ? f.against : f.against.id] : []));
     expect(clashes).toEqual([idOf(change.before, P2, 'insect'), 'them']);
     expect(sounds(fx)).toEqual(expect.arrayContaining(['hit', 'death']));
@@ -80,16 +93,17 @@ describe('single moves', () => {
   });
 
   it('... but not one that has died since it attacked', () => {
-    let s = position({ turn: 'me', at: 'pre-damage', me: { field: ['pondus'] }, opp: { wp: 20 }, attackers: ['pondus'] }, P1);
-    s = { ...s, p1State: { ...s.p1State, attackers: [...s.p1State.attackers, 'c999'] } };
-    s = move(move(s, P1, pass).after, P2, pass).after;
-    expect(derive(move(s, P1, { t: 'chooseDamageMode', mode: 'additive' }), P1).filter(f => f.k === 'clash')).toHaveLength(1);
+    const s = position({ turn: 'me', at: 'pre-damage', me: { field: ['pondus'] }, opp: { wp: 20 }, attackers: ['pondus'], over: choosing }, P1);
+    const change = damage({ ...s, p1State: { ...s.p1State, attackers: [...s.p1State.attackers, 'c999'] } });
+    expect(derive(change, P1).filter(f => f.k === 'clash')).toHaveLength(1);
   });
 
   it('... but not in a turn whose damage is prevented', () => {
     let s = position({ turn: 'me', at: 'pre-damage', me: { field: ['pondus'] }, attackers: ['pondus'], over: { turnNumber: 5, mistTurn: 5 } }, P1);
     s = move(s, P1, pass).after;
-    expect(derive(move(s, P2, pass), P1).some(f => f.k === 'clash')).toBe(false);
+    const change = move(s, P2, pass);
+    expect(change.after.combatStep).toBe('after');
+    expect(derive(change, P1).some(f => f.k === 'clash')).toBe(false);
   });
 
   it('a final blow that opens before the damage is no combat', () => {
@@ -112,10 +126,10 @@ describe('single moves', () => {
   });
 
   it('a being in the ritual zone fights too', () => {
-    let s = position({ turn: 'me', at: 'pre-damage', me: { field: ['pondus'] }, opp: { wp: 10 }, attackers: ['pondus'] }, P1);
-    s = move(s, P1, { t: 'ritualAdd', cardId: idOf(s, P1, 'pondus') }).after;
-    s = move(move(s, P1, pass).after, P2, pass).after;
-    const fx = derive(move(s, P1, { t: 'chooseDamageMode', mode: 'additive' }), P1);
+    const s = position({ turn: 'me', at: 'pre-damage', me: { field: ['pondus'] }, opp: { wp: 10 }, attackers: ['pondus'], over: choosing }, P1);
+    const change = damage(s, [{ t: 'ritualAdd', cardId: idOf(s, P1, 'pondus') }]);
+    expect(change.before.p1State.ritualZone).toHaveLength(1);
+    const fx = derive(change, P1);
     expect([fx.filter(f => f.k === 'clash').length, numbers(fx)]).toEqual([1, [['them', -3]]]);
   });
 
@@ -139,25 +153,43 @@ describe('single moves', () => {
     expect([heard.includes('ignite'), heard.includes('spike')]).toEqual([true, false]);
   });
 
-  it('a Grow\'s landscape comes with the Grow', () => {
-    const history = { stackHistoryPlays: [{ defId: 'grow', playerId: P1 }, { defId: 'ignite', playerId: P1 }] };
-    let s = position({ turn: 'me', holder: 'me', me: { wp: 20, deck: times(3, 'landscape') }, opp: { wp: 20 }, stack: [['me', 'grow'], ['me', 'ignite']], over: history }, P1);
-    s = move(s, P1, pass).after;
-    const fx = derive(move(s, P2, pass), P1);
-    const at = (name: string) => fx.find(f => f.k === 'sound' && f.name === name)?.at;
-    expect(at('landscape')).toBe(at('grow'));
-    expect(at('grow')).toBeGreaterThan(at('ignite')!);
+  it('each card of the stack is heard as it resolves, and a Grow\'s landscape comes with the Grow', () => {
+    let s = position({ turn: 'me', holder: 'me', me: { wp: 20, deck: times(3, 'landscape') }, opp: { wp: 20 }, stack: [['me', 'grow'], ['me', 'ignite']] }, P1);
+    const next = (): Fx[] => {
+      const change = move(move(s, P1, pass).after, P2, pass);
+      s = change.after;
+      return derive(change, P1);
+    };
+    expect(sounds(next())).toEqual(['ignite', 'hit']);
+    const fx = next();
+    expect(sounds(fx)).toEqual(expect.arrayContaining(['grow', 'landscape']));
+    expect(soundAt(fx, 'landscape')).toBe(soundAt(fx, 'grow'));
+  });
+
+  it('in a final blow the stack resolves in one move: each card is heard after the one over it', () => {
+    let s = position({ turn: 'me', holder: 'opp', me: { wp: 10 }, opp: { wp: 0 }, stack: [['opp', 'spike'], ['opp', 'ignite']], over: { finalBlow: { uid: P2, both: false } } }, P1);
+    s = move(s, P2, pass).after;
+    const change = move(s, P1, pass);
+    expect([change.after.stack, change.after.winner]).toEqual([[], P1]);
+    const fx = derive(change, P1);
+    expect(soundAt(fx, 'spike')).toBeGreaterThan(soundAt(fx, 'ignite')!);
+    expect(numbers(fx)).toEqual([['me', -6]]);
   });
 
   it('a Double Cancel Spike shows its damage, and what the Cancels cost comes back after it', () => {
-    let s = position({ turn: 'me', me: { wp: 20, hand: ['spike'] }, opp: { wp: 20 }, stack: [['me', 'ignite'], ['opp', 'cancel'], ['opp', 'cancel']],
-      over: { stackHistoryPlays: [['ignite', P1], ['cancel', P2], ['cancel', P2]].map(([defId, playerId]) => ({ defId, playerId })) } }, P1);
-    s = { ...s, stack: s.stack.map(e => (e.cardDefId === 'cancel' ? { ...e, paid: 3 } : e)) };
+    let s = position({ turn: 'me', me: { wp: 20, hand: ['spike'] }, opp: { wp: 20 }, stack: [['me', 'ignite'], ['opp', 'cancel'], ['opp', 'cancel']] }, P1);
+    const stack = s.stack.map(e => (e.cardDefId === 'cancel' ? { ...e, paid: 3 } : e));
+    s = { ...s, stack, stackHistoryPlays: playsOf(stack) };
     s = move(s, P1, { t: 'playCard', cardId: idOf(s, P1, 'spike'), target: 'opponent' }).after;
-    let last = null as Change | null;
-    for (let i = 0; i < 4 && s.stack.length > 0; i++) s = (last = move(s, s.priorityPlayer, pass)).after;
-    expect(last!.after.p2State.willPower).toBe(18); // the Ignite's 2 as well
-    expect(numbers(derive(last!, P1)).filter(([who]) => who === 'them')).toEqual([['them', -8], ['them', 6]]);
+    const theirs: Array<Array<string | number>>[] = [];
+    for (let i = 0; i < 8 && s.stack.length > 0; i++) {
+      const change = move(s, s.priorityPlayer, pass);
+      theirs.push(numbers(derive(change, P1)).filter(([who]) => who === 'them'));
+      s = change.after;
+    }
+    expect([s.stack, s.p2State.willPower]).toEqual([[], 18]);
+    // The Spike's own 4 as it resolves; with the last card the Ignite's 2 and the ritual's 2 more, and then both prices.
+    expect(theirs.filter(n => n.length > 0)).toEqual([[['them', -4]], [['them', -4], ['them', 6]]]);
   });
 
   it('the Cavern: a card for a card, whichever comes back', () => {

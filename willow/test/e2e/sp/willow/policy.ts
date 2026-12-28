@@ -10,20 +10,22 @@ import type { CardView, GameView, HandCardView } from './probe.ts';
  *    limit, cast Spike/Ignite at a Willow being they kill (or at Willow when
  *    lethal) and Grow while healthy; then Next Phase;
  *  - combat: enter combat and the attackers step, attack with every eligible
- *    being (the "Attack with All" button for two or more), pass before damage,
- *    pick the larger of additive and multiplicative damage;
+ *    being (the "Attack with All" button for two or more), pick the larger of
+ *    additive and multiplicative damage, and in the last answers before it cast
+ *    Ignite at a being of the fight that it kills, else pass;
  *  - play 2: summon beings, most expensive first (Wasp through its payment
  *    modal), so they stay untapped to block; sacrifice a landscape when low on
  *    Will-Power; then End Turn;
  *  - Willow's turn: answer a Willow spell with Cancel while healthy, otherwise
  *    pass; block with a being that survives the attacker, else with one that
  *    dies but kills an attacker at least as strong (an even trade), and
- *    chump-block only when the attack would be lethal; pass before damage.
+ *    chump-block only when the attack would be lethal; the same Ignite before
+ *    the damage; pass in every other step that stops for it.
  *
  * Changing any decision changes the recorded games: bump POLICY_VERSION and
  * re-record the golden transcript.
  */
-export const POLICY_VERSION = 'willow-human/2';
+export const POLICY_VERSION = 'willow-human/3';
 
 export interface Action {
   /** Identity for the driver's "already tried in this exact screen state" guard. */
@@ -98,12 +100,13 @@ function oppBeing(c: CardView, label: string, remember?: Action['remember']): Ac
   return click(`#opp-being-zone .card[data-id="${c.id}"]`, label, `theirs ${c.id}`, remember);
 }
 
-/** The strongest Willow being a spell of `damage` kills; ties keep screen order. */
-function killable(v: GameView, damage: number): CardView | undefined {
-  return v.them.beings.filter((b) => !b.onStack && health(b) <= damage).sort(byPowerDesc)[0];
+/** The strongest Willow being a spell of `damage` kills, of those that `among` takes; ties keep screen order. */
+function killable(v: GameView, damage: number, among: (b: CardView) => boolean = () => true): CardView | undefined {
+  return v.them.beings.filter((b) => !b.onStack && health(b) <= damage && among(b)).sort(byPowerDesc)[0];
 }
 
-function spellActions(v: GameView, mem: TurnMemory): Action[] {
+/** The spells to cast now; with `fighting` the last answers before the damage: only an Ignite, and only at a being of the fight or at Willow. */
+function spellActions(v: GameView, mem: TurnMemory, fighting = false): Action[] {
   const wp = v.you.wp ?? 0;
   const willowWp = v.them.wp ?? 99;
   const out: Action[] = [];
@@ -113,17 +116,17 @@ function spellActions(v: GameView, mem: TurnMemory): Action[] {
     extra?.(m);
   };
   for (const c of v.hand) {
-    if (c.type !== 'spell' || !once(c.def)) continue;
+    if (c.type !== 'spell' || !once(c.def) || (fighting && c.def !== 'ignite')) continue;
     const cost = c.cost ?? 0;
     if (c.def === 'spike' || c.def === 'ignite') {
       const damage = c.def === 'spike' ? 4 : 2;
       if (wp < (c.def === 'spike' ? WP_FOR_SPIKE : WP_FOR_IGNITE) || wp <= cost) continue;
-      const victim = killable(v, damage);
+      const victim = killable(v, damage, (b) => !fighting || b.attacker || b.blocker);
       const target = victim
         ? { target: victim.id, label: `Willow's ${victim.name}` }
         : willowWp <= damage ? { target: 'opponent', label: 'Willow' } : null;
       if (!target) continue;
-      out.push(handCard(c, `cast ${c.name} at ${target.label}`, castOnce(c.def, (m) => { m.pendingTarget = target; })));
+      out.push(handCard(c, `cast ${c.name} at ${target.label}${fighting ? ' before the damage' : ''}`, castOnce(c.def, (m) => { m.pendingTarget = target; })));
     } else if (c.def === 'grow') {
       if (wp < WP_FOR_GROW) continue;
       out.push(handCard(c, `cast ${c.name}`, castOnce(c.def)));
@@ -256,6 +259,20 @@ function stackActions(v: GameView): Action[] {
   return out;
 }
 
+/** When a pass without a card on the stack comes, by the board's step. */
+const WHEN: Readonly<Record<string, string>> = {
+  DRAW: 'in the draw step',
+  'PLAY 1': 'in play 1',
+  'COMBAT · PRE': "before Willow's attackers",
+  'COMBAT · ATTACKED': 'after the attack is declared',
+  'COMBAT · PRE-DAMAGE': 'before damage',
+  'COMBAT · AFTER': 'after damage',
+  'PLAY 2': 'in play 2',
+  END: "at the end of Willow's turn",
+};
+/** The steps of their own turn in which a player only answers: auto-pass goes on by itself there, but for what waiting would lose. */
+const OWN_WINDOWS: ReadonlySet<string> = new Set(['DRAW', 'COMBAT · ATTACKED', 'COMBAT · PRE-DAMAGE', 'COMBAT · AFTER']);
+
 /**
  * Candidate actions for the current screen, best first. The driver performs the
  * first one not already tried in this exact state; an empty list means "wait".
@@ -308,8 +325,10 @@ export function decide(v: GameView, mem: TurnMemory, opts: PolicyOptions = DEFAU
   if (v.buttons['btn-done-blocks']) return blockActions(v, mem);
   const mine = v.priority === 'you';
   if (v.stack.length > 0) return mine ? stackActions(v) : [];
-  const pass = v.buttons['btn-pass-priority'];
-  if (pass && v.phase === 'COMBAT · PRE-DAMAGE') return button(v, 'btn-pass-priority', 'pass priority before damage');
+  const fighting = v.phase === 'COMBAT · PRE-DAMAGE';
+  if (mine && v.buttons['btn-pass-priority'] && (v.turn === 'them' || OWN_WINDOWS.has(v.phase))) {
+    return [...(fighting ? spellActions(v, mem, true) : []), ...button(v, 'btn-pass-priority', `pass priority ${WHEN[v.phase] ?? `in ${v.phase}`}`)];
+  }
   if (v.turn !== 'you' || !mine) return [];
 
   switch (v.phase) {
@@ -322,7 +341,8 @@ export function decide(v: GameView, mem: TurnMemory, opts: PolicyOptions = DEFAU
     case 'COMBAT · NONE':
       return button(v, 'btn-next-phase', 'enter combat');
     case 'COMBAT · PRE':
-      return button(v, 'btn-next-phase', 'enter the attackers step');
+      // With nobody left to attack the board offers a plain pass instead.
+      return [...button(v, 'btn-next-phase', 'enter the attackers step'), ...button(v, 'btn-pass-priority', 'pass priority with nobody to attack')];
     case 'COMBAT · ATTACKERS':
       return attackActions(v);
     default:

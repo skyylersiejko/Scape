@@ -184,8 +184,8 @@ describe('what a match puts into it', () => {
     match.actNow(evolve);
     expect(achievements.record).toMatchObject({ got: { ritual: NOW }, willow: 0 });
     match.actNow({ t: 'playCard', cardId: 'c2', target: 'opponent' });
-    match.actNow({ t: 'passPriority' }, P2);
     match.actNow({ t: 'passPriority' });
+    match.actNow({ t: 'passPriority' }, P2);
     expect(match.state.winner).toBe(P1);
     expect(achievements.record).toMatchObject({ willow: 1, willowGames: 1, willowPast: [{ r: 'won', a: 'nest_of_swarm', b: 'nest_of_swarm', t: match.state.turnNumber, l: 0, at: NOW }] });
     expect(Object.keys(achievements.record.got).sort()).toEqual(['ritual', 'untouched', 'willow']);
