@@ -14,6 +14,7 @@ import { CARD_DEFS } from '../../src/game/constants';
 import { applyAction } from '../../src/game/reducer';
 import { LocalController } from '../../src/match/LocalController';
 import { QUIET_PASS_DELAY_MS } from '../../src/match/autoPassSetting';
+import { setMotion } from '../../src/fx/settings';
 import { GameScreen, type GameScreenOptions } from '../../src/screens/GameScreen';
 import { seen } from './seen';
 import { LONG_PRESS_MS, SHEET_GUARD_MS } from '../../src/ui/CardActionSheet';
@@ -330,13 +331,48 @@ describe('the Ancient picker', () => {
     expect(navs).toEqual([]);
   });
 
-  it('on a touch screen the subtitle says touch and hold', () => {
-    vi.stubGlobal('matchMedia', (query: string) => ({
-      matches: query === '(pointer: coarse)', media: query, addEventListener() {}, removeEventListener() {},
-    }));
+  it('has no words on how an Ancient is used', () => {
     const { el } = openLocal(genesis());
-    expect(q(el, '.ancient-selection-subtitle')!.textContent).toBe(
-      'Touch and hold your Ancient during the game to use its ability. It then leaves the game.');
+    expect(q(el, '.ancient-selection-subtitle')).toBeNull();
+    expect(q(el, '.ancient-selection-screen')!.textContent).not.toMatch(/your Ancient, then|Touch and hold|leaves the game/);
+  });
+
+  it('stands under a night sky that goes on through every drawing, until the board comes', async () => {
+    const painting = vi.spyOn(HTMLCanvasElement.prototype, 'getContext');
+    const ctl = new FakeOnlineController(picker(), ANN);
+    const el = openOnline(ctl, { opponentName: 'Bo' });
+    const sky = q(el, '.night-sky');
+    expect(sky).not.toBeNull();
+    expect(el.firstElementChild, 'behind the rest').toBe(sky);
+    click(q(el, '.ancient-select-card[data-id="misty_isle"]'));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(q(el, '.ancient-selection-subtitle')!.textContent).toBe('Waiting for Bo to choose…');
+    expect(el.firstElementChild).toBe(sky);
+    await vi.advanceTimersByTimeAsync(200);
+    expect(painting.mock.contexts).toContain(sky);
+
+    ctl.arrive(BO, { t: 'selectAncient', defId: 'nest_of_swarm' });
+    expect(q(el, '.night-sky')).toBeNull();
+    painting.mockClear();
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(painting.mock.contexts, 'painted on, where nobody sees it').not.toContain(sky);
+    painting.mockRestore();
+  });
+
+  it('with the animations off it stands still, sky and all', () => {
+    const timers = () => {
+      const { el } = openLocal(genesis());
+      const before = vi.getTimerCount();
+      const still = el.classList.contains('is-still');
+      screen!.destroy();
+      expect(q(el, '.night-sky')).toBeNull();
+      return { still, sky: before - vi.getTimerCount() };
+    };
+    const moving = timers();
+    setMotion(false);
+    const quiet = timers();
+    expect([moving.still, quiet.still]).toEqual([false, true]);
+    expect(moving.sky - quiet.sky, "the sky's own timer").toBe(1);
   });
 
   it.each(['against Willow', 'online'])('%s the hand stands under the Ancients, and nothing of the other one', (kind) => {

@@ -259,39 +259,6 @@ h3 { font-size: 10px; color: var(--text); }
 .w-full { width: 100%; }
 .mt-8 { margin-top: 8px; }
 
-/* ── Ancient Selection ───────────────────────────────────────────── */
-.ancient-selection-screen { flex:1; min-height:0; overflow-y:auto; display:flex; flex-direction:column; align-items:center; padding:24px 20px; background:radial-gradient(ellipse at 50% 0%, #3d341544 0%, transparent 70%), var(--bg); }
-.ancient-selection-header { text-align:center; margin-bottom:24px; }
-.ancient-selection-title { font-family:'Press Start 2P',monospace; font-size:16px; color:var(--gold); text-shadow:var(--pixel-shadow); margin-bottom:8px; }
-.ancient-selection-subtitle { font-size:11px; color:var(--text-dim); max-width:500px; text-wrap:balance; }
-.ancient-selection-grid { display:flex; flex-wrap:wrap; gap:16px; justify-content:center; max-width:900px; }
-.ancient-selection-hand { margin-top:20px; }
-.ancient-selection-hand h2 { font-size:11px; font-weight:normal; text-align:center; color:var(--text-dim); margin-bottom:8px; }
-.ancient-selection-cards { display:flex; gap:8px; justify-content:center; }
-.ancient-selection-cards .card { width:104px; height:147px; cursor:default; }
-/* In a small window the Ancients scroll, and the hand stays in sight at its foot: all of it in one row. */
-@media (max-width: 900px), (max-height: 620px) {
-  .ancient-selection-screen { padding:24px 16px 0; }
-  .ancient-selection-grid { margin-bottom:16px; }
-  .ancient-selection-hand { position:sticky; bottom:0; align-self:stretch; margin:auto -16px 0; padding:8px; background:var(--bg2); border-top:2px solid var(--border); }
-  .ancient-selection-hand h2 { margin-bottom:6px; }
-  .ancient-selection-cards { gap:4px; }
-  .ancient-selection-cards .card { flex:0 1 72px; min-width:0; height:auto; aspect-ratio:112 / 158; }
-}
-@media (max-height: 500px) {
-  .ancient-selection-hand { display:flex; align-items:center; justify-content:center; gap:12px; }
-  .ancient-selection-hand h2 { margin:0; }
-  .ancient-selection-cards .card { flex-basis:48px; }
-}
-@media (max-width: 599.98px) { .ancient-selection-hand { padding-bottom:22px; } } /* the version's corner */
-.ancient-select-card { width:160px; border:2px solid var(--gold); background:var(--bg2); padding:12px; cursor:pointer; transition:all 0.15s; box-shadow:0 0 8px #ffe06644; }
-.ancient-select-card:hover { border-color:#fff; box-shadow:0 0 20px var(--gold); transform:translateY(-4px) scale(1.03); background:var(--bg3); }
-.ancient-select-img { width:100%; height:120px; position:relative; overflow:hidden; background:#19122a; margin-bottom:8px; display:flex; align-items:center; justify-content:center; }
-.ancient-select-img img { width:100%; height:100%; object-fit:cover; }
-.ancient-select-sign { position:absolute; }
-.ancient-select-name { font-family:'Press Start 2P',monospace; font-size:8px; color:var(--gold); margin-bottom:6px; }
-.ancient-select-desc { font-size:9px; color:var(--text-dim); line-height:1.4; }
-
 /* ── Game layout zones ───────────────────────────────────────────── */
 .game-area { position:relative; flex:1; display:flex; flex-direction:column; overflow:hidden; min-height:0; perspective:1800px; perspective-origin:50% 20%; }
 .opponent-area, .player-area { display:flex; flex-direction:column; gap:2px; padding:4px 20px; flex:1; min-height:0; overflow:visible; }
@@ -630,9 +597,6 @@ button.btn-target.is-player:hover { background:var(--salmon-l); }
   .opponent-area { transform: rotateX(4deg); }
   .player-area { transform: rotateX(-3deg); }
   .game-area { perspective: 1400px; }
-  .ancient-select-card { width: 140px; padding: 10px; }
-  .ancient-select-img { height: 100px; }
-  .ancient-selection-title { font-size: 13px; }
   .priority-field-label { font-size: 7px; }
   .turn-popup { padding: 20px 24px; min-width: 220px; }
   .turn-popup-title { font-size: 13px; }
@@ -681,11 +645,6 @@ button.btn-target.is-player:hover { background:var(--salmon-l); }
   .opponent-area { transform: rotateX(3deg); }
   .player-area { transform: rotateX(-2deg); }
   .game-area { perspective: 1200px; }
-  .ancient-selection-grid { gap: 10px; }
-  .ancient-select-card { width: 120px; padding: 8px; }
-  .ancient-select-img { height: 80px; }
-  .ancient-select-name { font-size: 7px; }
-  .ancient-selection-title { font-size: 11px; }
   .turn-popup { padding: 16px 20px; min-width: 200px; }
   .turn-popup-title { font-size: 11px; }
   .log-bar { height: 22px; }
@@ -695,13 +654,10 @@ button.btn-target.is-player:hover { background:var(--salmon-l); }
   h2 { font-size: 11px; }
 }
 
-/* ── iPhone portrait (< 480px): the Ancient picker ──────────────── */
+/* ── iPhone portrait (< 480px) ───────────────────────────────────── */
 @media (max-width: 480px) {
   .card-name { font-size: 5px; }
   .card-image-placeholder { font-size: 20px; }
-  .ancient-select-card { width: 100px; padding: 6px; }
-  .ancient-select-img { height: 65px; }
-  .ancient-selection-title { font-size: 9px; }
 }
 
 /* ── Touch screens: phones and tablets ───────────────────────────────
@@ -715,7 +671,7 @@ button.btn-target.is-player:hover { background:var(--salmon-l); }
   :is(.zone-label, .ritual-zone-label, .hand-label, .phase-step, .priority-mine, .priority-theirs,
   .priority-field-label, .priority-timer, .center-phase-desc, .turn-yours, .turn-theirs, .ritual-pos,
   .ritual-hint, .ritual-hint-active, .game-log, .stack-title, .stack-entry, .stack-badge, .drop-hint,
-  .priority-banner-player, .priority-banner-theirs, .ancient-select-name, .ancient-select-desc,
+  .priority-banner-player, .priority-banner-theirs,
   .side-counts, .combat-step, .small-print, .no-ancient):not(.phone *) { font-size: 11px !important; }
   .phase-row #btn-stop-auto { font-size: 11px; }
   .ritual-head button { font-size: 11px; }
@@ -755,16 +711,12 @@ button.btn-target.is-player:hover { background:var(--salmon-l); }
 }
 /* What the narrower blocks above shrink below 11 px. */
 @media (pointer: coarse) and (max-width: 900px) {
-  .center-phase-text, .center-turn-label, .wp-label-player, .wp-label-opp, .ancient-selection-title,
+  .center-phase-text, .center-turn-label, .wp-label-player, .wp-label-opp,
   .game-info-bar, .action-bar button, .action-bar button#btn-pass-priority,
   .action-bar button#btn-next-phase, .action-bar button#btn-end-turn { font-size: 11px; }
   .card-back { width: 26px; height: 38px; }
   .hand-card { min-width: 44px; }
   .landscape-zone .card { width: 46px; height: 64px; }
-}
-/* A phone held upright: the picker two Ancients to a row, so that a name has the room of its longest word. */
-@media (pointer: coarse) and (max-width: 480px) {
-  .ancient-select-card { width: calc(50% - 5px); }
 }
 /* The small board, of a tablet held upright or a window under 901 px, with a finger or a mouse: each side is
    at least as tall as its cards, and when both don't fit the field scrolls (it is first shown at its foot).

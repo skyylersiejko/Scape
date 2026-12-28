@@ -9,7 +9,7 @@
 // then folds into a chip ("±16", "+13" over "−19", "±0" for a placement game). A tablet's board keeps
 // a strip free for it and the chat button at the left (style.css: 64 px), a phone's has a place for
 // each (phone.css). While the Ancients are picked, a phone has them and their words where the line would
-// be: there the chip shows from the start (mobile.css). A tap on the chip shows the line again for a few
+// be: there the chip shows from the start (picker.css). A tap on the chip shows the line again for a few
 // seconds. The chip keeps its place while the line shows over it, so the chat button never moves.
 import type { Uid } from '../../game/actions/types';
 import type { OnlineMatchSession } from '../../match/online/session';
@@ -80,7 +80,7 @@ export interface TouchScreen {
 
 /** The last two are where the board is a phone's (GameScreen.ts, SMALL). */
 const TOUCH = ['(pointer: coarse)', '(max-width: 600px)', '(max-height: 599px)'];
-/** Where the Ancients to choose from fill the screen (mobile.css). */
+/** Where the Ancients to choose from fill the screen (picker.css). */
 const SMALL = ['(max-width: 720px)', '(max-height: 500px)'];
 
 export function touchScreen(): TouchScreen {

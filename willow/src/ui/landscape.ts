@@ -16,7 +16,7 @@ const SKY = ['#120830', '#170b3a', '#1e0f48', '#281457', '#351a67', '#472476', '
 const TREES = [20, 66, 92, 160, 204, 246, 398, 436, 480, 549, 577, 622];
 
 /** A number from 0 to 1 that looks like chance and is always the same for the same `n`. */
-function chance(n: number): number {
+export function chance(n: number): number {
   const x = Math.sin(n * 91.7) * 43758.5;
   return x - Math.floor(x);
 }

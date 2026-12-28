@@ -6,10 +6,12 @@ import type { GameState } from '../../src/types';
 import { getPlayerState } from '../../src/game/engine';
 import { Synth } from '../../src/fx/synth';
 import * as derived from '../../src/fx/derive';
+import { setSound } from '../../src/fx/settings';
+import { SOUNDS } from '../../src/fx/sounds';
 import { GameScreen } from '../../src/screens/GameScreen';
 import { P1 } from '../reducer/fixtures';
 import { position, type Spec } from '../legal/positions';
-import { DESKTOP, FakeOnlineController, PHONE, T, mount, windowSize } from '../match/local/fakes';
+import { DESKTOP, FakeOnlineController, HUMAN, PHONE, T, genesis, mount, windowSize } from '../match/local/fakes';
 
 let screen: GameScreen | null = null;
 let played: string[] = [];
@@ -92,6 +94,50 @@ it("on a phone's board a card flies from where it lay in the raised hand to its 
   } finally {
     windowSize(DESKTOP);
   }
+});
+
+describe('the starting jingle', () => {
+  /** The Ancient choice of a match against Bo. */
+  const choice = () => {
+    screen = new GameScreen(() => {}, { controller: new FakeOnlineController(genesis(), HUMAN), opponentName: 'Bo' });
+    return mount(screen.getElement());
+  };
+  const pressed = (hasBeenActive: boolean) => vi.stubGlobal('navigator', Object.assign(Object.create(navigator), { userActivation: { hasBeenActive } }));
+  afterEach(() => { vi.unstubAllGlobals(); });
+
+  it('is la, so, do: three different notes', () => {
+    expect(SOUNDS.opening.filter(voice => voice.wave === 'square').map(voice => voice.hz)).toEqual([880, 784, 1046.5]);
+  });
+
+  it('comes with the Ancients, once', async () => {
+    pressed(true);
+    const el = choice();
+    expect(played, 'not before the Ancients are on the screen').toEqual([]);
+    await vi.advanceTimersByTimeAsync(200);
+    expect(played).toEqual(['opening']);
+    el.querySelector<HTMLElement>('.ancient-select-card')!.click();
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(el.textContent, 'drawn anew').toContain('Waiting for Bo to choose');
+    expect(played.filter(name => name === 'opening')).toHaveLength(1);
+  });
+
+  it('not with a board, not with the sounds off, not on a page that nobody has pressed, and not once the screen is left', async () => {
+    const left = async (go: () => void, afterMs = 1000) => {
+      go();
+      await vi.advanceTimersByTimeAsync(afterMs);
+      screen!.destroy();
+    };
+    await left(() => open(YARD));
+    setSound(false);
+    await left(choice);
+    setSound(true);
+    pressed(false);
+    await left(choice);
+    pressed(true);
+    await left(choice, 50);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(played).toEqual([]);
+  });
 });
 
 describe('the settings', () => {

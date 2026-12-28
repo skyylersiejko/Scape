@@ -1,4 +1,4 @@
-// The sound library: every effect as data, played by synth.ts. Nothing here is a recording: each is one to six short
+// The sound library: every effect as data, played by synth.ts. Nothing here is a recording: each is one to nine short
 // voices of an old game console (square, triangle, saw, noise), so the whole library is a few lines and no download.
 
 export type Wave = 'square' | 'triangle' | 'sawtooth' | 'noise';
@@ -18,7 +18,17 @@ export interface Voice {
 const run = (wave: Wave, step: number, hz: readonly number[], loud = 0.5): Voice[] =>
   hz.map((f, i) => ({ wave, hz: f, at: i * step, for: step * 1.4, loud }));
 
+/** A tune for a music box: a square voice sings it, a triangle an octave over it rings, and one an octave under it gives it a body. */
+const tune = (notes: ReadonlyArray<readonly [hz: number, at: number, long: number]>): Voice[] => notes.flatMap(([hz, at, long]) => [
+  { wave: 'square', hz, at, for: long, loud: 0.26 } as const,
+  { wave: 'triangle', hz: hz * 2, at, for: long, loud: 0.34 } as const,
+  { wave: 'triangle', hz: hz / 2, at, for: long, loud: 0.5 } as const,
+]);
+
 export const SOUNDS = {
+  // The starting jingle, while the Ancients are shown (the owner's choice, 28 Dec 2026): la, so, do. A small step down,
+  // then a hop up, long, short, long, as a nursery rhyme skips.
+  opening: tune([[880, 0, 0.26], [784, 0.26, 0.15], [1046.5, 0.39, 0.6]]),
   // Cards
   cast: [{ wave: 'square', hz: [330, 660], for: 0.12, loud: 0.35 }],
   landscape: [{ wave: 'triangle', hz: [196, 147], for: 0.14, loud: 0.8 }, { wave: 'noise', hz: 900, for: 0.07, loud: 0.25 }],

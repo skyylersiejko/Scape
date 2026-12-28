@@ -12,11 +12,13 @@ import { GameClock } from '../match/local/clock';
 import { PASS_OVERDUE_MS, goesBy, readAutoPass, writeAutoPass } from '../match/autoPassSetting';
 import { WILLOW_UID, type WillowDriver } from '../match/local/WillowDriver';
 import { writeWillowLevel, type WillowLevel } from '../match/local/willowLevel';
-import { byFinger, el } from '../ui/dom';
+import { el } from '../ui/dom';
 import { esc } from '../ui/escape';
 import { icon, iconEl, type IconName } from '../ui/icons';
 import { logLineHtml } from '../ui/logText';
 import { giveBack, keepsSpace } from '../ui/keyboard';
+import { NightSky } from '../ui/nightSky';
+import { framePicker } from '../ui/pickerFrames';
 import { refusalText, whyNotFromYard, whyNotPlay } from '../ui/refusals';
 import {
   CardGestures, SHEET_GUARD_MS, attachQuestion, attachSheet, questionHtml, sheetHtml, sheetItems,
@@ -46,6 +48,7 @@ import { wideBoard } from './board/wideBoard';
 import { inWords, ownedCard, targetOf, type Seat } from './board/words';
 import '../styles/board.css';
 import '../styles/phone.css';
+import '../styles/picker.css';
 
 // ── Timing ───────────────────────────────────────────────────────────────────
 /** How often the countdown repaints. */
@@ -195,6 +198,8 @@ export class GameScreen {
 
   /** The sounds and the animations. */
   private readonly fx: BoardFx;
+  /** The night over the Ancient choice, until the board comes. */
+  private sky: NightSky | null = null;
 
   // UI state
   private gamePhase: 'ancient-selection' | 'playing' = 'ancient-selection';
@@ -405,6 +410,7 @@ export class GameScreen {
     if (this.seat.online && this.theyMayStrike(this.gameState)) this.toRead.push(theirFinalBlowPopup(this.gameState, this.seat));
     this.render();
     this.sizes?.observe(this.container);
+    if (this.gamePhase === 'ancient-selection') this.fx.opens();
   }
 
   /** The other player has fallen to 0 and has a last strike before the game ends. Once it is on the stack it is this player's to answer, with no window over it. */
@@ -824,10 +830,13 @@ export class GameScreen {
   // ── Rendering ───────────────────────────────────────────────────────────────
 
   private render(): void {
+    this.container.classList.toggle('is-still', !fxSettings().motion);
     if (this.gamePhase === 'ancient-selection') {
       this.renderAncientSelection();
       return;
     }
+    this.sky?.dispose();
+    this.sky = null;
     this.renderGame();
   }
 
@@ -856,15 +865,13 @@ export class GameScreen {
         : '';
       return `
         <div class="ancient-select-card" data-id="${defId}">
-          <div class="ancient-select-img">${imgTag}<span class="ancient-select-sign">${icon('ancient', { size: 48 })}</span></div>
+          <div class="ancient-select-img">${imgTag}<span class="ancient-select-sign">${icon('ancient')}</span></div>
           <div class="ancient-select-name">${def.name}</div>
           <div class="ancient-select-desc">${def.description}</div>
         </div>
       `;
     }).join('');
 
-    // Both open the Ancient's sheet, whose Use Ancient uses it.
-    const howToUse = `${byFinger() ? 'Touch and hold your Ancient' : 'Click your Ancient, then Use Ancient,'} during the game to use its ability. It then leaves the game.`;
     const ps = getPlayerState(this.gameState, this.seat.uid);
     const sheetView = this.sheetView(this.gameState);
     // In a small window the picker scrolls: it keeps its place when it is drawn again.
@@ -873,9 +880,7 @@ export class GameScreen {
       <div class="ancient-selection-screen${this.seat.online ? ' is-online' : ''}">
         <div class="ancient-selection-header">
           <h1 class="ancient-selection-title">${icon('ancient', { size: 32 })} CHOOSE YOUR ANCIENT ${icon('ancient', { size: 32 })}</h1>
-          <p class="ancient-selection-subtitle">${this.seat.online && ps.ancient
-            ? `Waiting for ${esc(this.seat.opponent)} to choose…`
-            : howToUse}</p>
+          ${this.seat.online && ps.ancient ? `<p class="ancient-selection-subtitle">Waiting for ${esc(this.seat.opponent)} to choose…</p>` : ''}
           ${this.levelHtml()}
           <button type="button" id="btn-picker-back" class="ancient-selection-back">${this.seat.online ? '← Leave match' : '← Back'}</button>
         </div>
@@ -890,7 +895,11 @@ export class GameScreen {
       ${sheetView ? sheetHtml(sheetView) : ''}
       ${this.question?.picker ? questionHtml(this.question) : ''}
     `;
-    this.container.querySelector('.ancient-selection-screen')!.scrollTop = top;
+    const picker = this.container.querySelector<HTMLElement>('.ancient-selection-screen')!;
+    framePicker(picker);
+    picker.scrollTop = top;
+    this.sky ??= new NightSky();
+    this.sky.show(this.container, fxSettings().motion);
     this.attachSheetListeners();
     this.attachQuestionListeners();
   }
@@ -1222,7 +1231,6 @@ export class GameScreen {
     this.container.classList.toggle('phone', phone);
     if (!phone) this.moreOpen = false;
     this.raiseHand(this.handUp); // on another board, or with its last card gone, it goes down
-    this.container.classList.toggle('is-still', !fxSettings().motion);
     this.passing = !over && gs !== this.stuckAt && goesBy(gs, this.seat.uid, this.rules());
     const cancelling = this.aimedCancel(gs, wide && !over);
     Object.assign(this.container.dataset, boardData(gs, this.seat.uid, this.passing));
@@ -1900,6 +1908,7 @@ export class GameScreen {
     this.rulesTab.dispose();
     this.tips.detach();
     this.fx.dispose();
+    this.sky?.dispose();
     this.side?.dispose();
     this.gestures.dispose();
     this.releaseDrags();
