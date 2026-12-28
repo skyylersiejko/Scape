@@ -52,10 +52,11 @@ export function cupSignUp(ctx: LobbyPanelContext, id: string): MountedItem {
   const join = button('sign-up', true, SIGN_UP_TEXT.signUp, 'btn-gold');
   const back = button('take-back', false, SIGN_UP_TEXT.takeBack, 'cup-back');
   const isIn = el('p', { class: 'cup-is-in', attrs: { id: `${id}-is-in`, role: 'status' } });
+  const inRow = el('div', { class: 'cup-in' }, isIn, back);
   const gate = gateLine(ctx, id);
   const note = el('p', { class: 'cup-sign-up-note', attrs: { id: `${id}-sign-up-note`, role: 'status' } });
   const row = el('div', { class: 'cup-sign-up', attrs: { id: `${id}-sign-up` } },
-    day, count, join, el('div', { class: 'cup-in' }, isIn, back), gate.el, note);
+    day, count, join, inRow, gate.el, note);
 
   async function change(to: boolean, byKeyboard: boolean): Promise<void> {
     problem = null;
@@ -77,6 +78,7 @@ export function cupSignUp(ctx: LobbyPanelContext, id: string): MountedItem {
     join.hidden = signUp.isIn === true || (missing !== null && !isLoading);
     join.disabled = signUp.busy || isLoading;
     line(isIn, signUp.isIn === true ? SIGN_UP_TEXT.isIn : '');
+    inRow.hidden = isIn.hidden;
     back.hidden = signUp.isIn !== true || hasPoints;
     back.disabled = signUp.busy;
     gate.show(signUp.isIn === true ? null : missing);

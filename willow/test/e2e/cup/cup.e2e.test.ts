@@ -111,6 +111,23 @@ describe.skipIf(!suiteEnabled(PROJECT, 'production'))(`the lobby's numbers, two 
         && parseFloat(getComputedStyle(node).fontSize) < 12).map(label),
     };
   }, root);
+  /**
+   * Where the button of `root` stands, and how high all of it is, while the number says this and that: one place, so
+   * that it doesn't go from under a player's finger when somebody else signs up.
+   */
+  const places = (page: Page, root: string) => page.evaluate((selector) => {
+    const part = document.querySelector(`${selector} .cup-sign-up`)!;
+    const count = part.querySelector('.cup-count')!;
+    const button = [...part.querySelectorAll('button')].find((node) => node.getClientRects().length > 0);
+    const words = count.textContent;
+    const seen = ['…', 'Nobody has signed up yet', '1 player signed up', '348 players signed up', '12345 players signed up'].map((text) => {
+      count.textContent = text;
+      const at = button?.getBoundingClientRect();
+      return [at?.left ?? 0, at?.top ?? 0, at?.width ?? 0, part.getBoundingClientRect().height].map(Math.round).join(' ');
+    });
+    count.textContent = words;
+    return [...new Set(seen)];
+  }, root);
   /** Looks at the open tab, then at `root` in it, at every size. */
   async function look(player: Player, name: string, root: string, online: number): Promise<void> {
     const { page } = player;
@@ -119,6 +136,7 @@ describe.skipIf(!suiteEnabled(PROJECT, 'production'))(`the lobby's numbers, two 
       await page.setViewportSize({ width, height });
       await sleep(250);
       expect(await layout(page, root), `${name} at ${width}x${height}`).toEqual({ sticksOut: [], low: [], tiny: [] });
+      expect(await places(page, root), `${name} at ${width}x${height}: the button stays`).toHaveLength(1);
       expect(await page.locator('#lobby-online').evaluate((number) => {
         const { left, right, top, bottom } = number.getBoundingClientRect();
         return [number.textContent, left >= 0 && right <= innerWidth && top >= 0 && bottom <= innerHeight];
