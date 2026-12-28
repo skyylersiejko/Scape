@@ -25,6 +25,8 @@ export interface Table {
   readonly wide: boolean;
   /** The window is a phone's: its board keeps the player's attackers in their row. */
   readonly phone: boolean;
+  /** The phone is held sideways: its board has room for more of the buttons (phoneBoard.ts). */
+  readonly sideways: boolean;
   /** The match is over: the board lies under its result. */
   readonly over: boolean;
   /** The ids of the player's hand, in the order they gave it. */
@@ -137,6 +139,8 @@ export function boardView(gs: GameState, table: Table) {
     ritualLit: forming.length > 0 || chances.size > 0 || head.ready,
     /** Over the ritual zone: the button of the ritual its cards make up, and Undo. */
     ritualHead: head.html,
+    /** The same buttons alone, for a phone's list. */
+    ritualButtons: head.buttons,
     /** Its cards make up a ritual: the gold button that forms it is there. */
     ritualReady: head.ready,
     /** Under the ritual zone: the rituals its cards are on the way to. */
@@ -188,8 +192,8 @@ const NO_ANCIENT = '<div class="no-ancient">NO<br>ANCIENT</div>';
  * Over the ritual zone, once cards lie there: the ritual they make up, as the gold button that forms it (two of one
  * name: the one that gives them up for a card), and Undo, which sends every card back where it came from.
  */
-function ritualHead(gs: GameState, { seat, can }: Table): { html: string; ready: boolean } {
-  if (getPlayerState(gs, seat.uid).ritualZone.length === 0) return { html: '', ready: false };
+function ritualHead(gs: GameState, { seat, can }: Table): { html: string; buttons: string; ready: boolean } {
+  if (getPlayerState(gs, seat.uid).ritualZone.length === 0) return { html: '', buttons: '', ready: false };
   const formed = can('ritualForm') ? readyRitual(gs, seat.uid) : undefined;
   const draw = can('ritualDraw');
   const buttons = [
@@ -197,7 +201,7 @@ function ritualHead(gs: GameState, { seat, can }: Table): { html: string; ready:
     draw ? `<button id="btn-zone-draw" class="btn-gold"${ritualAttrs(TWO_FOR_A_CARD)}>${icon('draw')} Draw a card for both</button>` : '',
     can('ritualRemove') ? `<button id="btn-zone-undo" title="Every card of the zone goes back where it came from">${icon('return')}<span class="undo-word"> Undo</span></button>` : '',
   ].join('');
-  return { html: buttons && `<div class="ritual-head">${buttons}</div>`, ready: !!formed || draw };
+  return { html: buttons && `<div class="ritual-head">${buttons}</div>`, buttons, ready: !!formed || draw };
 }
 
 /**
@@ -358,14 +362,15 @@ function actionBar(gs: GameState, { seat, wide, can, passing: goesBy }: Table, r
       </div>`,
     pass,
     // Pass Priority beside Next Phase does the same (actions/priority.ts, passed), so it goes with the rare ones there.
-    steps: { next: right.at(-1) ?? '', second: left.join(''), rare: [...right.slice(0, -1), ...rare].join('') },
+    steps: { next: right.at(-1) ?? '', second: left.join(''), pass: right.slice(0, -1).join(''), rare: rare.join('') },
   };
 }
 
 /**
  * The buttons of the action bar as a phone's board has them: the next step that the game waits for, one big button; the
  * second choice (End Turn, Attack with All) in a place of its own, so that End Turn never stands where Pass Priority does;
- * and what is rarely wanted, in a list behind a round button. Empty: there is none.
+ * and what is rarely wanted, in a list behind a round button: Pass Priority where it does what the big button does, and
+ * the rituals (`rare`). Empty: there is none.
  */
-export interface Steps { readonly next: string; readonly second: string; readonly rare: string }
-const NO_STEPS: Steps = { next: '', second: '', rare: '' };
+export interface Steps { readonly next: string; readonly second: string; readonly pass: string; readonly rare: string }
+const NO_STEPS: Steps = { next: '', second: '', pass: '', rare: '' };

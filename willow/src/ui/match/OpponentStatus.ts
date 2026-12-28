@@ -11,10 +11,12 @@ export const OPPONENT_BACK_MS = 3_000;
 
 export const opponentStatus: MatchChromeItem = { id: 'opponent-status', slot: 'top', order: 10, mount: mountOpponentStatus };
 
-/** The away banner's text: `secondsLeft` until this client claims the win by abandon. `asked`: the game waits for this player. */
-export function awayText(opponentName: string | null, secondsLeft: number, asked: boolean): string {
-  return `${opponentName ?? 'Your opponent'} left the match. You win in ${secondsLeft}s unless they come back.${asked ? ' Your time for the turn still runs.' : ''}`;
+/** The away banner's text: `secondsLeft` until this client claims the win by abandon. */
+export function awayText(opponentName: string | null, secondsLeft: number): string {
+  return `${opponentName ?? 'Your opponent'} left the match. You win in ${secondsLeft}s unless they come back.`;
 }
+/** And while the game waits for this player. A phone held sideways has no room for it: the countdown beside it shows it (phone.css). */
+const STILL_RUNS = ' Your time for the turn still runs.';
 
 export function mountOpponentStatus(ctx: Pick<MatchChromeContext, 'session' | 'resilience'>): MountedItem {
   const { session } = ctx;
@@ -23,7 +25,9 @@ export function mountOpponentStatus(ctx: Pick<MatchChromeContext, 'session' | 'r
   let tickTimer: ReturnType<typeof setInterval> | null = null;
   let backTimer: ReturnType<typeof setTimeout> | undefined;
 
-  const countdown = el('p', { class: 'match-clock', attrs: { id: 'match-opponent-away', hidden: true, 'aria-live': 'off' } });
+  const words = el('span');
+  const stillRuns = el('span', { class: 'still-runs' });
+  const countdown = el('p', { class: 'match-clock', attrs: { id: 'match-opponent-away', hidden: true, 'aria-live': 'off' } }, words, stillRuns);
   const away = el('div', { class: 'match-notice', attrs: { hidden: true } }, el('strong', null, 'Opponent disconnected'), countdown);
   const back = el('div', { class: 'match-notice is-good', attrs: { id: 'match-opponent-back', hidden: true } });
 
@@ -45,7 +49,8 @@ export function mountOpponentStatus(ctx: Pick<MatchChromeContext, 'session' | 'r
     hideBack();
     const state = session.state();
     const asked = state !== null && (getPending(state)?.actors.includes(session.viewerUid) ?? false);
-    say(countdown, awayText(session.opponent.name, Math.ceil(left / 1000), asked));
+    say(words, awayText(session.opponent.name, Math.ceil(left / 1000)));
+    say(stillRuns, asked ? STILL_RUNS : '');
     tickTimer ??= setInterval(draw, 1000);
   }
 

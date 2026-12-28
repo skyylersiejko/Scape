@@ -34,11 +34,13 @@ export const DEVICES: readonly Device[] = [
 /** A phone's board (GameScreen.ts, SMALL): what holds none of the others. */
 export const isPhone = (d: Device): boolean => d.width <= 600 || d.height < 600;
 export const isUpright = (d: Device): boolean => d.height > d.width;
-/** More phones for that board: a small and a large one on their side, and low ones, as a browser's bars leave them. */
+/** More phones for that board: a small and a large one on their side, and low ones, as a browser's bars leave them: 280 px is what Chrome leaves on many. */
 export const MORE_PHONES: readonly Device[] = [
   { name: 'phone-667x375', width: 667, height: 375, dpr: 2 },
   { name: 'phone-932x430', width: 932, height: 430, dpr: 3 },
   { name: 'phone-844x340', width: 844, height: 340, dpr: 3 },
+  { name: 'phone-750x319', width: 750, height: 319, dpr: 3 },
+  { name: 'phone-800x280', width: 800, height: 280, dpr: 3 },
   { name: 'phone-390x664', width: 390, height: 664, dpr: 3 },
   { name: 'phone-360x640', width: 360, height: 640, dpr: 3 },
 ];
@@ -229,8 +231,9 @@ export async function inspect(page: Page): Promise<Findings> {
  * What is wrong with where things lie on a phone's board, one line each: a button, a WP badge, the line between the
  * sides, the stack or an online match's own item that lies on a card, a pile or the ritual zone; two of them on one
  * another; a card or one of them that leaves the screen; and one that a finger can't reach. Of each counts what is to
- * be seen of it: the hand, tucked in, cuts its cards off. What the player opens isn't looked at: the list behind the
- * round button, a window, the rules. `handUp`: the hand is up, over the board: its cards, and the buttons beside them.
+ * be seen of it: the hand of a phone held upright, tucked in, cuts its cards off; sideways every card of it is whole.
+ * What the player opens isn't looked at: the list behind the round button, a window, the rules. `handUp`: the hand is
+ * up, over the board: its cards.
  */
 export async function misplaced(page: Page, { handUp = false } = {}): Promise<string[]> {
   return page.evaluate((up) => {
@@ -253,7 +256,7 @@ export async function misplaced(page: Page, { handUp = false } = {}): Promise<st
       : node.id ? `#${node.id}` : `.${node.classList[0]}`);
     const all = (sel: string) => [...document.querySelectorAll(sel)].filter((node) => !node.closest('.overlay, .rules-tab, .more-list, #match-chat-panel'))
       .flatMap((node) => { const box = seen(node); return box ? [{ node, box, name: name(node) }] : []; });
-    const things = all(up ? `.game-info-bar button${innerWidth > innerHeight ? ', .next-steps button' : ''}`
+    const things = all(up ? '.game-info-bar button'
       : '.game-screen button:not(.pile), .my-wp-circle, .opp-wp-circle, .wp-label-opp, .hand-count, .center-phase-text, .center-turn-label, .priority-mine, .priority-theirs, #priority-timer, .game-clock, .what-now, .stack-popup, .rotate-hint, .match-chrome button, .match-chrome-top .match-notice, .match-time-notice, .auto-pass-hint');
     const cards = all(up ? '.hand-area .card' : '.game-screen .card[data-id], .pile, .card-back, #ritual-zone');
 
@@ -264,24 +267,29 @@ export async function misplaced(page: Page, { handUp = false } = {}): Promise<st
       for (const b of things) if (a !== b && !tag(a.node, b.node) && !tag(b.node, a.node) && !b.node.contains(a.node) && !a.node.contains(b.node) && a.name < b.name && large(both(a.box, b.box))) found.push(`${a.name} and ${b.name} lie on one another`);
     }
     for (const { node, name: what } of [...things, ...cards]) {
-      // A card of the hand hangs out of its foot: that far it is tucked in.
+      // Upright a card of the hand hangs out of its foot: that far it is tucked in.
+      const tucked = innerHeight > innerWidth && node.closest('.hand-area');
       const { left, top, right, bottom } = node.getBoundingClientRect();
-      if (left < -1 || top < -1 || right > innerWidth + 1 || (bottom > innerHeight + 1 && !node.closest('.hand-area'))) found.push(`${what} leaves the screen`);
+      if (left < -1 || top < -1 || right > innerWidth + 1 || (bottom > innerHeight + 1 && !tucked)) found.push(`${what} leaves the screen`);
     }
     // A finger reaches what comes up at some place of it, 12 px wide: in a row whose cards overlap, the part in view.
-    // (8 px of a landscape: they are all one card, and whichever the finger finds will do.)
+    // (Landscapes are all one card: of those that stand alike, whichever the finger finds will do, so they are measured as one.)
     const pressed = (node: Element) => node.matches('button, .card[data-id]');
+    const alike = (node: Element) => (node.closest('.landscape-zone')
+      ? [...node.parentElement!.querySelectorAll('.card[data-id]')].filter((other) => other.matches('.exhausted') === node.matches('.exhausted')) : [node]);
     for (const { node, box, name: what } of [...things, ...cards].filter((a) => pressed(a.node))) {
-      const at = (x: number, y: number) => { const hit = document.elementFromPoint(x, y); return hit !== null && node.contains(hit); };
+      const same = alike(node);
+      const at = (x: number, y: number) => { const hit = document.elementFromPoint(x, y); return hit !== null && same.some((one) => one.contains(hit)); };
+      const [from, to] = same.length > 1 ? [Math.min(...same.map((one) => one.getBoundingClientRect().left)), Math.max(...same.map((one) => one.getBoundingClientRect().right))] : [box.left, box.right];
       let widest = 0;
       for (const part of [.25, .5, .75]) {
         let run = 0;
-        for (let x = box.left + 1; x < box.right; x += 2) {
+        for (let x = from + 1; x < to; x += 2) {
           run = at(x, box.top + (box.bottom - box.top) * part) ? run + 2 : 0;
           widest = Math.max(widest, run);
         }
       }
-      if (widest < (node.closest('.landscape-zone') ? 8 : 12)) found.push(`${what} can be touched on ${widest} px only`);
+      if (widest < 12) found.push(`${what} can be touched on ${widest} px only`);
     }
     return [...new Set(found)];
   }, handUp);

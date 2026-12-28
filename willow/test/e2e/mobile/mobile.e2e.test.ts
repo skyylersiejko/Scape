@@ -7,7 +7,7 @@ import { launchChrome } from '../lib/browser.ts';
 import { advance } from '../lib/clock.ts';
 import { assertNoUnexpectedConsole } from '../lib/console.ts';
 import {
-  DESKTOPS, DEVICES, MORE_PHONES, SHOTS_DIR, inspect, isPhone, isUpright, look, misplaced, openDevice, rulesWays, type Device, type DevicePage,
+  DESKTOPS, DEVICES, MORE_PHONES, SHOTS_DIR, inspect, isPhone, isUpright, look, misplaced, openDevice, outOfSight, rulesWays, type Device, type DevicePage,
 } from './devices.ts';
 
 /**
@@ -17,9 +17,10 @@ import {
  * emulated devices. Each screen is checked (devices.ts: no sideways scrolling, 44 px controls,
  * 16 px inputs, 11 px text, no console error) and photographed to test-results/mobile/. Then the
  * flows: touch and hold a landscape, Sacrifice, WP +1; Use Ancient from the sheet; the rotate hint.
- * A phone's board, on more phones and both ways up, in every position: no button, badge or line lies on a card or on
- * another, a finger reaches each of them, the hand comes up and is tucked in, the round button's list holds the rest;
- * a finger that taps twice or draws the hand up; and upright, what lies on the stack, whole.
+ * A phone's board, on more phones and both ways up, in every position, against Willow and online: no button, badge or
+ * line lies on a card or on another, a finger reaches each of them, the round button's list holds the rest; upright the
+ * hand comes up and is tucked in, sideways it lies there whole and one tap plays a card; a finger that taps twice or
+ * draws the hand up; what lies on the stack, whole; and sideways, what a window has to choose from, in sight.
  * And on the desktop sizes: End Turn never where Pass Priority stands; with a finger, and in small windows with a mouse,
  * the action bar lies on none of the player's cards once the field is at its foot.
  *
@@ -35,6 +36,8 @@ import {
 type View = 'board' | 'rituals' | 'discard' | 'win' | 'online-board' | 'online-window' | 'attackers' | 'blocks' | 'crowd' | 'stack' | 'ritual-ready' | 'online-picker' | 'nocontest';
 
 const PHONES: readonly Device[] = [...DEVICES.filter(isPhone), ...MORE_PHONES];
+const UPRIGHT = PHONES.filter(isUpright);
+const SIDEWAYS = PHONES.filter((d) => !isUpright(d));
 /** A place of a phone's board with nothing to press, which the raised hand never covers: the other player's WP. */
 const BESIDE = '.opp-wp-circle';
 const PHONE_UPRIGHT = (d: Device) => isPhone(d) && isUpright(d);
@@ -167,11 +170,13 @@ describe('mobile (E12): the screens without a server', () => {
         await harness(d, 'board');
         await playAnyway(device, page);
         await look(page, 'board', device);
-        // A phone's: the hand up, and what is behind the round button.
+        // A phone's: upright the hand up, and what is behind the round button.
         if (isPhone(device)) {
-          await tapHand(page);
-          await look(page, 'board-hand', device);
-          await tap(page, BESIDE);
+          if (isUpright(device)) {
+            await tapHand(page);
+            await look(page, 'board-hand', device);
+            await tap(page, BESIDE);
+          }
           await tap(page, '#btn-more');
           await look(page, 'board-more', device);
           await tap(page, '#btn-more');
@@ -330,6 +335,10 @@ describe('mobile (E12): the screens without a server', () => {
   });
 
   // The board of a phone, laid out as MTG Arena's: in every position, both ways up.
+  const ROUND = [
+    'play&around=ranked', 'crowd&around=casual', 'crowd&around=ranked&notices', 'answer&around=ranked&notices', 'cancel&around=casual&name=Bartholomew_the_2nd_',
+    'both&around=ranked', 'waiting&around=casual', 'horde&around=ranked', 'blocks&around=casual&notices&name=Bartholomew_the_2nd_', 'tapped&time=theirs&around=ranked', 'bare&local', 'both&local',
+  ];
   const POSITIONS = ['board', 'online-board', 'online-window', 'attackers', 'blocks', 'crowd', 'stack', 'ritual-ready', 'rituals'] as const;
   for (const device of PHONES) {
     it(`a phone's board, ${device.name}: nothing lies on a card or on something else, and a finger reaches it all`, async () => {
@@ -359,12 +368,18 @@ describe('mobile (E12): the screens without a server', () => {
           await tap(page, '#btn-more');
           expect(await page.locator('.more-list').isVisible(), `${view}: the list, closed`).toBe(false);
 
-          // The hand, up: whole, over the board.
+          // The hand of one held upright, up: whole, over the board. (Sideways it lies there whole: misplaced.)
+          if (!isUpright(device)) continue;
           await tapHand(page);
           expect(await isUp(page), `${view}: the hand, tapped`).toBe(true);
           note(`${view}, the hand`, await misplaced(page, { handUp: true }));
           await tap(page, BESIDE);
           expect(await isUp(page), `${view}: the hand, after a tap on the board`).toBe(false);
+        }
+        // Full boards, against Willow and with an online match's own items around them.
+        for (const position of isUpright(device) ? [] : ROUND) {
+          await scene(d, `scene=${position}`);
+          note(position, await misplaced(page));
         }
         expect(wrong).toEqual({});
         assertNoUnexpectedConsole(d.console);
@@ -386,8 +401,8 @@ describe('mobile (E12): the screens without a server', () => {
     }
   });
 
-  it("a phone's hand: a tap brings it up, the next one plays the card, a tap on the board tucks it in; a mouse; without animations at once", async () => {
-    for (const device of PHONES) {
+  it("the hand of a phone held upright: a tap brings it up, the next one plays the card, a tap on the board tucks it in; without animations at once", async () => {
+    for (const device of UPRIGHT) {
       const d = await openDevice(browser, device, { pausedClock: true });
       const { page } = d;
       try {
@@ -426,7 +441,7 @@ describe('mobile (E12): the screens without a server', () => {
       }
     }
     // A mouse in a window as small: over the hand it brings it up; a card that it drags has the player's side free under it.
-    const small = await openDevice(browser, { name: 'window-844x390', width: 844, height: 390, dpr: 1 }, { pausedClock: true });
+    const small = await openDevice(browser, { name: 'window-390x844', width: 390, height: 844, dpr: 1 }, { pausedClock: true });
     try {
       const page = await harness(small, 'online-board');
       const pondus = page.locator('#hand-cards .card[data-def="pondus"]');
@@ -434,14 +449,12 @@ describe('mobile (E12): the screens without a server', () => {
       await page.waitForTimeout(300);
       expect(await isUp(page), 'under the mouse').toBe(true);
       const [card, row] = [(await pondus.boundingBox())!, (await page.locator('#my-being-zone').boundingBox())!];
-      const free = () => page.evaluate(([x, y]) => document.elementFromPoint(x, y)?.closest('#my-being-zone, #hand-area')?.id, [row.x + row.width - 30, row.y + row.height - 10]);
-      expect(await free(), 'behind the hand').toBe('hand-area');
       await page.mouse.move(card.x + 20, card.y + 40);
       await page.mouse.down();
-      await page.mouse.move(card.x + 40, card.y + 60, { steps: 4 });
+      await page.mouse.move(card.x + 40, card.y + 20, { steps: 4 });
+      await page.mouse.move(row.x + row.width / 2, row.y + row.height / 2, { steps: 6 });
       await page.waitForTimeout(300);
-      expect(await free(), 'the card under way').toBe('my-being-zone');
-      await page.mouse.move(row.x + row.width - 30, row.y + row.height - 10, { steps: 4 });
+      expect(await page.evaluate(([x, y]) => document.elementFromPoint(x, y)?.closest('#my-being-zone, #hand-area')?.id, [row.x + row.width / 2, row.y + row.height / 2]), 'the card under way').toBe('my-being-zone');
       await page.mouse.up();
       await page.waitForTimeout(100);
       expect([await isUp(page), await harnessCall<string[]>(page, 'acts')], 'let go on the row').toEqual([false, ['playCard']]);
@@ -450,7 +463,7 @@ describe('mobile (E12): the screens without a server', () => {
     }
     // The settings' "Animations: Off", and a system that asks for less motion.
     for (const still of ['off', 'reduce'] as const) {
-      const d = await openDevice(browser, DEVICES[1], { pausedClock: true });
+      const d = await openDevice(browser, DEVICES[0], { pausedClock: true });
       try {
         if (still === 'reduce') await d.page.emulateMedia({ reducedMotion: 'reduce' });
         else await d.context.addInitScript(() => localStorage.setItem('scape.motion.v1', 'off'));
@@ -462,7 +475,187 @@ describe('mobile (E12): the screens without a server', () => {
     }
   });
 
-  it('a slip of the finger on a phone: the second of two quick taps on one spot does nothing, on the tucked hand and on a card that opens a window', async () => {
+  it("a phone's hand sideways: every card whole and large enough to read, one tap plays it, and drawing it does nothing; a mouse in a window as small clicks and drags", async () => {
+    for (const device of SIDEWAYS) {
+      const d = await openDevice(browser, device, { pausedClock: true });
+      const { page, context } = d;
+      try {
+        for (const query of ['scene=play&around=ranked', 'scene=crowd&around=ranked', 'scene=bare&local']) {
+          await scene(d, query);
+          const cards = await page.$$eval('#hand-cards .card', (all) => all.map((card) => { const { top, bottom, width, height } = card.getBoundingClientRect(); return { top, bottom, width, height }; }));
+          expect(cards.length).toBeGreaterThan(4);
+          for (const card of cards) {
+            expect(card.bottom, `${device.name}, ${query}: whole`).toBeLessThanOrEqual(device.height);
+            // Larger than every card on the board, but no higher than a third of the screen.
+            expect(card.height, `${device.name}, ${query}: a card's height`).toBeGreaterThanOrEqual(83.5);
+            expect(card.height).toBeLessThan(device.height / 2.9);
+          }
+        }
+        await harness(d, 'online-board');
+        const cdp = await context.newCDPSession(page);
+        const { x, y } = (await page.locator('#hand-cards .card').first().boundingBox())!;
+        await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: x + 16, y: y + 60 }] });
+        for (let i = 1; i <= 6; i++) await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: x + 16, y: y + 60 - 15 * i }] });
+        await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+        await advance(context, 400);
+        expect([await isUp(page), await harnessCall<string[]>(page, 'acts')], `${device.name}: drawn`).toEqual([false, []]);
+        await tap(page, '#hand-cards .card.can-play');
+        expect([await isUp(page), await harnessCall<string[]>(page, 'acts')], `${device.name}: one tap`).toEqual([false, ['playCard']]);
+        assertNoUnexpectedConsole(d.console);
+      } finally {
+        await d.close();
+      }
+    }
+    for (const how of ['click', 'drag'] as const) {
+      const small = await openDevice(browser, { name: 'window-844x390', width: 844, height: 390, dpr: 1 }, { pausedClock: true });
+      try {
+        const page = await harness(small, 'online-board');
+        const pondus = page.locator('#hand-cards .card[data-def="pondus"]');
+        await pondus.hover({ position: { x: 20, y: 40 } });
+        await page.waitForTimeout(200);
+        expect(await isUp(page), 'under the mouse').toBe(false);
+        if (how === 'click') await pondus.click({ position: { x: 20, y: 40 } });
+        else {
+          const [card, row] = [(await pondus.boundingBox())!, (await page.locator('#my-being-zone').boundingBox())!];
+          await page.mouse.move(card.x + 20, card.y + 40);
+          await page.mouse.down();
+          await page.mouse.move(card.x + 30, card.y + 20, { steps: 4 });
+          await page.mouse.move(row.x + row.width / 2, row.y + row.height / 2, { steps: 4 });
+          await page.mouse.up();
+        }
+        await page.waitForTimeout(100);
+        expect(await harnessCall<string[]>(page, 'acts'), how).toEqual(['playCard']);
+      } finally {
+        await small.close();
+      }
+    }
+  });
+
+  it('what a window has to choose from is in sight on a phone held sideways, before anybody scrolls', async () => {
+    /** The position, the taps that open the window, and what is chosen in it. */
+    const WINDOWS: ReadonlyArray<readonly [string, readonly string[], string]> = [
+      ['choosing&around=casual', [], '#cancel-overlay .btn-target, .dialog .btn-target'],
+      // (The ritual tooltips are the mouse's: a finger has no switch for them.)
+      ['play&around=casual', ['#btn-settings'], '#settings-overlay .dialog-choices > button:not(#btn-settings-ritual-tips)'],
+      ['play&around=casual', ['#hand-cards .card[data-def="ignite"]'], '#target-overlay .btn-target'],
+      ['play&around=casual', ['#btn-match-chat'], '#match-chat-panel .matchchat-emotes button, #match-chat-panel .matchchat-mute'],
+    ];
+    for (const device of SIDEWAYS) {
+      // Nine targets in rows of three, and what takes a second line: not all of it where the browser leaves 280 px.
+      const low = device.height < 300;
+      const d = await openDevice(browser, device, { pausedClock: true });
+      const { page } = d;
+      try {
+        for (const [position, way, what] of WINDOWS) {
+          if (low && !what.includes('chat')) continue;
+          await scene(d, `scene=${position}`);
+          for (const selector of way) await tap(page, selector);
+          expect(await outOfSight(page, what), `${device.name}, ${position} ${way}`).toEqual([]);
+        }
+        // The open chat leaves the hand and every button of the column in reach.
+        expect(await page.evaluate(() => [...document.querySelectorAll('#hand-cards .card, .side-col button:not(.more-list button)')].filter((node) => {
+          const { left, top, bottom } = node.getBoundingClientRect();
+          return !node.contains(document.elementFromPoint(left + 10, (top + bottom) / 2));
+        }).map((node) => node.id || node.className)), `${device.name}: beside the chat`).toEqual([]);
+        assertNoUnexpectedConsole(d.console);
+      } finally {
+        await d.close();
+      }
+    }
+  });
+
+  it('the words of every button in the column of a phone held sideways fit in it', async () => {
+    for (const device of SIDEWAYS) {
+      const d = await openDevice(browser, device, { pausedClock: true });
+      try {
+        for (const position of ['play&local', 'crowd&local', 'attack&around=ranked', 'block&local', 'blocked&around=casual', 'cancel&local', 'strike&around=ranked']) {
+          await scene(d, `scene=${position}`);
+          const over = await d.page.$$eval('.side-col button', (buttons) => buttons.filter((button) => !button.closest('.more-list') && (button as HTMLElement).offsetParent).flatMap((button) => {
+            const range = document.createRange();
+            range.selectNodeContents(button);
+            const words = range.getBoundingClientRect();
+            const { left, top, right, bottom } = button.getBoundingClientRect();
+            return words.left >= left && words.right <= right && words.top > top && words.bottom < bottom ? [] : [button.textContent];
+          }));
+          expect(over, `${device.name}, ${position}`).toEqual([]);
+        }
+      } finally {
+        await d.close();
+      }
+    }
+  });
+
+  it('what a deck holds is told over whatever lies beside it on a phone held sideways', async () => {
+    for (const device of SIDEWAYS) {
+      const d = await openDevice(browser, device, { pausedClock: true });
+      const { page } = d;
+      try {
+        for (const position of ['play&around=ranked', 'crowd&around=casual']) {
+          await scene(d, `scene=${position}`);
+          await page.addStyleTag({ content: '.pile-tip { pointer-events: auto !important; }' }); // so that it is found where it lies
+          for (const deck of ['#my-deck', '#opp-deck']) {
+            await tap(page, deck);
+            expect(await outOfSight(page, `${deck} > .pile-tip`), `${device.name}, ${position}: ${deck}`).toEqual([]);
+          }
+        }
+      } finally {
+        await d.close();
+      }
+    }
+  });
+
+  it('three cards on the stack of a phone held sideways: all in sight, each with what it is aimed at', async () => {
+    for (const device of SIDEWAYS.filter((one) => one.height > 300)) {
+      const d = await openDevice(browser, device, { pausedClock: true });
+      try {
+        await scene(d, 'scene=cancel&around=ranked');
+        expect(await d.page.locator('.stack-entry').count()).toBe(3);
+        expect(await outOfSight(d.page, '.stack-entry'), device.name).toEqual([]);
+        expect(await d.page.$$eval('.stack-target', (all) => all.filter((node) => node.scrollWidth > node.clientWidth + 1).length), device.name).toBe(0);
+      } finally {
+        await d.close();
+      }
+    }
+  });
+
+  it('a phone turned while beings block: each line still ends on its two cards', async () => {
+    const d = await openDevice(browser, SIDEWAYS[0], { pausedClock: true });
+    const { page } = d;
+    try {
+      await scene(d, 'scene=blocks&local');
+      const ends = () => page.$$eval('#block-svg line', (lines) => lines.length);
+      const middles = () => page.$$eval('#block-svg line', (lines) => lines.every((line) => [['x1', 'y1'], ['x2', 'y2']].every(([x, y]) => [...document.querySelectorAll('.game-screen .front-row .card')].some((card) => {
+        const box = card.getBoundingClientRect();
+        return Math.abs(box.left + box.width / 2 - Number(line.getAttribute(x))) < 2 && Math.abs(box.top + box.height / 2 - Number(line.getAttribute(y))) < 2;
+      }))));
+      const count = await ends();
+      expect(count).toBeGreaterThan(1);
+      for (const [width, height] of [[SIDEWAYS[0].height, SIDEWAYS[0].width], [SIDEWAYS[0].width, SIDEWAYS[0].height]]) {
+        await page.setViewportSize({ width, height });
+        await page.waitForTimeout(600);
+        expect([await ends(), await middles()], `${width}x${height}`).toEqual([count, true]);
+      }
+    } finally {
+      await d.close();
+    }
+  });
+
+  it('the stack of a phone held sideways is in sight beside a ritual zone with cards in it', async () => {
+    for (const device of SIDEWAYS) {
+      const d = await openDevice(browser, device, { pausedClock: true });
+      try {
+        await scene(d, 'scene=both&around=ranked');
+        await tap(d.page, '#hand-cards .card[data-def="ignite"]');
+        await tap(d.page, '#target-overlay .btn-target');
+        await d.page.waitForSelector('.stack-entry');
+        expect(await outOfSight(d.page, '.stack-entry'), device.name).toEqual([]);
+      } finally {
+        await d.close();
+      }
+    }
+  });
+
+  it('a slip of the finger on a phone: the second of two quick taps on one spot does nothing, on the hand and on a card that opens a window', async () => {
     for (const device of PHONES) {
       const d = await openDevice(browser, device, { pausedClock: true });
       const { page, context } = d;
@@ -483,12 +676,20 @@ describe('mobile (E12): the screens without a server', () => {
           await page.waitForTimeout(100);
           await advance(context, 400);
         };
-        const hand = (await page.locator('#hand-area').boundingBox())!;
-        await twice(hand.x + 40, hand.y + 24);
-        expect([await isUp(page), await cards(), await page.locator('.overlay').count()], `${device.name}: the tucked hand`).toEqual([true, before, 0]);
+        if (isUpright(device)) {
+          const hand = (await page.locator('#hand-area').boundingBox())!;
+          await twice(hand.x + 40, hand.y + 24);
+          expect([await isUp(page), await cards(), await page.locator('.overlay').count()], `${device.name}: the tucked hand`).toEqual([true, before, 0]);
+        }
         const ignite = (await page.locator('#hand-cards .card[data-def="ignite"]').boundingBox())!;
         await twice(ignite.x + 14, ignite.y + ignite.height / 2);
         expect([await page.locator('#target-overlay').count(), await cards()], `${device.name}: Ignite`).toEqual([1, before]);
+        if (isUpright(device)) continue;
+        // Sideways a landscape is played with the first tap. The second one finds the card that has moved up, and leaves it.
+        await tap(page, '#btn-cancel-target');
+        const landscape = (await page.locator('#hand-cards .card[data-def="landscape"]').boundingBox())!;
+        await twice(landscape.x + 14, landscape.y + landscape.height / 2);
+        expect([await cards(), await page.locator('.overlay').count()], `${device.name}: a landscape`).toEqual([[before[0] - 1, 0], 0]);
         assertNoUnexpectedConsole(d.console);
       } finally {
         await d.close();
@@ -496,8 +697,8 @@ describe('mobile (E12): the screens without a server', () => {
     }
   });
 
-  it("a finger draws a phone's hand up and down again, and plays no card with it", async () => {
-    for (const device of PHONES) {
+  it("a finger draws the hand of an upright phone up and down again, and plays no card with it", async () => {
+    for (const device of UPRIGHT) {
       const d = await openDevice(browser, device, { pausedClock: true });
       const { page, context } = d;
       try {
@@ -525,7 +726,7 @@ describe('mobile (E12): the screens without a server', () => {
   });
 
   it('a ranked match on an upright phone: ten cards in the raised hand under none of its items, and the top card of the stack whole, also with a long name', async () => {
-    for (const device of PHONES.filter(isUpright)) {
+    for (const device of UPRIGHT) {
       const d = await openDevice(browser, device, { pausedClock: true });
       const { page } = d;
       try {

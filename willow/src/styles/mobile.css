@@ -86,6 +86,11 @@
   .card-sheet-overlay { align-items: stretch; justify-content: flex-end; }
   .card-sheet { width: min(360px, 50vw); max-height: none; padding-right: calc(14px + env(safe-area-inset-right)); padding-bottom: calc(24px + env(safe-area-inset-bottom)); border-width: 0 0 0 2px; box-shadow: none; }
 }
+/* As low as a phone's browser leaves it: a smaller picture, so that what can be done with the card is in sight under it. */
+@media (max-height: 360px) {
+  .card-sheet { gap: 8px; padding-top: 8px; }
+  .card-sheet-picture { width: 64px; }
+}
 
 /* ── Touch: the size of a fingertip ─────────────────────────────────────────────────────────── */
 

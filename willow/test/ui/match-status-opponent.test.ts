@@ -74,7 +74,7 @@ describe('while the opponent is away', () => {
     session.setPresence(OFF);
     expect(words(AWAY)).toContain(`${HOSTILE} left the match.`);
     expect(document.querySelector('img')).toBeNull();
-    expect(awayText(null, 0, true)).toBe('Your opponent left the match. You win in 0s unless they come back. Your time for the turn still runs.');
+    expect(awayText(null, 0)).toBe('Your opponent left the match. You win in 0s unless they come back.');
   });
 
   it('is silent without a claim to count down to: this player is offline, or the match is over', async () => {

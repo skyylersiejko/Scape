@@ -128,6 +128,12 @@
   .matchchat-panel .chatlog { flex-basis: 60px; }
   .matchchat-emotes { grid-template-columns: repeat(4, 1fr); }
 }
+/* As low as a phone's browser leaves it, two rows of them have room over the line that mutes the other player. */
+@media (max-height: 360px) {
+  .matchchat-quick { flex-grow: 1.4; }
+  .matchchat-emotes { grid-template-columns: repeat(6, 1fr); }
+  .matchchat .matchchat-emotes button { padding-inline: 2px; }
+}
 
 /* Touch: the size of a fingertip. */
 @media (pointer: coarse) {
