@@ -257,6 +257,7 @@ export const noSignUps = (): CupSignUp => ({
   count: null,
   isIn: null,
   busy: false,
+  unanswered: false,
   subscribe: () => () => {},
   change: async () => null,
   stop: () => {},

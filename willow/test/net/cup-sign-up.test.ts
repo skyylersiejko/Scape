@@ -48,6 +48,8 @@ async function change(signUp: CupSignUp, to: boolean): Promise<unknown> {
 }
 const asked = () => server.asked.map(({ updates }) => Object.keys(updates)).filter((paths) => paths.some((path) => path.startsWith('cup/')));
 const kept = () => [server.value(COUNT), server.value(ENTRY), server.value(STAMP)];
+/** Of the real rules, the one that a change sent twice meets: a row comes only where there is none, and goes only where there is one. */
+const ONE_ROW: FakeServer['rule'] = ({ updates, root }) => !(ENTRY in updates) || (root(ENTRY) === null) !== (updates[ENTRY] === null);
 
 beforeEach(() => {
   vi.useFakeTimers({ now: TODAY - HOUR });
@@ -182,14 +184,38 @@ describe('signing up, and taking it back', () => {
     expect(asked()).toEqual([]);
   });
 
-  it('the connection goes meanwhile: the answer never comes, and the page keeps to what it has sent', async () => {
+  it('the connection goes meanwhile: after 15 s the page says that no answer has come, and nothing else goes out until it has', async () => {
     const page = poster(server, 'me1', 'Fox');
     const signUp = await look(page);
-    page.loseAnswers = 1;
+    server.rule = ONE_ROW;
     vi.spyOn(console, 'warn').mockImplementation(() => {});
-    expect([await change(signUp, true), signUp.busy]).toEqual(['no answer yet', true]);
+    const state = () => [signUp.busy, signUp.unanswered, signUp.isIn];
+    for (const [to, count] of [[true, 1], [false, null]] as const) {
+      page.loseAnswers = 1; // the server has taken it, and nobody hears of it
+      server.asked.length = 0;
+      expect([await change(signUp, to), ...state()]).toEqual(['no answer yet', true, false, to]);
+      await settle(ANSWER_MS);
+      expect([...state(), server.value(COUNT) || null]).toEqual([true, true, to, count]);
+      expect([await change(signUp, !to), asked().length]).toEqual([null, 1]);
+      page.setConnected(true); // the SDK sends it again, and the server has it already
+      await settle();
+      expect([...state(), asked().length, server.value(COUNT) || null]).toEqual([false, false, to, 2, count]);
+    }
+  });
+
+  it('a line that has gone silent without the page knowing it: the change goes out when it is back, and the page has said so', async () => {
+    server.put({ [COUNT]: 4, [ENTRY]: 5 });
+    const page = poster(server, 'me1', 'Fox');
+    const signUp = await look(page);
+    page.setConnected(false);
+    vi.spyOn(page.presence, 'isConnected').mockReturnValue(true);
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    expect(await change(signUp, false)).toBe('no answer yet');
     await settle(ANSWER_MS);
-    expect([signUp.busy, signUp.isIn, server.value(COUNT)]).toEqual([false, true, 1]);
+    expect([signUp.unanswered, signUp.isIn, server.value(COUNT)]).toEqual([true, false, 4]);
+    page.setConnected(true);
+    await settle();
+    expect([signUp.busy, signUp.unanswered, signUp.isIn, server.value(COUNT)]).toEqual([false, false, false, 3]);
   });
 
   it('a refusal: what the page showed at once is taken back, and it says so', async () => {
@@ -205,7 +231,7 @@ describe('signing up, and taking it back', () => {
 
   it('two tabs of one player at the same moment: one is refused, and both say that the player is in', async () => {
     const tabs = [await look(poster(server, 'me1', 'Fox')), await look(poster(server, 'me1', 'Fox'))];
-    server.rule = ({ updates, root }) => !(ENTRY in updates) || (root(ENTRY) === null) !== (updates[ENTRY] === null);
+    server.rule = ONE_ROW;
     for (const [to, count] of [[true, 1], [false, null]] as const) {
       server.asked.length = 0;
       const all = tabs.map((tab) => tab.change(to));

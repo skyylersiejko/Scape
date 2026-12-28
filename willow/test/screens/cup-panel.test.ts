@@ -9,6 +9,7 @@ import { CUP_QUERY_MAX, cupCountPath, cupEntryPath, cupRowsPath, cupStampPath, t
 import { cupOf } from '../../src/net/cup';
 import { cupSignUpOf } from '../../src/net/cupSignUp';
 import { ENDS_SEARCH } from '../../src/net/matchmaking';
+import { ANSWER_MS } from '../../src/net/waiting';
 import { LobbyScreen } from '../../src/screens/LobbyScreen';
 import { CUP_TEXT, cupPanel, cupTile } from '../../src/screens/lobby/CupPanel';
 import { SIGN_UP_TEXT } from '../../src/screens/lobby/CupSignUp';
@@ -346,6 +347,21 @@ describe('signing up', () => {
     expect(signUp('cup')).toEqual(['Nobody has signed up yet', 'Sign up', SIGN_UP_TEXT.why]);
     server.rule = () => true;
     expect(await press()).toEqual(['1 player signed up', "You're in", 'Take it back']);
+  });
+
+  it('no answer: it says so until there is one, and nothing can be pressed', async () => {
+    vi.mocked(console.warn).mockImplementation(() => {});
+    const page = await lobby(poster(server, 'me1', 'Fox'));
+    server.rule = ({ root }) => root(ENTRY) === null; // sent twice, it counts once
+    page.loseAnswers = 1;
+    $('#btn-cup-box-sign-up')!.click();
+    await settle(ANSWER_MS + 1_000);
+    expect(signUp('cup-box').slice(1)).toEqual(["You're in", 'Take it back', 'No answer yet. Keep the game open until the connection is back']);
+    await openTab();
+    expect([signUp('cup').at(-1), $('#btn-cup-take-back')]).toEqual([SIGN_UP_TEXT.unanswered, expect.objectContaining({ disabled: true })]);
+    page.setConnected(true);
+    await settle();
+    expect([signUp('cup'), $('#btn-cup-take-back')]).toEqual([['1 player signed up', "You're in", 'Take it back'], expect.objectContaining({ disabled: false })]);
   });
 
   it('while the cup is on: who has points is in, and there is no way back', async () => {

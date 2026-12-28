@@ -49,7 +49,7 @@ measured; the TLS handshake of a new connection (about 5 KB) is an estimate.
 | The own profile and another player's (20 games each) | 2.2 KB and 2.8 KB, when they are opened; within a minute nothing more |
 | Leaderboard (100 rows) | 3.6 KB |
 | The Saturday Cup's table | 1.1 KB with 13 players, about 4 KB with the 50 it shows at most; 110 bytes for each result that comes in while it is open |
-| How many have signed up for the cup | 0.15 KB for a guest and 0.35 KB for an account when the lobby opens, on a phone each time its Play tab or its Cup tab does; then 83 bytes for each sign-up while the number is on screen (worked out from the length of the messages) |
+| How many have signed up for the cup | 0.15 KB for a guest and 0.35 KB for an account when the lobby opens, on a phone each time its Play tab or its Cup tab does; then 90 bytes for each sign-up while the number is on screen |
 | Friends panel with 20 friends online; a friend's message | 5.7 KB when the lobby opens; about 200 bytes |
 | A message in a match | about 285 bytes to the opponent |
 
@@ -221,16 +221,22 @@ against the real database while it was built (see "Not checked yet").
 **The presence sweep.** The list of who is online shows every player whose row says online. The
 game sets its row offline when the player leaves, but a script can leave a row online for good:
 each makes the number of players online one too many, and enough of them fill everybody's list.
-The sweep sets offline each row that has said online for 12 hours or more. It changes only `on`
-and `at`, never the name or the status, and the game of a player who is really online turns the
-row back on by itself about 2 seconds later (until then the player shows as offline). Run it with
-the prune, from `willow/`:
+The sweep sets offline each row that says online and that nobody has written for 12 hours or more.
+It changes only `on` and `at`, never the name or the status, and the game of a player who is really
+online turns the row back on by itself about 2 seconds later (until then the player shows as
+offline). Run it with the prune, from `willow/`:
 
 ```
 node tools/prune/sweep.mjs            # says how many rows it would set offline; writes nothing
 node tools/prune/sweep.mjs --list     # the same, row by row, with how long each said online
 node tools/prune/sweep.mjs --apply    # sets them offline
 ```
+
+A script that writes its rows again every few hours is never 12 hours old. If the number of players
+online can't be right, add `--hours 1`, or `--hours 0` for every row that says online: whoever is
+really there is back after about 2 seconds. Rows that come back all the same have a script behind
+them that watches; delete those guests in the Firebase console, under Authentication (their way in
+lasts up to an hour longer).
 
 Against the real database, as for the prune:
 
@@ -355,8 +361,9 @@ Every Saturday from noon to 3 PM in Los Angeles every ranked game counts, and th
 the crown for a week. It runs by itself: nobody starts it, ends it or counts points. What it needs
 is a calendar with the next Saturdays, and that one you renew.
 
-Players can sign up for it, and everybody in the lobby sees how many have. That only says who is
-coming: every ranked game in the hours counts, and the first one signs its player up.
+Players can sign up for it, and everybody in the lobby sees how many have, but not who. It only
+says that somebody means to come: every ranked game in the hours counts, and the first one signs its
+player up.
 
 **Every three months, the calendar.** From `willow/`:
 
@@ -394,8 +401,10 @@ points) and the crown (12) ask for is part of the game and its rules, and needs 
    reads. Without `why` the ban counts all the same, but the player reads only until when. A ban
    from the console has no entry in the Log, but it stands in the tab's list of ranked bans, where
    you can lift it.
-2. In the console, delete `cup/<day>/s/<player id>`, their row in the table, and their sign-up,
-   `cup/<day>/in/<player id>`. Then make the number `cup/<day>/n` one smaller.
+2. In the console, delete `cup/<day>/s/<player id>`, their row in the table. Leave their sign-up,
+   `cup/<day>/in/<player id>`, and the number `cup/<day>/n` as they are: each player's game moves
+   both together, and a number typed by hand would stay wrong. With the ban the player can't sign up
+   or bring in a game any more.
 3. If `cup/<day>/top` names them: set its `u`, `n` and `p` to the player id, the name and the points
    of the best row that is left; of several with as many points, the one with the smallest `at`. If
    nobody is left, delete `top`.
@@ -570,7 +579,8 @@ it), switch it off until step 4.
 Some releases change how a game is played or what the database accepts: `PROTOCOL_VERSION` in
 `willow/src/net/contract.ts` goes up. An older game and the new one can't play with each other then,
 and a match that is running can't go on under the new rules. So the switch comes first and the new
-files come last. Not in the hours of a Saturday Cup.
+files come last. Not in the hours of a Saturday Cup, nor in the hour after them, in which its last
+games may still come in.
 
 1. **Before it:** rule on every dispute that waits (the new staff page can't replay a game of the
    older version), and keep a copy of the live rules.

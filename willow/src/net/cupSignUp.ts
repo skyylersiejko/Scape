@@ -12,7 +12,7 @@ import type { Cup } from './config';
 import { CUP_SIGN_UP_GAP_MS, cupCountPath, cupEntryPath, cupSignUpUpdate, cupStampPath, cupTakeBackUpdate } from './contract';
 import { cupOf, type CupsNow } from './cup';
 import { Listeners } from './listeners';
-import { answered } from './waiting';
+import { NoAnswer, answered } from './waiting';
 
 /** Why nothing came of it: no connection, less than a minute since the last sign-up, or the server said no. */
 export type SignUpProblem = 'offline' | 'early' | 'refused';
@@ -24,11 +24,13 @@ export interface CupSignUp {
   readonly count: number | null;
   /** Whether the player has; null while it isn't known, and for a guest. */
   readonly isIn: boolean | null;
-  /** A change of the player's own is on its way. */
+  /** A change of the player's own is on its way: until then there is no other one. */
   readonly busy: boolean;
+  /** The server has not answered it in time. The SDK keeps it, and sends it again once the line is back. */
+  readonly unanswered: boolean;
   /** Calls `listener` on every change. Returns the function that stops it. */
   subscribe(listener: () => void): () => void;
-  /** Signs the player up, or takes it back. Resolves with what went wrong, or null. Never rejects. */
+  /** Signs the player up, or takes it back. Resolves with what went wrong, or null, also when it is `unanswered`. Never rejects. */
   change(isIn: boolean): Promise<SignUpProblem | null>;
   /** For tests; a page keeps it. */
   stop(): void;
@@ -58,7 +60,8 @@ function openSignUp({ client, uid, presence, serverNow }: Context): CupSignUp {
   let cup: Cup | null = null;
   let count: number | null = null;
   let isIn: boolean | null = null;
-  let busy = false;
+  let changing = false;
+  let unanswered = false;
   /** What is read now: the cup, and whether the player's row too. */
   let reading = '';
   const offs: Array<() => void> = [];
@@ -88,15 +91,26 @@ function openSignUp({ client, uid, presence, serverNow }: Context): CupSignUp {
   }
 
   async function send(k: string, to: boolean): Promise<SignUpProblem | null> {
+    let sent: Promise<void> | null = null;
     try {
       if (to) {
         const last: unknown = (await answered(get(ref(client.db, `${cupStampPath(uid)}/at`)))).val();
         if (typeof last === 'number' && serverNow() - last < CUP_SIGN_UP_GAP_MS) return 'early';
       }
-      await answered(update(ref(client.db), to ? cupSignUpUpdate(k, uid, serverTimestamp()) : cupTakeBackUpdate(k, uid)));
+      sent = update(ref(client.db), to ? cupSignUpUpdate(k, uid, serverTimestamp()) : cupTakeBackUpdate(k, uid));
+      await answered(sent);
       return null;
     } catch (error) {
       if (!isPermissionDenied(error)) console.warn('[scape] cup: your sign-up could not be changed:', error);
+      if (sent !== null && error instanceof NoAnswer) {
+        unanswered = true;
+        const over = () => {
+          unanswered = false;
+          listeners.tell();
+        };
+        void sent.then(over, over);
+        return null;
+      }
       // In another tab the player may have done the same a moment ago.
       return isIn === to ? null : presence.isConnected() ? 'refused' : 'offline';
     }
@@ -107,7 +121,8 @@ function openSignUp({ client, uid, presence, serverNow }: Context): CupSignUp {
     get cup() { return cup; },
     get count() { return count; },
     get isIn() { return isIn; },
-    get busy() { return busy; },
+    get busy() { return changing || unanswered; },
+    get unanswered() { return unanswered; },
     subscribe(listener) {
       const off = listeners.add(listener);
       look();
@@ -117,12 +132,12 @@ function openSignUp({ client, uid, presence, serverNow }: Context): CupSignUp {
       };
     },
     async change(to) {
-      if (cup === null || busy) return null;
+      if (cup === null || changing || unanswered) return null;
       if (!presence.isConnected()) return 'offline'; // the SDK would keep it, and send it when nobody expects it any more
-      busy = true;
+      changing = true;
       listeners.tell();
       const [problem] = await Promise.all([send(cup.k, to), new Promise((resolve) => setTimeout(resolve, DOUBLE_CLICK_MS))]);
-      busy = false;
+      changing = false;
       listeners.tell();
       return problem;
     },

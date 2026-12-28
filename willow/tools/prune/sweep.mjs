@@ -10,6 +10,7 @@
 // Options:
 //   --apply              write (without it, nothing is written)
 //   --list               name every row it sets offline, or would, with its age
+//   --hours <n>          rows that nobody has written for so many hours (default 12; 0: every one)
 //   --project <id>       the emulator's project (default demo-scape-fb, the app's emulator mode)
 //   --emulator <host>    the database emulator (default FIREBASE_DATABASE_EMULATOR_HOST or 127.0.0.1:9100)
 //
@@ -24,12 +25,14 @@ import { pathToFileURL } from 'node:url';
 import { parseOptions, run } from './lib/cli.mjs';
 import { HOUR_MS, SWEEP_HOURS, sweep } from './lib/sweep.mjs';
 
-const USAGE = 'usage: node tools/prune/sweep.mjs [--apply] [--list] [--project <demo-…>] [--emulator <127.0.0.1:port>]  '
+const USAGE = 'usage: node tools/prune/sweep.mjs [--apply] [--list] [--hours <n>] [--project <demo-…>] [--emulator <127.0.0.1:port>]  '
   + '(OPERATIONS.md, "Pruning old matches")';
 const AGAIN = 'Run the same command again to go on.';
 
 /** The options of an emulator run, or an error. */
-export const parseArgs = (args, env = {}) => parseOptions(args, env);
+export const parseArgs = (args, env = {}) => parseOptions(args, env, { hours: SWEEP_HOURS }, {
+  '--hours': (o, _value, whole) => { o.hours = whole(0); },
+});
 
 const hours = (ms) => `${Math.floor(ms / HOUR_MS)} hours`;
 const rows = (n) => `${n} row${n === 1 ? '' : 's'}`;
@@ -39,8 +42,9 @@ const says = (n) => (n === 1 ? 'says' : 'say');
 export function describe(s, o) {
   const lines = [];
   const old = s.stale > 0 && s.oldest > 0 ? ` (the oldest ${hours(s.oldest)})` : '';
-  if (o.apply) lines.push(`Set ${s.swept} of ${rows(s.stale)} offline that said online for ${SWEEP_HOURS} hours or more${old}.`);
-  else lines.push(`Would set ${rows(s.stale)} offline that ${says(s.stale)} online for ${SWEEP_HOURS} hours or more${old}.`);
+  const age = o.hours > 0 ? ` for ${o.hours} ${o.hours === 1 ? 'hour' : 'hours'} or more` : '';
+  if (o.apply) lines.push(`Set ${s.swept} of ${rows(s.stale)} offline that said online${age}${old}.`);
+  else lines.push(`Would set ${rows(s.stale)} offline that ${says(s.stale)} online${age}${old}.`);
   lines.push(`Found ${rows(s.online)} that ${says(s.online)} online.`);
   if (s.stoppedBy === 'stopped') lines.push(`Stopped. ${AGAIN}`);
   if (!o.apply && s.stale > 0) lines.push('Nothing was written. Add --apply to set them offline.');
@@ -49,6 +53,7 @@ export function describe(s, o) {
 
 const work = (db, o, shouldStop) => sweep(db, {
   apply: o.apply,
+  hours: o.hours,
   shouldStop,
   report: (e) => {
     if (o.list) console.log(`${e.kind === 'swept' ? 'set offline' : 'would set offline'} ${e.uid}: ${e.age === null ? 'no time' : hours(e.age)}`);

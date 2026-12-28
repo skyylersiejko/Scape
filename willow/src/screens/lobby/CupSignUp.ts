@@ -21,6 +21,7 @@ export const SIGN_UP_TEXT = {
   why: "You don't have to: every ranked game in the cup's hours counts.",
   isIn: "You're in",
   takeBack: 'Take it back',
+  unanswered: 'No answer yet. Keep the game open until the connection is back',
   problem: {
     offline: 'No connection. Try again when it is back',
     early: 'You can sign up again in a minute',
@@ -82,7 +83,7 @@ export function cupSignUp(ctx: LobbyPanelContext, id: string): MountedItem {
     back.hidden = signUp.isIn !== true || hasPoints;
     back.disabled = signUp.busy;
     gate.show(signUp.isIn === true ? null : missing);
-    line(note, problem !== null ? SIGN_UP_TEXT.problem[problem] : join.hidden ? '' : SIGN_UP_TEXT.why);
+    line(note, signUp.unanswered ? SIGN_UP_TEXT.unanswered : problem !== null ? SIGN_UP_TEXT.problem[problem] : join.hidden ? '' : SIGN_UP_TEXT.why);
   }
 
   function update(): void {

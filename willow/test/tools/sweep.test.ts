@@ -73,6 +73,16 @@ describe('the run, on a fake database', () => {
     expect(seen).toEqual([{ kind: 'would', uid: 'ghostEdge', age: MAX }, { kind: 'would', uid: 'ghostOld', age: 3 * 24 * HOUR_MS }]);
   });
 
+  it('with other hours, those of that age: against a script that writes its rows again now and then', async () => {
+    const swept = async (hours: number) => {
+      const { db, written } = fake(world);
+      await sweep(db, { now: NOW, apply: true, hours });
+      return written.flatMap((u) => Object.keys(u)).filter((path) => path.endsWith('/on'));
+    };
+    expect(await swept(13)).toEqual(['presence/ghostOld/on']);
+    for (const hours of [1, 0]) expect(await swept(hours)).toEqual(['presence/fresh/on', 'presence/ghostEdge/on', 'presence/ghostOld/on']);
+  });
+
   it('with apply, writes the old ones offline in updates of at most 100 rows, and stops between two', async () => {
     const many: Record<string, unknown> = {};
     for (let i = 0; i < 250; i += 1) many[`ghost${String(i).padStart(3, '0')}`] = row(true, NOW - 2 * MAX);
@@ -96,31 +106,37 @@ describe('the run, on a fake database', () => {
 
 describe('the command', () => {
   it('without options it is a dry run on the emulator of the app\'s emulator mode', () => {
-    expect(parseArgs([], {})).toEqual({ apply: false, list: false, project: 'demo-scape-fb', emulator: '127.0.0.1:9100' });
+    expect(parseArgs([], {})).toEqual({ apply: false, list: false, project: 'demo-scape-fb', emulator: '127.0.0.1:9100', hours: 12 });
     expect(parseArgs([], { FIREBASE_DATABASE_EMULATOR_HOST: '127.0.0.1:9101' }).emulator).toBe('127.0.0.1:9101');
-    expect(parseArgs(['--apply', '--list', '--project', 'demo-scape-x', '--emulator', 'localhost:9200'], {}))
-      .toEqual({ apply: true, list: true, project: 'demo-scape-x', emulator: 'localhost:9200' });
+    expect(parseArgs(['--apply', '--list', '--hours', '0', '--project', 'demo-scape-x', '--emulator', 'localhost:9200'], {}))
+      .toEqual({ apply: true, list: true, hours: 0, project: 'demo-scape-x', emulator: 'localhost:9200' });
     expect(() => parseArgs(['--project'], {})).toThrow(/needs a value/);
-    expect(() => parseArgs(['--hours', '1'], {})).toThrow(/unknown option --hours/);
+    for (const hours of ['-1', '1.5', 'all']) expect(() => parseArgs(['--hours', hours], {}), hours).toThrow(/--hours needs a whole number of at least 0/);
+    expect(() => parseArgs(['--days', '1'], {})).toThrow(/unknown option --days/);
     expect(() => parseArgs(['apply'], {})).toThrow(/unknown option apply/);
   });
 
   it('says what it would do, what it did, and how to go on', () => {
     const s = { online: 40, stale: 3, oldest: 50 * HOUR_MS, swept: 0, stoppedBy: null };
-    expect(summarize(s, { apply: false }).split('\n')).toEqual([
+    const hours = SWEEP_HOURS;
+    expect(summarize(s, { apply: false, hours }).split('\n')).toEqual([
       'Would set 3 rows offline that say online for 12 hours or more (the oldest 50 hours).',
       'Found 40 rows that say online.',
       'Nothing was written. Add --apply to set them offline.',
     ]);
-    expect(summarize({ ...s, stale: 1, swept: 1 }, { apply: true }).split('\n')).toEqual([
+    expect(summarize({ ...s, stale: 1, swept: 1 }, { apply: true, hours }).split('\n')).toEqual([
       'Set 1 of 1 row offline that said online for 12 hours or more (the oldest 50 hours).',
       'Found 40 rows that say online.',
     ]);
-    expect(summarize({ online: 1, stale: 0, oldest: 0, swept: 0, stoppedBy: null }, { apply: false }).split('\n')).toEqual([
+    expect(summarize({ online: 1, stale: 0, oldest: 0, swept: 0, stoppedBy: null }, { apply: false, hours }).split('\n')).toEqual([
       'Would set 0 rows offline that say online for 12 hours or more.',
       'Found 1 row that says online.',
     ]);
-    expect(summarize({ ...s, swept: 100, stale: 250, stoppedBy: 'stopped' }, { apply: true }).split('\n').at(-1))
+    expect([1, 0].map((other) => summarize({ ...s, swept: 3 }, { apply: true, hours: other }).split('\n')[0])).toEqual([
+      'Set 3 of 3 rows offline that said online for 1 hour or more (the oldest 50 hours).',
+      'Set 3 of 3 rows offline that said online (the oldest 50 hours).',
+    ]);
+    expect(summarize({ ...s, swept: 100, stale: 250, stoppedBy: 'stopped' }, { apply: true, hours }).split('\n').at(-1))
       .toBe('Stopped. Run the same command again to go on.');
   });
 });
