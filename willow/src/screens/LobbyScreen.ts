@@ -66,6 +66,7 @@ import { iconEl, type IconName } from '../ui/icons';
 import { askFirst, mountFriendButton } from '../ui/friend-actions';
 import { picture, pictureOf, portrait } from '../ui/portrait';
 import { TabBar } from '../ui/TabBar';
+import { updateOffer } from '../ui/UpdateOffer';
 import { playCard } from './lobby/boxes';
 import { LOW_QUERY, NARROW_QUERY, SIDEWAYS_QUERY, WIDE_QUERY, onScreen, type LobbyLayout, type LobbyTabOrPeople } from './lobby/layout';
 import { LobbyBanner, type LobbyBannerOptions, type NewsSource, type SignUps } from './lobby/LobbyBanner';
@@ -202,6 +203,8 @@ export class LobbyScreen implements AppScreen {
   /** "You: 12 games, 5 wins", from this device's record. */
   private readonly willowRecordEl = el('span', { class: 'lobby-willow-record', attrs: { id: 'lobby-willow-record' } });
   private readonly columnsEl = el('div', { class: 'lobby-columns' });
+  /** The installed app has a new version of itself. */
+  private readonly offer = updateOffer();
   private readonly banner: LobbyBanner;
   private readonly signUps: SignUps | null;
   private readonly panels: LobbyPanels;
@@ -336,6 +339,7 @@ export class LobbyScreen implements AppScreen {
         }, iconEl('ranks'), el('span', { class: 'lobby-bar-word' }, 'Leaderboard')),
         this.numberEl,
         el('h1', { class: 'lobby-unseen', attrs: { id: 'lobby-title' } }, 'Online Lobby'),
+        this.offer.el,
         el('div', { class: 'lobby-bar-end' },
           this.panels.mount('bar'),
           el('button', {
@@ -365,6 +369,7 @@ export class LobbyScreen implements AppScreen {
     showRecord();
     this.cleanups.push(record.subscribe(showRecord));
     if (options.account) this.cleanups.push(options.account.subscribe(({ username, picture: chosen }) => this.showMe(username ?? ctx.presence.name, chosen)));
+    this.cleanups.push(() => this.offer.dispose());
     this.render();
     this.cleanups.push(mm.subscribe((state) => this.onState(state)));
     if (options.watchActiveMatch) {
@@ -673,7 +678,9 @@ export class LobbyScreen implements AppScreen {
     this.updateElapsed();
 
     const ranked = 'mode' in this.state && this.state.mode === 'ranked';
-    this.playButton.disabled = view !== 'idle' && view !== 'error';
+    const free = view === 'idle' || view === 'error';
+    this.playButton.disabled = !free;
+    this.offer.el.classList.toggle('lobby-off', !free); // no restart out of a search or a match
     this.playButton.textContent = view === 'joining' && !ranked ? 'Joining…' : view === 'searching' && !ranked ? 'Searching…' : 'Play Online';
     this.willowButton.disabled = view === 'joining' || view === 'paired' || this.cancelling;
     this.banner.update();

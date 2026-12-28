@@ -1,0 +1,14 @@
+/* The installed app's offer to restart with a new version (ui/UpdateOffer.ts): a small box in the start screen's
+   free corner, and in the lobby a part of its bar. It never moves or covers anything else, down to the app's
+   smallest window (960 x 600, electron/main.cjs). */
+.update-offer { display: flex; align-items: center; gap: 8px 12px; font-size: 14px; line-height: 1.4; color: var(--soft); }
+.update-offer[hidden] { display: none; }
+.update-offer strong { font-weight: normal; color: var(--gold); }
+.update-offer-buttons { display: flex; flex: none; gap: 8px; }
+.update-offer button { white-space: nowrap; }
+
+.start-screen > .update-offer { position: absolute; left: 12px; top: 12px; flex-direction: column; align-items: flex-start; width: 276px; padding: 10px 12px; background: #19122ad9; border: 2px solid #000; box-shadow: inset 0 0 0 2px #3b2f57b3; }
+/* The bar has room for the short sentence in a wide window, and for the buttons in every one. */
+.lobby-navbar > .update-offer { flex: none; }
+.lobby-navbar > .update-offer span { display: none; }
+@media (max-width: 1179.98px) { .lobby-navbar > .update-offer p { display: none; } }

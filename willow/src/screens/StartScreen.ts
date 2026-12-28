@@ -3,7 +3,8 @@
 //
 // Before all of that, when there is one: the online match this browser has left and not seen the
 // result of (#match-waiting). The page and the desktop app open here after a restart, while that
-// match goes on.
+// match goes on. Without one, the installed app may offer to restart with a new version of itself here
+// (ui/UpdateOffer.ts).
 //
 // The same page lies still under Play Online's window (#/signin, N20.11): underWindow().
 
@@ -18,6 +19,7 @@ import '../styles/match-waiting.css';
 import { clockText } from '../ui/clockText';
 import { el } from '../ui/dom';
 import { landscape } from '../ui/landscape';
+import { updateOffer } from '../ui/UpdateOffer';
 
 const LOGO_URL = `${import.meta.env.BASE_URL}cards/Scape_logo.png`;
 
@@ -71,6 +73,7 @@ export class StartScreen {
   private waiting: MatchId | null = null;
   /** The line in #start-willow. */
   private willow: string | null = null;
+  private readonly offer = updateOffer();
 
   constructor(private readonly actions: StartScreenActions) {
     this.root = this.build();
@@ -84,6 +87,7 @@ export class StartScreen {
   destroy(): void {
     // Every other listener is on this screen's own elements and goes with them.
     window.removeEventListener('storage', this.onStorage);
+    this.offer.dispose();
   }
 
   /** Another tab has started that match, or seen its result, or played Willow. */
@@ -104,6 +108,7 @@ export class StartScreen {
     this.willow = willowNow();
     if (this.willow !== null) root.append(el('p', { class: 'start-willow', attrs: { id: 'start-willow' } }, this.willow));
     this.waiting = this.waitingNow();
+    if (this.waiting === null) root.append(this.offer.el); // a match that goes on comes first
     // The note takes the top of the page, and the screen the rest of it.
     return this.waiting === null ? root : el('div', { class: 'match-waiting-page' }, buildWaitingNote(this.waiting), root);
   }
@@ -129,6 +134,7 @@ interface Mountable {
 export function underWindow(over: Mountable): Mountable {
   const home = new StartScreen({ onStart: () => {}, onPlayOnline: () => {} });
   const picture = home.getElement();
+  picture.querySelector('.update-offer')?.remove();
   home.destroy();
   for (const node of picture.querySelectorAll('[id]')) node.removeAttribute('id');
   const root = el('div', { class: 'signin-route' },
