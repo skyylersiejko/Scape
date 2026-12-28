@@ -17,6 +17,18 @@ function WaitFor([string]$what, [int]$seconds, [scriptblock]$ask) {
   throw "waited $seconds s for: $what"
 }
 
+# The feed (feed.mjs). A program that a step has started may end with that step, so each step starts it when it doesn't
+# answer.
+function FeedAnswers {
+  try { (Invoke-WebRequest 'http://127.0.0.1:48261/latest.yml' -TimeoutSec 5).StatusCode -eq 200 } catch { $false }
+}
+function StartFeed {
+  if (FeedAnswers) { return 'the feed is there' }
+  Start-Process node -ArgumentList "$PSScriptRoot\feed.mjs", 'feed', 'out\feed.txt' -WindowStyle Hidden
+  WaitFor 'the feed' 30 { FeedAnswers } | Out-Null
+  'the feed is started'
+}
+
 # Where the shortcut leads, and which version is there: '' while the installer replaces it.
 function Exe { (New-Object -ComObject WScript.Shell).CreateShortcut($Link).TargetPath }
 function Version {
@@ -101,3 +113,5 @@ function CancelInstaller([int]$seconds) {
 
 function UpdatesLog { Get-Content (Join-Path $Profile_ 'updates.log') -ErrorAction SilentlyContinue }
 function KeepUpdatesLog { UpdatesLog | Out-File out\updates.txt -Append }
+
+StartFeed

@@ -99,9 +99,7 @@ jobs:
           New-Item -ItemType Directory -Force out, feed | Out-Null
           Get-ComputerInfo -Property WindowsProductName, WindowsVersion, OsBuildNumber, OsArchitecture | Format-List | Tee-Object out\machine.txt
           Copy-Item builds\latest.yml, builds\Scape-Setup-0.0.2-win.exe, builds\*.blockmap feed
-          Start-Process node -ArgumentList '.github\windows-check\feed.mjs', 'feed' -RedirectStandardOutput out\feed.txt -RedirectStandardError out\feed-errors.txt -WindowStyle Hidden
-          Start-Sleep -Seconds 3
-          (Invoke-WebRequest http://127.0.0.1:48261/latest.yml).StatusCode
+          . .github\windows-check\update.ps1
 
       - name: Installed with a double-click and left alone, it brings itself up to date
         run: |
@@ -220,7 +218,7 @@ jobs:
         run: |
           . .github\windows-check\update.ps1
           KeepUpdatesLog
-          Get-Content out\updates.txt, out\feed.txt, out\feed-errors.txt
+          Get-Content out\updates.txt, out\feed.txt
           Get-WinEvent -FilterHashtable @{ LogName = 'Application'; StartTime = (Get-Date).AddHours(-1) } -ErrorAction SilentlyContinue |
             Where-Object { $_.Level -le 3 -or $_.Message -match 'Scape' } |
             Format-List TimeCreated, ProviderName, Id, LevelDisplayName, Message | Out-File out\application-events.txt
