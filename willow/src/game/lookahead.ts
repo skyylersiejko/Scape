@@ -9,7 +9,7 @@
 // "Clearly" is what makes her stronger: with few deals chance picks the move, and she plays worse than without looking
 // ahead. So a switch needs SETTINGS.gain on average, and as much as SETTINGS.sure standard errors.
 //
-// A generator that stops after every play-on, so that it can run in a worker or on the page in slices, and be cut short:
+// A generator that stops after every look and every play-on, so that it can run in a worker or on the page in slices, and be cut short:
 // it yields the best move that has been proved so far. The same position gives the same move.
 import type { CardInstance, GameState, PlayerGameState } from '../types';
 import type { GameAction, Uid } from './actions/types';
@@ -129,9 +129,14 @@ export function* lookAhead(state: GameState, uid: Uid, own: Moves, settings: Set
   const dealt = Array.from({ length: deals }, (_, i) => redeal(base, uid, `${name}#${i}`));
   const same = JSON.stringify(own);
   const worth = (at: GameState | null): number => (at ? Math.max(-MOST, Math.min(MOST, positionValue(at, uid))) : -MOST);
-  const others = options(dealt[0], uid).filter(moves => JSON.stringify(moves) !== same)
-    .map(moves => ({ moves, first: worth(after(dealt[0], uid, moves)) }))
-    .sort((a, b) => b.first - a.first).slice(0, many);
+  yield own;
+  const looked: Array<{ moves: Moves; first: number }> = [];
+  for (const moves of options(dealt[0], uid)) {
+    if (JSON.stringify(moves) === same) continue;
+    looked.push({ moves, first: worth(after(dealt[0], uid, moves)) });
+    yield own;
+  }
+  const others = looked.sort((a, b) => b.first - a.first).slice(0, many);
 
   const on = (moves: Moves, deal: GameState): number => {
     const at = after(deal, uid, moves);

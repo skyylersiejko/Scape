@@ -4,11 +4,11 @@ import { createInitialGameState } from '../../src/game/engine';
 import { willowsMoves } from '../../src/game/ai';
 import { getPending } from '../../src/game/pending';
 import { applyAction } from '../../src/game/reducer';
-import { SETTINGS, lookAheadNow, type Settings } from '../../src/game/lookahead';
+import { SETTINGS, lookAhead, type Settings } from '../../src/game/lookahead';
 import type { GameState } from '../../src/types';
 import { OPPONENTS, type Policy } from './opponents';
 
-export interface Part { foe: string; from: number; games: number; seconds: number; level: 'strong' | 'normal'; settings?: Partial<Settings> }
+export interface Part { foe: string; from: number; games: number; seconds: number; level: 'strong' | 'normal'; settings?: Partial<Settings>; /** The longest she may think about one move, in milliseconds. */ limit?: number }
 export interface Result { games: number; won: number; stuck: number; refused: number; turns: number; switched: number; asked: number; ms: number[] }
 
 const WILLOW = 'wilWWWWWWWWWWWWWWWWWWWWWWWWW';
@@ -40,14 +40,17 @@ function deal(n: number): { state: GameState; first: string } {
   return { state, first: p1 };
 }
 
-function play({ foe, from, games, seconds, level, settings }: Part): Result {
+function play({ foe, from, games, seconds, level, settings, limit = Infinity }: Part): Result {
   const all: Settings = { ...SETTINGS, ...settings };
   const out: Result = { games: 0, won: 0, stuck: 0, refused: 0, turns: 0, switched: 0, asked: 0, ms: [] };
   const willow: Policy = (state, uid) => {
     const own = willowsMoves(state, uid);
     if (level === 'normal') return own;
     const start = performance.now();
-    const moves = lookAheadNow(state, uid, own, all);
+    const run = lookAhead(state, uid, own, all);
+    let step = run.next();
+    while (!step.done && performance.now() - start < limit) step = run.next();
+    const moves = step.value;
     const ms = performance.now() - start;
     if (ms > 1) out.ms.push(Math.round(ms));
     out.asked += 1;
