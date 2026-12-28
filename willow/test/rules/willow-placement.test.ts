@@ -6,6 +6,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
   achievementPath,
   activePath,
+  cupEntryPath,
   cupRowPath,
   cupScoreUpdate,
   cupTopPath,
@@ -171,7 +172,7 @@ describe.skipIf(!DB_EMU)('placement games against Willow', () => {
       [metaPath(mid)]: { at: now - 60_000 },
       [historyRowPath(p.uid, mid)]: { o: 'x', n: 'x', w: false, d: 0, r: 1200, why: 'game', at: 1 },
     });
-    const score = async () => cupScoreUpdate({ k, uid: p.uid, name: p.n, row: await s.get(cupRowPath(k, p.uid)), top: await s.get(cupTopPath(k)), rating: await s.get(ratingPath(p.uid)), points: CONFIG.cup }, TS);
+    const score = async () => cupScoreUpdate({ k, uid: p.uid, name: p.n, row: await s.get(cupRowPath(k, p.uid)), top: await s.get(cupTopPath(k)), signedUp: (await s.get(cupEntryPath(k, p.uid))) !== null, rating: await s.get(ratingPath(p.uid)), points: CONFIG.cup }, TS);
     expect(await send(p.db, await score())).toBe('accepted');
     // Then a placement game against Willow: one game more, and nothing to hand in.
     await ticketed(p);
