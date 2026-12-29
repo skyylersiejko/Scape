@@ -17,7 +17,7 @@ test/e2e/
   seam/online.e2e.test.ts   online mode on a loopback pair of controllers (no Firebase)
   lobby/                    visual check of the lobby in eight window sizes, with its banner, tabs and columns, and of the match-found banner (fake Matchmaker)
   fb/fb.e2e.ts              Firebase client and app shell checks (a Node script, not a vitest suite)
-  mp/                       online, two browsers: natural-end, cheat, abandon, afk, stale-lock
+  mp/                       online, two browsers: natural-end, cheat, stack, abandon, afk, stale-lock
   mp/harness.ts             their shared plumbing; duel.ts plays both sides, replay.ts rebuilds a match
   integrate/                online, two browsers: lobby to match through the app, with the card back that one of them made
   accounts/                 accounts in real browsers, with a second tab
@@ -46,7 +46,7 @@ Run from `willow/`. On the shared Mac, put `nice -n 19` in front of each.
 | --- | --- |
 | `npm run test:e2e:sp` | Play vs Willow end to end in headless Chrome (about 30 s): at the level Normal, compared with the golden, and once against the strong Willow, who thinks in real time and has no golden |
 | `npm run test:e2e` | Every e2e suite that needs no emulators (the online ones skip themselves): Willow, the board, the phones and tablets, the lobby and the seam pages, the harness's own two-player test. No script runs the last three alone, so run this one before a merge |
-| `npm run test:e2e:mp` | Online, two browsers: the natural-end and cheat suites on production limits (needs the emulators; see [Online (two browsers)](#online-two-browsers)) |
+| `npm run test:e2e:mp` | Online, two browsers: the natural-end and cheat suites on production limits, and `stack`: a Cancel cast with one click, and a Grow that brings its Ancient before the card under it resolves, in either player's turn (needs the emulators; see [Online (two browsers)](#online-two-browsers)) |
 | `npm run test:e2e:mp:short` | Online, two browsers: the abandon, AFK and stale-lock suites on a `VITE_FB_LIMITS=e2e` build (needs the emulators) |
 | `npm run test:e2e:integrate` | Online, two browsers: lobby, matchmaking and the match route through the app, a card back that the other player sees (needs the emulators) |
 | `npm run test:e2e:accounts` | Accounts: making one, signing out and in, a second tab, a forgotten password (needs the emulators) |
@@ -118,7 +118,7 @@ own script:
 
 | Command | Suites | Project: variable (default) | Limits (app and rules) | Port |
 | --- | --- | --- | --- | --- |
-| `npm run test:e2e:mp` | `mp/natural-end`, `mp/cheat` | `E2E_MP_PROJECT` (`demo-scape-e2e`) | production (`database.rules.json`) | 5330 |
+| `npm run test:e2e:mp` | `mp/natural-end`, `mp/cheat`, `mp/stack` | `E2E_MP_PROJECT` (`demo-scape-e2e`) | production (`database.rules.json`) | 5330 |
 | `npm run test:e2e:mp:short` | `mp/abandon`, `mp/afk`, `mp/stale-lock` | `E2E_MP_SHORT_PROJECT` (`demo-scape-e2e-short`) | `VITE_FB_LIMITS=e2e`: `E2E_LIMITS`, rules built from them | 5333 |
 | `npm run test:e2e:integrate` | `integrate/` | `E2E_INTEGRATE_PROJECT` (`demo-scape-integrate`) | production (`VITE_FB_LIMITS` set empty) | 5342 |
 | `npm run test:e2e:accounts` | `accounts/` | `E2E_ACCOUNTS_PROJECT` (`demo-scape-accounts-e2e`) | production (`VITE_FB_LIMITS` set empty) | 5600 |

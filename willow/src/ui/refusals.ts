@@ -6,7 +6,7 @@ import { castError, mainActionError } from '../game/actions/plays';
 import type { Uid } from '../game/actions/types';
 import { CARD_DEFS } from '../game/constants';
 import { getPlayerState } from '../game/engine';
-import { finalBlowStriker } from '../game/pending';
+import { finalBlowStriker, owedChoice } from '../game/pending';
 import { isBeing, landscapesOf, powerOf, priceOf } from '../game/rules';
 
 /** The reasons a player can meet, as the code gives them, and what the screen says. */
@@ -47,6 +47,7 @@ export const SENTENCES: Readonly<Record<string, string>> = {
   'not in the replenish phase': 'Nobody casts anything while the cards stand up again.',
   'a discard is still pending': 'First choose the card to discard.',
   'the other player chooses a card of your hand first': 'First the other player chooses a card of your hand.',
+  'choose a new Ancient first': 'First choose your new Ancient.',
 
   'those beings cannot cultivate that yard being': 'The beings you give up need exactly the power of the one in your yard.',
   'that spell cannot be studied with those sacrifices': 'Give up exactly what the spell costs: a being counts its power, a landscape 1.',
@@ -69,6 +70,7 @@ export const SENTENCES: Readonly<Record<string, string>> = {
 /** `reason`, as the reducer or the online match gave it. `opponent`: what the other player is called. */
 export function refusalText(reason: string, opponent: string): string {
   if (reason === 'you do not hold priority') return notYet(opponent);
+  if (reason === 'the other player chooses a new Ancient first') return `Not yet: ${opponent} chooses a new Ancient.`;
   // The match has just ended without a winner (raiseDispute() in match/online/session.ts); its window says so in a moment. What follows is for the log.
   if (reason.startsWith('no contest')) return 'The two devices do not agree on what happened in the game.';
   const known = Object.hasOwn(SENTENCES, reason) ? SENTENCES[reason] : undefined;
@@ -83,6 +85,13 @@ const landscapes = (n: number): string => `${n} landscape${n === 1 ? '' : 's'}`;
 const waitsForOwnTurn = (state: GameState, uid: Uid, card: CardInstance): boolean =>
   state.currentTurn !== uid && CARD_DEFS[card.defId].type !== 'spell';
 
+/** While a player chooses a new Ancient the game waits for that alone (the other choices that are owed cover the board with a window of their own). */
+function newAncientFirst(state: GameState, uid: Uid, opponent: string): string | null {
+  const owed = owedChoice(state);
+  if (owed?.kind !== 'newAncient') return null;
+  return refusalText(owed.uid === uid ? 'choose a new Ancient first' : 'the other player chooses a new Ancient first', opponent);
+}
+
 /**
  * Why `card`, in `uid`'s hand, can't be played now: the engine's conditions (playCard) in words, the
  * first that fails. Null when they all hold. What a card is aimed at is not looked at.
@@ -91,6 +100,8 @@ export function whyNotPlay(state: GameState, uid: Uid, card: CardInstance, oppon
   const def = CARD_DEFS[card.defId];
   if (!def) return null;
   if (waitsForOwnTurn(state, uid, card)) return `On ${opponent}'s turn you can only cast spells.`;
+  const choosing = newAncientFirst(state, uid, opponent);
+  if (choosing) return choosing;
   const notNow = castError(state, uid);
   if (notNow) return refusalText(notNow, opponent);
   if (finalBlowStriker(state) !== null && def.spellType !== 'ignite' && def.spellType !== 'spike') return FINAL_BLOW_CARDS;
@@ -112,6 +123,8 @@ export function whyNotFromYard(state: GameState, uid: Uid, card: CardInstance, o
   const def = CARD_DEFS[card.defId];
   const no = `${def?.name ?? 'That card'} can't be used now.`;
   if (!def) return no;
+  const choosing = newAncientFirst(state, uid, opponent);
+  if (choosing) return choosing;
   const notNow = castError(state, uid);
   if (notNow) return refusalText(waitsForOwnTurn(state, uid, card) ? 'only on your own turn' : notNow, opponent);
   if (finalBlowStriker(state) !== null) return FINAL_BLOW_CARDS;

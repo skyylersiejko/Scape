@@ -5,12 +5,13 @@ import type { GameAction } from '../../src/game/actions/types';
 import type { GameState } from '../../src/types';
 import { getPlayerState } from '../../src/game/engine';
 import { getPending } from '../../src/game/pending';
+import { chooseNew } from '../lib/stack';
 import { MODES, P1, P2, card, game, lands, ok, viaReducer, type Setup, type Side } from '../families/fixtures';
 
 const PASS: GameAction = { t: 'passPriority' };
 const step = (s: GameState) => (s.phase === 'combat' ? s.combatStep : s.phase);
 
-/** Everything a player may do in the other one's turn besides a card on the stack, and what they need for it. */
+/** Everything a player may do in the other one's turn besides a card on the stack, and what they need for it. The new Ancient for a Cancel is chosen at once. */
 const ACTS: ReadonlyArray<[what: string, side: Side, action: GameAction]> = [
   ['a landscape given up', { battlefield: [card('c1', 'landscape'), card('c2', 'landscape')] }, { t: 'sacrificeLandscape', cardId: 'c1' }],
   ['a card put into the ritual zone', { battlefield: [card('c1', 'insect'), card('c2', 'insect')] }, { t: 'ritualAdd', cardId: 'c1' }],
@@ -18,7 +19,6 @@ const ACTS: ReadonlyArray<[what: string, side: Side, action: GameAction]> = [
   ['two of one name given up for a card', { ritualZone: [card('c1', 'insect'), card('c2', 'insect')], deck: [card('c3', 'grow')] }, { t: 'ritualDraw' }],
   ['three cards discarded for one', { hand: ['c1', 'c2', 'c3'].map(id => card(id, 'pondus')), deck: [card('c4', 'grow')] }, { t: 'discardThree', cardIds: ['c1', 'c2', 'c3'] }],
   ['an Ancient', {}, { t: 'useAncient' }],
-  ['a new Ancient chosen', { ancient: null, needsNewAncient: true }, { t: 'reselectAncient', defId: 'misty_isle' }],
   ['a Cancel exiled for a new Ancient', { hand: [card('c1', 'cancel')] }, { t: 'exileCancel', cardId: 'c1' }],
   ['Last Breath', { yard: Array.from({ length: 10 }, (_, i) => card(`c${i + 1}`, 'insect')) }, { t: 'lastBreath' }],
 ];
@@ -29,12 +29,13 @@ describe.each(MODES)('a round of passes, %s', (_mode, ctx) => {
     expect(s.priorityPlayer).toBe(who);
     return ok(viaReducer(s, who, PASS, ctx));
   };
+  const act = (s: GameState, action: GameAction): GameState => chooseNew(ok(viaReducer(s, P2, action, ctx)), ctx).state;
   const ONE_LANDSCAPE: Side = { battlefield: lands(P1, 1) };
 
   it.each(ACTS)('%s, after the other player has passed: they pass again before the step ends', (_what, side, action) => {
     const start = game({ p1: ONE_LANDSCAPE, p2: { hadLandscape: false, ...side } });
     const passed = pass(start, P1);
-    const acted = ok(viaReducer(passed, P2, action, ctx));
+    const acted = act(passed, action);
     expect([acted.priorityPlayer, step(acted)]).toEqual([P2, 'play1']);
     const back = pass(acted, P2);
     expect([back.priorityPlayer, step(back)]).toEqual([P1, 'play1']);
@@ -45,8 +46,7 @@ describe.each(MODES)('a round of passes, %s', (_mode, ctx) => {
   it.each(ACTS)('%s, over a card on the stack that the other player has passed: it does not resolve before they pass again', (_what, side, action) => {
     const setup: Setup = { p1: { ...ONE_LANDSCAPE, hand: [card('c90', 'ignite')] }, p2: { hadLandscape: false, ...side } };
     const cast = ok(viaReducer(game(setup), P1, { t: 'playCard', cardId: 'c90', target: 'opponent' }, ctx));
-    const acted = ok(viaReducer(pass(cast, P1), P2, action, ctx));
-    const back = pass(acted, P2);
+    const back = pass(act(pass(cast, P1), action), P2);
     expect([back.stack.length, back.priorityPlayer]).toEqual([1, P1]);
     expect(pass(back, P1).stack).toEqual([]);
   });
@@ -67,6 +67,29 @@ describe.each(MODES)('a round of passes, %s', (_mode, ctx) => {
     expect([step(back), back.priorityPlayer, getPending(back)?.kind]).toEqual(['end', P1, 'respond']);
     const over = ok(viaReducer(back, P1, { t: 'endTurn' }, ctx));
     expect([over.currentTurn, over.turnNumber]).toEqual([P2, start.turnNumber + 1]);
+  });
+});
+
+describe.each(MODES)('a new Ancient over cards that are left on the stack, %s', (_mode, ctx) => {
+  it.each([[P1, P1], [P1, P2], [P2, P1], [P2, P2]])("in %s's turn, the Grow is %s's: its choice is no pass and no move of the round, and the turn player has priority first after it", (turn, grower) => {
+    const s = game({
+      turn,
+      p1: { willPower: 40, hand: [card('c1', 'ignite'), card('c2', 'grow')], battlefield: lands(P1, 2), deck: [card('c3', 'landscape')] },
+      p2: { willPower: 40, hand: [card('c4', 'ignite'), card('c5', 'grow')], battlefield: lands(P2, 2), deck: [card('c6', 'landscape')] },
+    });
+    const move = (at: GameState, who: string, action: GameAction) => ok(viaReducer(at, who, action, ctx));
+    let at = move(s, turn, { t: 'playCard', cardId: turn === P1 ? 'c1' : 'c4', target: 'opponent' });
+    if (grower !== turn) at = move(at, turn, PASS);
+    at = move(at, grower, { t: 'playCard', cardId: grower === P1 ? 'c2' : 'c5' });
+    at = move(move(at, grower, PASS), grower === P1 ? P2 : P1, PASS);
+    expect([at.stack.length, at.priorityPlayer, at.passedBy, getPending(at)]).toEqual([1, turn, undefined, { kind: 'newAncient', actors: [grower] }]);
+    at = move(at, grower, { t: 'reselectAncient', defId: 'nest_of_swarm' });
+    expect([at.stack.length, at.priorityPlayer, at.passedBy, getPending(at)]).toEqual([1, turn, undefined, { kind: 'stack', actors: [turn] }]);
+    // The next card resolves once both have passed after the choice.
+    const other = turn === P1 ? P2 : P1;
+    at = move(at, turn, PASS);
+    expect([at.stack.length, at.priorityPlayer]).toEqual([1, other]);
+    expect(move(at, other, PASS).stack).toEqual([]);
   });
 });
 

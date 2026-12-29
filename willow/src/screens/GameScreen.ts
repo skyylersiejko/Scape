@@ -3,8 +3,8 @@ import { CARD_DEFS, ANCIENTS } from '../game/constants';
 import { getPlayerState, getOpponentState, isCardValidForRitualZone } from '../game/engine';
 import type { ActionType, GameAction } from '../game/actions/types';
 import { finalBlowPlan } from '../game/finalBlow';
-import { attempt, canDo, legalActionsForCard, legalOf, projectWindow, whyIllegal, yardCasts, type LegalCtx } from '../game/legal';
-import { finalBlowStriker, isStarted, opponentOf } from '../game/pending';
+import { attempt, canDo, legalActionsForCard, legalOf, pastTheChoice, projectWindow, whyIllegal, yardCasts, type LegalCtx } from '../game/legal';
+import { finalBlowStriker, isStarted, opponentOf, owedChoice } from '../game/pending';
 import { isBeing, isLandscape, losesLandless, priceOf } from '../game/rules';
 import { LocalController } from '../match/LocalController';
 import type { ActResult, MatchController, MatchUpdate } from '../match/MatchController';
@@ -186,8 +186,8 @@ export class GameScreen {
    */
   private early: { readonly cardId: string; readonly top: string; readonly wp: number; readonly at?: string } | null = null;
   /**
-   * A card goes out by itself, or its window opens: until then, and for a moment after it, no press counts, as something
-   * else lies where the player pressed (guardDoubleClick). `card`: it is still on its way.
+   * A card goes out by itself, or a window opens by itself (a card's, or that of a new Ancient): until then, and for a moment
+   * after it, no press counts, as something else lies where the player pressed (guardDoubleClick). `card`: it is still on its way.
    */
   private rest: { readonly until: number; readonly card: string | null } = { until: 0, card: null };
   /** The last click that counted: what it pressed (null: nothing that takes a press), how far the game was, and where (guardDoubleClick). */
@@ -470,10 +470,18 @@ export class GameScreen {
     this.handOrder = [...this.handOrder.filter(id => hand.includes(id)), ...hand.filter(id => !this.handOrder.includes(id))];
 
     if (newState.currentTurn !== this.gameState.currentTurn && !this.matchOver(newState)) this.announceTurn();
+    const chose = this.choosesAncient();
     this.gameState = newState;
     // A card on the stack is there to be answered: nothing lies over it.
     if (newState.stack.length > 0) this.hideTurnPopup();
     if (this.rest.card !== null && !this.mineToCast(this.rest.card)) this.rest = { until: this.clock.now() + LATE_PRESS_MS, card: null };
+    // The window of a new Ancient comes with the other player's pass, which nobody foresees. What the player has open to read would
+    // lie over it while the clock runs, and a press that is on its way now was meant for the board.
+    if (!chose && this.choosesAncient()) {
+      this.opened = null;
+      this.sheet = null;
+      this.rest = { until: this.clock.now() + LATE_PRESS_MS, card: null };
+    }
     const kept = this.earlyStays(newState) ? null : this.early;
     if (kept) this.early = null;
     this.render();
@@ -586,6 +594,31 @@ export class GameScreen {
       if (this.container.querySelector(COVERS)) this.container.querySelector('.pile.is-told')?.classList.remove('is-told');
       else this.render();
     }, 2000);
+  }
+
+  /** The player chooses a new Ancient now: a Grow has resolved, or they have exiled a Cancel. The game waits for it. */
+  private choosesAncient(): boolean {
+    const owed = owedChoice(this.gameState);
+    return owed?.kind === 'newAncient' && owed.uid === this.seat.uid;
+  }
+
+  /** The message that is shown now, the first of `toRead`. Online it waits while the player chooses a new Ancient: half of it would look out from under that window. */
+  private shownMessage(): string | undefined {
+    return this.seat.online && this.choosesAncient() ? undefined : this.toRead[0];
+  }
+
+  /**
+   * The Ancient that the player can use for the last time now, by name: their Grow at the top of the stack brings a new one
+   * in its place. The game stops for them there (legal.ts, stopReasons), and the board says why. Null: there is none to
+   * use, or an Ancient Stasis would let them keep it.
+   */
+  private lastUse(): string | null {
+    const gs = this.gameState;
+    const { uid } = this.seat;
+    const top = gs.stack.at(-1);
+    const { ancient } = getPlayerState(gs, uid);
+    if (top?.playerId !== uid || top.cardDefId !== 'grow' || !ancient || !this.can('useAncient')) return null;
+    return getPlayerState(projectWindow(gs, this.rules()), uid).needsNewAncient ? CARD_DEFS[ancient.defId].name : null;
   }
 
   /** The player has read the window with OK that is shown: the next one, or the board; against Willow the game goes on when none is left. */
@@ -1311,7 +1344,7 @@ export class GameScreen {
     Object.assign(this.container.dataset, boardData(gs, this.seat.uid, this.passing));
     const view = boardView(gs, {
       seat: this.seat, wide, phone, sideways: phone && this.sideways?.matches === true, over, handOrder: this.handOrder, selected: this.selectedCard, cancelling, cardBacks: this.cardBacks,
-      early: this.earlyCard(), stop: this.phaseBreakpoint, logOpen: this.logOpen, moreOpen: this.moreOpen, told: this.told, ritualTips: ritualTipsOn(), passing: this.passing,
+      early: this.earlyCard(), lastUse: this.lastUse(), stop: this.phaseBreakpoint, logOpen: this.logOpen, moreOpen: this.moreOpen, told: this.told, ritualTips: ritualTipsOn(), passing: this.passing,
       can: t => this.can(t),
       needsLandscape: () => this.needsLandscape(),
       yardLit: () => !over && (this.can('study') || this.can('cultivate')),
@@ -1326,7 +1359,7 @@ export class GameScreen {
     // With nothing new to show, the board stays as it is: the card under the pointer, the place in the log,
     // a note. A dialog over it is something to take away (reopen puts those back that have to stay).
     if (html !== this.drawn.html || this.boardParts() !== this.drawn.parts) this.drawBoard(html, over);
-    const [message] = this.toRead;
+    const message = this.shownMessage();
     if (message !== this.inView?.message) this.inView = message === undefined ? null : { message, at: this.clock.now() };
     this.rulesTab.update();
     // A tooltip whose element is drawn away goes with it.
@@ -1481,17 +1514,14 @@ export class GameScreen {
   /** The windows over the board: what goes on, what the state asks of the player, and what they have opened. The later one lies over the earlier. Only the small board (`small`) has the stack and the ritual zone in windows: the others have a place for them. */
   private windows(gs: GameState, small: boolean): string {
     const { seat } = this;
-    const ps = getPlayerState(gs, seat.uid);
-    const [message] = this.toRead;
+    const message = this.shownMessage();
     return [
       seat.online && message,
-      small && stackPopup(gs, seat, this.earlyCard()?.name),
+      small && stackPopup(gs, seat, this.earlyCard()?.name, this.lastUse()),
       this.opened === 'yard' && yardPopup(gs, seat, 'mine', yardCasts(gs, seat.uid, this.rules())),
       this.opened === 'their-yard' && yardPopup(gs, seat, 'opp'),
-      // Only while the rules allow the choice: not in a final blow, and online not while the other player is to move. With
-      // cards on the stack it stands aside, after the message that stands there: the player may answer them first.
-      ps.needsNewAncient && this.can('reselectAncient') && (gs.stack.length === 0 || !message) && newAncientPopup(ps, gs.stack.length > 0),
       gs.pendingRitualTarget?.uid === seat.uid && ritualTargetPopup(gs, seat, this.dialogs.toDamage()),
+      this.choosesAncient() && newAncientPopup(gs, seat), // the game takes it before a ritual's target
       gs.pendingDamageChoice && gs.currentTurn === seat.uid && damageChoicePopup(gs),
       this.strikesOrLoses(gs) && finalBlowPopup(gs, seat),
       this.opened === 'rituals' && ritualsPopup(t => this.can(t)),
@@ -1868,8 +1898,8 @@ export class GameScreen {
   private waitsForPass(card: CardInstance): boolean {
     const gs = this.gameState;
     const { uid, opponent } = this.seat;
-    return gs.stack.length > 0 && gs.priorityPlayer !== uid && !hasPassed(gs, uid) && !this.matchOver(gs)
-      && whyNotPlay({ ...gs, priorityPlayer: uid }, uid, card, opponent) === null;
+    return gs.stack.length > 0 && gs.priorityPlayer !== uid && !hasPassed(gs, uid) && !this.choosesAncient() && !this.matchOver(gs)
+      && whyNotPlay({ ...pastTheChoice(gs), priorityPlayer: uid }, uid, card, opponent) === null;
   }
 
   /** It waits, marked, and the line over the stack says so. */

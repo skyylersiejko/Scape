@@ -18,7 +18,7 @@ import type { ActionOf, ActionType, CardId, GameAction, Target, Uid } from './ac
 import { ANCIENTS, CARD_DEFS, WIN_CONDITION_LANDSCAPES } from './constants';
 import { anyBlockPossible, completesRitual, getOpponentState, getPlayerState, makeInstance, readyRitual, setPlayerState } from './engine';
 import { finalBlowPlan } from './finalBlow';
-import { getPending, opponentOf } from './pending';
+import { getPending, opponentOf, owedChoice } from './pending';
 import { applyAction } from './reducer';
 import { inPlay, isOnePlayers, landless, priceOf, studyDamage, studyWorth } from './rules';
 
@@ -365,17 +365,33 @@ const LAST_BREATH: GameAction = { t: 'lastBreath' };
 /** The game is over, or a final-blow window is open, which always ends it. */
 const isDecided = (s: GameState): boolean => !!s.winner || !!s.aborted || !!s.finalBlow;
 
+/** Whoever has a new Ancient to choose in `s`. */
+const choosers = (s: GameState): Uid[] => [s.player1, s.player2].filter(uid => getPlayerState(s, uid).needsNewAncient);
+const choosing = (s: GameState, uids: Iterable<Uid>, needsNewAncient: boolean): GameState =>
+  [...uids].reduce((at, uid) => setPlayerState(at, uid, { ...getPlayerState(at, uid), needsNewAncient }), s);
+
+/**
+ * `s` once every new Ancient that is owed has been chosen: the rules let nobody do anything before that, so whatever looks
+ * past the choice looks at this state. The Ancient that they had is gone, and what the new one is nobody knows yet.
+ */
+export const pastTheChoice = (s: GameState): GameState =>
+  choosers(s).reduce((at, uid) => setPlayerState(at, uid, { ...getPlayerState(at, uid), needsNewAncient: false, ancient: null }), s);
+
+/** `s`, which came of `pastTheChoice(before)`, with the new Ancients of `before` still to choose. */
+export const withTheChoice = (s: GameState, before: GameState): GameState => choosing(s, choosers(before), true);
+
 /**
  * Where the open window leads if nobody does anything but pass: a pass for whoever holds
  * priority, again and again, until the window is over: the stack has resolved to its last card, or
  * the next step has begun (after the last answers: the combat damage is dealt). The result can be a
- * finished game, or an open final-blow window.
+ * finished game, or an open final-blow window. A new Ancient that a Grow asks for on the way is not
+ * chosen here: it is still owed at the end.
  *
  * Returns `state` itself when the game waits on a decision instead of a pass (a main
  * phase, a final blow, a discard, ...).
  */
 export function projectWindow(state: GameState, ctx: LegalCtx): GameState {
-  const window = getPending(state)?.kind;
+  const window = getPending(pastTheChoice(state))?.kind;
   return window !== undefined && WINDOWS.has(window) ? passedOut(state, state, ctx) : state;
 }
 
@@ -384,12 +400,19 @@ function passedOut(state: GameState, from: GameState, ctx: LegalCtx): GameState 
   const over = (s: GameState): boolean => (from.stack.length > 0 ? s.stack.length === 0
     : s.phase !== from.phase || s.combatStep !== from.combatStep || s.turnNumber !== from.turnNumber);
   let s = state;
+  const owing = new Set<Uid>();
   while (!over(s) && !s.winner && !s.aborted && !(s.finalBlow && s.stack.length === 0)) {
+    const owed = owedChoice(s);
+    if (owed?.kind === 'newAncient') {
+      owing.add(owed.uid);
+      s = choosing(s, [owed.uid], false);
+      continue;
+    }
     const next = attempt(s, s.priorityPlayer, PASS, ctx);
     if (!next) break; // a choice is owed first
     s = next;
   }
-  return s;
+  return choosing(s, owing, true);
 }
 
 /**
@@ -471,7 +494,7 @@ function position(s: GameState): string {
   const card = (c: CardInstance) => `${c.defId}${c.exhausted ? ' tapped' : ''} ${c.counters}`;
   const side = (p: PlayerGameState) => [
     p.willPower, p.hand.length, p.deck.length, p.limbo.length, p.yard.length, p.exile.length,
-    p.battlefield.map(card).sort().join(), p.ritualZone.map(card).join(), p.ancient ? card(p.ancient) : '',
+    p.battlefield.map(card).sort().join(), p.ritualZone.map(card).join(), p.needsNewAncient ? 'a new Ancient' : p.ancient ? card(p.ancient) : '',
   ].join('|');
   return [side(s.p1State), side(s.p2State), s.phase, s.combatStep, s.winner, s.finalBlow?.uid].join('/');
 }
@@ -493,17 +516,18 @@ function canWait(w: Window, moves: readonly GameAction[]): boolean {
 
 /**
  * The end of the window with me to act: what I would still do then. It may be the opponent's turn: the local rules
- * leave out whose turn it is. What needs priority waits until I have it again, and until the step is over that is one
- * player's alone (rules.ts isOnePlayers).
+ * leave out whose turn it is. What needs priority waits until I have it again, until every new Ancient is chosen (the one
+ * that I have now is gone by then: a Grow of mine on the stack takes it), and until the step is over that is one player's
+ * alone (rules.ts isOnePlayers).
  */
 function openAgain({ end, uid }: Window): GameState {
   const step: Partial<GameState> = !isOnePlayers(end) ? {} : end.phase === 'combat' ? { combatStep: 'pre-damage' } : { phase: 'draw' };
-  return { ...end, ...step, priorityPlayer: uid, pendingDamageChoice: undefined };
+  return { ...pastTheChoice(end), ...step, priorityPlayer: uid, pendingDamageChoice: undefined };
 }
 
-/** `later`, once the cards that I cast then have resolved, back in the step in which the window ends. */
+/** `later`, once the cards that I cast then have resolved, back in the step in which the window ends, with the new Ancients that are chosen there. */
 const settledLater = (w: Window, later: GameState): GameState =>
-  ({ ...(later.stack.length > 0 ? passedOut(later, later, w.ctx) : later), phase: w.end.phase, combatStep: w.end.combatStep });
+  ({ ...withTheChoice(later.stack.length > 0 ? passedOut(later, later, w.ctx) : later, w.end), phase: w.end.phase, combatStep: w.end.combatStep });
 
 /** A player's landscapes and beings in play, those of the ritual zone included. */
 const keptOf = (p: PlayerGameState): CardInstance[] => [...p.battlefield, ...p.ritualZone].filter(c => isLandscape(c) || isBeing(c));
@@ -517,7 +541,7 @@ const keptOf = (p: PlayerGameState): CardInstance[] => [...p.battlefield, ...p.r
 function worth(p: PlayerGameState, both: ReadonlySet<CardId>, stoodUp: boolean): Record<string, number> {
   const kept = keptOf(p);
   const out: Record<string, number> = {
-    wp: p.willPower, hand: p.hand.length, ancient: p.ancient ? 1 : 0,
+    wp: p.willPower, hand: p.hand.length, ancient: p.ancient || p.needsNewAncient ? 1 : 0,
     untapped: stoodUp ? 0 : kept.filter(c => !c.exhausted).length, unhurt: -kept.reduce((n, c) => n + (both.has(c.id) ? c.counters : 0), 0),
   };
   for (const c of kept) out[c.defId] = (out[c.defId] ?? 0) + 1;
@@ -692,7 +716,7 @@ function withIgnite(s: GameState, uid: Uid): GameState {
 function withVolcano(s: GameState, uid: Uid): GameState {
   const ps = getPlayerState(s, uid);
   const choosesNew = ps.needsNewAncient || (ps.hand.length > 0 && ps.willPower > (CARD_DEFS.cancel.cost ?? 0));
-  return choosesNew ? setPlayerState(s, uid, { ...ps, ancient: makeInstance('smoldering_volcano', '') }) : s;
+  return choosesNew ? setPlayerState(s, uid, { ...ps, needsNewAncient: false, ancient: makeInstance('smoldering_volcano', '') }) : s;
 }
 
 /**
@@ -702,8 +726,9 @@ function withVolcano(s: GameState, uid: Uid): GameState {
  */
 function canBeFinished(w: Window, s: GameState): boolean {
   const foe = opponentOf(s, w.uid);
-  return [tryIt(w, PASS, s) ?? s, projectWindow(s, w.ctx)].map(at => withIgnite(at, foe)).some(at => {
-    if (at.winner) return at.winner === foe;
+  return [tryIt(w, PASS, s) ?? s, projectWindow(s, w.ctx)].map(at => withIgnite(at, foe)).some(reached => {
+    if (reached.winner) return reached.winner === foe;
+    const at = pastTheChoice(reached);
     const formed = (from: GameState | null): GameState[] => {
       const next = from && readyRitual(from, foe) ? attempt(from, foe, FORM, w.ctx) : null;
       return next?.pendingRitualTarget ? [next] : [];
@@ -713,7 +738,7 @@ function canBeFinished(w: Window, s: GameState): boolean {
       const hit = attempt(from, foe, { t, target: 'opponent' }, w.ctx);
       return hit !== null && mine(w, hit).willPower < 1;
     };
-    return hits(withVolcano(at, foe), 'useAncient') || [at, ...completed].some(from => hits(from, 'resolveRitualTarget'));
+    return hits(pastTheChoice(withVolcano(reached, foe)), 'useAncient') || [at, ...completed].some(from => hits(from, 'resolveRitualTarget'));
   });
 }
 
@@ -782,17 +807,17 @@ const REASONS: { readonly [R in ResponseReason]: (w: Window) => boolean } = {
    */
   danger: w => couldLose(w) || anyTimePlans(w).some(plan => !canWait(w, plan)),
 
-  /** I still have a ritual's target or a new Ancient to choose, or a ritual's message has just come up. */
+  /** I still have a ritual's target to choose, or a ritual's message has just come up. */
   decision: w => w.state.pendingRitualPopup !== undefined
-    || (['resolveRitualTarget', 'cancelRitualTarget', 'reselectAncient'] as const).some(t => can(w, t)),
+    || (['resolveRitualTarget', 'cancelRitualTarget'] as const).some(t => can(w, t)),
 };
 
 /**
  * Why `uid` should stop here instead of passing. Empty means one thing only: the game
  * waits on `uid` in a window a pass answers (stack, predamage, respond, blocks), and
  * passing gives nothing up. So any other wait is a `decision`: a main phase, the damage
- * choice, a discard, a final blow on its empty stack (where a pass declines it and loses),
- * a wait that is not `uid`'s, and a finished game.
+ * choice, a discard, a new Ancient, a final blow on its empty stack (where a pass declines
+ * it and loses), a wait that is not `uid`'s, and a finished game.
  */
 export function responseReasons(state: GameState, uid: Uid, ctx: LegalCtx): ResponseReason[] {
   const w = windowOf(state, uid, ctx);

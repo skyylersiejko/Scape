@@ -12,7 +12,7 @@ import type { ActionType, GameAction, Uid } from '../../src/game/actions/types';
 import { ANCIENTS, CARD_DEFS } from '../../src/game/constants';
 import { getPlayerState } from '../../src/game/engine';
 import { isQuiet, stopReasons, type LegalCtx } from '../../src/game/legal';
-import { getPending, opponentOf } from '../../src/game/pending';
+import { getPending, opponentOf, owedChoice } from '../../src/game/pending';
 import { applyAction } from '../../src/game/reducer';
 import { everyAction, subsets, worthOf } from './brute';
 import { NOW, isWindow, playGame } from './games';
@@ -34,8 +34,13 @@ const make = (s: GameState, uid: Uid, moves: readonly GameAction[]): GameState |
 
 const sameStep = (a: GameState, b: GameState): boolean => a.phase === b.phase && a.combatStep === b.combatStep && a.turnNumber === b.turnNumber;
 
-/** Nobody does anything but pass until the window is over that `from` waits in: its stack is empty, or without a card on it its step has ended. */
+/**
+ * Nobody does anything but pass until the window is over that `from` waits in: its stack is empty, or without a card on
+ * it its step has ended. A new Ancient that a Grow asks for on the way is chosen: nothing goes on before that.
+ */
 function passed(s: GameState, from = s): GameState {
+  const owed = s.winner ? null : owedChoice(s);
+  if (owed?.kind === 'newAncient') return passed(act(s, owed.uid, { t: 'reselectAncient', defId: 'misty_isle' }, { ...NOW, online: false })!, from);
   const over = from.stack.length > 0 ? s.stack.length === 0 : !sameStep(s, from);
   const next = over || s.winner || s.finalBlow ? null : act(s, s.priorityPlayer, { t: 'passPriority' });
   return next ? passed(next, from) : s;
@@ -167,8 +172,9 @@ function misses(s: GameState, uid: Uid): string[] {
     if (!now || getPlayerState(now, uid).willPower < 1) continue;
     const here = passed(now, s);
     if (here.winner === uid) show(moves, 'wins');
-    // Where its target, its price or the block is gone by then: is it at least no better here than without?
-    const later = moves.reduce((at, a) => act(at, uid, a, LATER) ?? at, again(end, uid));
+    // Where its target, its price or the block is gone by then, or the Ancient, for which a Grow has brought another: is it at least no better here than without?
+    const gone = moves[0].t === 'useAncient' && getPlayerState(end, uid).ancient?.id !== getPlayerState(s, uid).ancient?.id;
+    const later = (gone ? [] : moves).reduce((at, a) => act(at, uid, a, LATER) ?? at, again(end, uid));
     for (const what of lost(here, later.stack.length > 0 ? passed(later) : later, uid)) {
       // One card more or less in a yard is too little to stop for, and so is a standing one of mine where my turn has begun by then: they all stand up.
       if (!what.endsWith('cards in the yard') && !(what === 'less of mine: untapped cards' && end.turnNumber !== s.turnNumber)) show(moves, what);

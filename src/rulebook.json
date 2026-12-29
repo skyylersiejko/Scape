@@ -56,7 +56,8 @@
     "[being_flyer] may be cast by: Exhausting 3 landscapes.Exhausting 2 landscapes and discarding a card as an additional cost.Exhausting 2 landscapes and sacrificing a landscape as an additional cost.",
     "All spells may be cast by paying will-power equal to the number of dots on the card.",
     "For each Grow casted in a single turn that player must pay the original cost of Grow multiplied by the number of times played within that turn.",
-    "An Ignite deals 2 damage, and 1 more for each other Ignite that either player has cast since the stack was last empty and that no Cancel takes."
+    "An Ignite deals 2 damage, and 1 more for each other Ignite that either player has cast since the stack was last empty and that no Cancel takes.",
+    "When a Grow resolves, its landscape comes into play, and then whoever cast it chooses a new Ancient, before the next card of the stack resolves. The choice waits only while that Grow is part of the stack ritual Grow, Grow, which may still stop it."
   ],
   "RITUAL": [
     "A stack ritual happens by itself when its cards are put on the stack one right after the other, in the order shown, by either player. It happens after the last card of the stack has resolved. A countered card breaks the ritual, unless the Cancel that countered it is part of the same ritual. One stack makes at most one ritual: the first in the list of stack rituals, and if that one was made twice, the earlier one. An action ritual works only on your own turn."
@@ -75,7 +76,7 @@
     "Shroon (power 5), Spike, Grow: whoever cast the Grow gets a 2/2 Merfolk.",
     "Ignite, Ignite, Grow: the opponent of whoever cast the Grow loses a landscape, the first one they have in play.",
     "A flyer, Cancel, Ignite: whoever cast the Ignite gets a 3/1 flyer.",
-    "Grow, Grow, one from each player: neither player chooses a new Ancient. Both still get their landscape.",
+    "Grow, Grow, one from each player, before either has brought its new Ancient: neither of the two brings one. Both still bring their landscape.",
     "Grow, Cancel: each player draws a card, also when the Cancel counters that Grow."
   ],
   "ACTION_RITUALS": [
@@ -91,7 +92,7 @@
     "You also have about a minute for each turn of yours, and 45 seconds in the other player's turn. The cards you play give you more time, and so does combat.",
     "In the last 30 seconds you see the rope.",
     "Three turns of yours that end before the rope shows give you 30 seconds of extra time. You can keep up to four of these: the hourglasses beside your game clock show how many you have. One is used by itself when your time for the turn runs out.",
-    "When your time for the turn is up and you have no extra time left, the game passes for you.",
+    "When your time for the turn is up and you have no extra time left, the game passes for you. If you have a new Ancient to choose then, you keep the one you have.",
     "If the game has waited 150 seconds for you and you have not answered at all, you lose when your time for the turn runs out.",
     "Against Willow there is no game clock: you have 30 seconds for each decision, and you can pause."
   ]

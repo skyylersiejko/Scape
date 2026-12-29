@@ -68,7 +68,10 @@ describe.skipIf(!suiteEnabled(PROJECT, 'production'))(`auto-pass in two browsers
       try {
         await closeTurnPopup(page);
         // A new Ancient to choose (after a Grow or a Cancel) covers the whole board, the switch too: chosen first.
-        if (await page.locator('#ancient-choice-overlay').count() > 0) await press(page, '#ancient-choice-overlay .btn-ancient-choice >> nth=0');
+        if (await page.locator('#ancient-choice-overlay').count() > 0) {
+          await sleep(600); // that window takes no press in its first half second
+          await press(page, '#ancient-choice-overlay .btn-ancient-choice >> nth=0');
+        }
         await press(page, '#btn-auto-pass');
         break;
       } catch (error) {

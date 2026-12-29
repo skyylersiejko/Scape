@@ -51,6 +51,11 @@ export interface StackPlay {
    * hit the others of its name, it was gone, or nothing dealt damage.
    */
   did?: 'spared' | 'gone' | 'prevented';
+  /**
+   * A Grow that has resolved, and whose player has been asked for the new Ancient (`needsNewAncient`): no Ancient
+   * Stasis can stop that one any more.
+   */
+  asked?: true;
 }
 
 export interface GameState {
@@ -124,6 +129,7 @@ export type PendingKind =
   | 'pregame'
   | 'discard'
   | 'recycle'
+  | 'newAncient'
   | 'finalBlow'
   | 'damageChoice'
   | 'blocks'

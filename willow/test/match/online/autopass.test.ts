@@ -558,7 +558,7 @@ describe('a player who has left, with auto-pass on', () => {
     let afk = 0;
     let passedAgain = 0;
     let longest = 0;
-    for (let seed = 1; seed <= 30; seed++) {
+    for (let seed = 1; seed <= 40; seed++) {
       vi.setSystemTime(T0); // each match begins at T0, whatever the one before took
       const rand = seededRandom(seed);
       const pick = (at: number) => ({ d: ANCIENTS[Math.floor(rand() * ANCIENTS.length)], at });

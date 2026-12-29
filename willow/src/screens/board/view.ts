@@ -6,7 +6,7 @@ import { CARD_DEFS } from '../../game/constants';
 import {
   TWO_FOR_A_CARD, foreseenPlays, getOpponentState, getPlayerState, readyRitual, ritualChances, ritualProgress,
 } from '../../game/engine';
-import { getPending, opponentOf } from '../../game/pending';
+import { getPending, opponentOf, owedChoice } from '../../game/pending';
 import { canAttack, canBlock, isBeing, isLandscape, landscapesOf, priceOf } from '../../game/rules';
 import { esc } from '../../ui/escape';
 import { icon } from '../../ui/icons';
@@ -41,6 +41,8 @@ export interface Table {
   readonly cancelling: { readonly held: boolean; readonly exile: { readonly cost: number; readonly all: boolean; readonly price: string } | null } | null;
   /** The spell that waits for the other player's pass, and then goes out (GameScreen: early): its id, its name, and what a Cancel takes then ("Bo's Grow"). */
   readonly early: { readonly cardId: string; readonly name: string; readonly takes: string | null } | null;
+  /** The player's Ancient, by name, that they can use for the last time now: their Grow at the top of the stack brings a new one. Null: none. */
+  readonly lastUse: string | null;
   /** The pictures for the player's deck and for the other one's hand. */
   readonly cardBacks: { readonly mine: string; readonly theirs: string };
   /** The phase at which a local game stops. */
@@ -73,6 +75,9 @@ export function askedOf(gs: GameState, uid: string): PendingKind | null {
   return wait?.actors.includes(uid) ? wait.kind : null;
 }
 
+/** Whose move it is: whoever owes a choice comes before whoever has priority. */
+const moverOf = (gs: GameState): string => owedChoice(gs)?.uid ?? gs.priorityPlayer;
+
 /** Willow decides in her own turn, or how she blocks. Where she could only answer, the line says what. */
 export function willowThinks(gs: GameState, seat: Seat): boolean {
   const wait = seat.online ? null : getPending(gs);
@@ -93,7 +98,7 @@ export function boardView(gs: GameState, table: Table) {
   const ps = getPlayerState(gs, seat.uid);
   const opp = getOpponentState(gs, seat.uid);
   const myTurn = gs.currentTurn === seat.uid;
-  const myPriority = gs.priorityPlayer === seat.uid && !table.passing;
+  const myPriority = moverOf(gs) === seat.uid && !table.passing;
   // A ritual that the player can form now: the cards that go into the zone next glow gold.
   // Not a Cancel while a card of the other player's waits on the stack: there it is a card to cast.
   const answers = ps.ritualZone.length === 0 && gs.stack.some(e => e.playerId !== seat.uid);
@@ -300,19 +305,21 @@ export function boardData(gs: GameState, uid: string, passing = false): Record<s
   const opp = getOpponentState(gs, uid);
   const lands = landscapesOf(gs, uid);
   return {
-    phase: gs.phase, step: gs.combatStep, turn: gs.currentTurn === uid ? 'you' : 'them', priority: gs.priorityPlayer === uid && !passing ? 'you' : 'them',
+    phase: gs.phase, step: gs.combatStep, turn: gs.currentTurn === uid ? 'you' : 'them', priority: moverOf(gs) === uid && !passing ? 'you' : 'them',
     hand: ps.hand.length, deck: ps.deck.length, exile: ps.exile.length, theirHand: opp.hand.length, theirDeck: opp.deck.length,
     lands: lands.played, maxLands: lands.most,
   };
 }
 
+const IN_A_WINDOW: ReadonlySet<PendingKind> = new Set<PendingKind>(['finalBlow', 'discard', 'recycle', 'newAncient', 'damageChoice']);
+
 /**
  * The buttons for what the game waits for from the player, and Pass Priority among them. A final blow, and the choice
- * of a card or of the damage, have theirs in a window of their own. `ritual`: a ritual can be formed, the Rituals button glows.
+ * of a card, of a new Ancient or of the damage, have theirs in a window of their own. `ritual`: a ritual can be formed, the Rituals button glows.
  */
 function actionBar(gs: GameState, { seat, wide, can, passing: goesBy }: Table, ritual: boolean): { bar: string; pass: string; steps: Steps } {
   const wait = goesBy ? null : askedOf(gs, seat.uid);
-  if (wait === null || wait === 'finalBlow' || wait === 'discard' || wait === 'recycle' || wait === 'damageChoice') return { bar: '', pass: '', steps: NO_STEPS };
+  if (wait === null || IN_A_WINDOW.has(wait)) return { bar: '', pass: '', steps: NO_STEPS };
 
   const left: string[] = [];
   const right: string[] = [];

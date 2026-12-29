@@ -80,6 +80,7 @@
         "YOU played a Landscape.",
         "YOU cast Grow — on stack.",
         "Grow resolved.",
+        "YOU chose a new Ancient: Nest of Swarm.",
         "YOU chose additive unblocked damage.",
         "Combat resolved."
       ]
@@ -87,7 +88,7 @@
     {
       "turn": 2,
       "who": "them",
-      "at": 4500,
+      "at": 5100,
       "phase": "REPLENISH",
       "you": {
         "wp": 22,
@@ -147,7 +148,7 @@
     {
       "turn": 3,
       "who": "you",
-      "at": 12200,
+      "at": 12800,
       "phase": "REPLENISH",
       "you": {
         "wp": 21,
@@ -210,7 +211,7 @@
     {
       "turn": 4,
       "who": "them",
-      "at": 18800,
+      "at": 19400,
       "phase": "REPLENISH",
       "you": {
         "wp": 21,
@@ -263,7 +264,7 @@
     {
       "turn": 5,
       "who": "you",
-      "at": 22900,
+      "at": 23500,
       "phase": "REPLENISH",
       "you": {
         "wp": 21,
@@ -321,7 +322,7 @@
     {
       "turn": 6,
       "who": "them",
-      "at": 29300,
+      "at": 29900,
       "phase": "REPLENISH",
       "you": {
         "wp": 21,
@@ -384,7 +385,7 @@
     {
       "turn": 7,
       "who": "you",
-      "at": 37100,
+      "at": 37700,
       "phase": "REPLENISH",
       "you": {
         "wp": 21,
@@ -439,7 +440,7 @@
     {
       "turn": 8,
       "who": "them",
-      "at": 43400,
+      "at": 44000,
       "phase": "REPLENISH",
       "you": {
         "wp": 21,
@@ -505,7 +506,7 @@
     {
       "turn": 9,
       "who": "you",
-      "at": 52000,
+      "at": 52600,
       "phase": "REPLENISH",
       "you": {
         "wp": 21,
@@ -571,7 +572,7 @@
     {
       "turn": 10,
       "who": "them",
-      "at": 59900,
+      "at": 60500,
       "phase": "REPLENISH",
       "you": {
         "wp": 21,
@@ -637,7 +638,7 @@
     {
       "turn": 11,
       "who": "you",
-      "at": 68200,
+      "at": 68800,
       "phase": "REPLENISH",
       "you": {
         "wp": 18,
@@ -676,6 +677,9 @@
         "next phase",
         "attack with all (3)",
         "done declaring attackers",
+        "pass priority on Willow's Grow",
+        "pass priority after the attack is declared",
+        "read \"Willow used an Ancient\"",
         "pass priority before damage",
         "summon Merfolk",
         "pass priority on my Merfolk",
@@ -688,7 +692,11 @@
         "YOU drew 1 card(s).",
         "WILLOW drew 1 card(s).",
         "YOU played a Landscape.",
+        "WILLOW cast Grow — on stack.",
+        "Grow resolved.",
+        "WILLOW chose a new Ancient: Nest of Swarm.",
         "💀 LAST BREATH: WILLOW has 1 WP now and no yard: it is exiled. Nothing deals damage for the rest of this turn.",
+        "WILLOW used Ancient: Nest of Swarm.",
         "Combat resolved.",
         "YOU played Merfolk (exhausted 2 landscape(s)) — on stack.",
         "Merfolk entered the battlefield.",
@@ -699,7 +707,7 @@
     {
       "turn": 12,
       "who": "them",
-      "at": 78200,
+      "at": 81800,
       "phase": "REPLENISH",
       "you": {
         "wp": 18,
@@ -721,12 +729,14 @@
       },
       "them": {
         "wp": 1,
-        "hand": 3,
-        "deck": 44,
-        "landscapes": 5,
+        "hand": 2,
+        "deck": 43,
+        "landscapes": 6,
         "landscapesExhausted": 0,
         "beings": [
-          "Wasp"
+          "Wasp",
+          "Insect",
+          "Insect"
         ],
         "yard": 0,
         "ancient": null
@@ -742,6 +752,8 @@
         "block Willow's Wasp with Wasp",
         "select Merfolk to block",
         "block Willow's Insect with Merfolk",
+        "select Merfolk to block",
+        "block Willow's Insect with Merfolk",
         "done blocking",
         "pass priority before damage",
         "pass priority after damage",
@@ -752,19 +764,24 @@
         "--- Turn 12: WILLOW ---",
         "WILLOW drew 1 card(s).",
         "YOU drew 1 card(s).",
-        "WILLOW played a Landscape.",
         "WILLOW played Insect (exhausted 1 landscape(s)) — on stack.",
         "Insect entered the battlefield.",
-        "Combat resolved."
+        "WILLOW chose additive unblocked damage.",
+        "WILLOW placed Insect in the Ritual Zone (1 card(s)).",
+        "WILLOW placed Insect in the Ritual Zone (2 card(s)).",
+        "WILLOW drew 1 card(s).",
+        "🌿 TWO FOR A CARD: WILLOW gave up two of the same name (Insect) and drew a card.",
+        "Combat resolved.",
+        "WILLOW played a Landscape."
       ]
     },
     {
       "turn": 13,
       "who": "you",
-      "at": 83600,
+      "at": 88400,
       "phase": "REPLENISH",
       "you": {
-        "wp": 18,
+        "wp": 17,
         "hand": 1,
         "deck": 45,
         "landscapes": 7,
@@ -786,13 +803,14 @@
       "them": {
         "wp": 1,
         "hand": 2,
-        "deck": 43,
-        "landscapes": 6,
+        "deck": 41,
+        "landscapes": 7,
         "landscapesExhausted": 1,
         "beings": [
-          "Wasp"
+          "Wasp",
+          "Insect (exhausted)"
         ],
-        "yard": 1,
+        "yard": 2,
         "ancient": null
       },
       "actions": [
@@ -827,9 +845,9 @@
     "result": "victory",
     "title": "VICTORY!",
     "text": "You defeated Willow!",
-    "at": 88100,
+    "at": 92900,
     "you": {
-      "wp": 15,
+      "wp": 14,
       "hand": 0,
       "deck": 44,
       "landscapes": 8,
@@ -849,11 +867,13 @@
     "them": {
       "wp": 0,
       "hand": 3,
-      "deck": 42,
-      "landscapes": 6,
+      "deck": 40,
+      "landscapes": 7,
       "landscapesExhausted": 1,
-      "beings": [],
-      "yard": 2,
+      "beings": [
+        "Insect (exhausted)"
+      ],
+      "yard": 3,
       "ancient": null
     }
   },

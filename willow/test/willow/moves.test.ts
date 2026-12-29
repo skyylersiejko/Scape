@@ -66,6 +66,11 @@ const ANCIENT: Row[] = [
   ['... but not while a good one is there', { turn: 'me', me: { wp: 20, hand: ['grow'], field: lands(2), deck: lands(3), ancient: 'misty_isle' } }, [ADVANCE]],
   ['a new Ancient: the Volcano, if it kills something at once', { turn: 'me', me: { needsNewAncient: true }, opp: { field: ['pondus'] } }, [{ t: 'reselectAncient', defId: 'smoldering_volcano' }]],
   ['... else the Nest of Swarm', { turn: 'me', me: { needsNewAncient: true }, opp: { field: ['cephalodon'] } }, [{ t: 'reselectAncient', defId: 'nest_of_swarm' }]],
+  ['... over a card that still waits on the stack too: it kills the Pondus first', { me: { needsNewAncient: true }, opp: { field: ['pondus'] }, stack: [['opp', 'ignite']] }, [{ t: 'reselectAncient', defId: 'smoldering_volcano' }]],
+  ['... and in the middle of an attack with an empty stack: a Misty Isle, against all of it', { at: 'attacked', me: { wp: 4, needsNewAncient: true, field: lands(2) }, opp: { field: ['shroon*', 'merfolk*'] }, attackers: ['shroon', 'merfolk'] }, [{ t: 'reselectAncient', defId: 'misty_isle' }]],
+  ['her old Nest over her own Grow, which would take it', { turn: 'me', me: { ancient: 'nest_of_swarm' }, stack: [['me', 'grow']] }, [{ t: 'useAncient' }]],
+  ['... but not over another card of her own: the Nest is there after it too', { turn: 'me', me: { ancient: 'nest_of_swarm' }, stack: [['me', 'merfolk']] }, [PASS]],
+  ['... nor an old Misty Isle without any damage to prevent', { turn: 'me', me: { ancient: 'misty_isle' }, stack: [['me', 'grow']] }, [PASS]],
 ];
 
 const RITUALS: Row[] = [

@@ -125,6 +125,7 @@ export function newSeat(name: string, page: () => Page): Seat {
 export const CLICK_MS = 300;
 
 async function perform(page: Page, action: Action): Promise<boolean> {
+  if (action.selector.includes('.btn-ancient-choice')) await sleep(600); // that window takes no press in its first half second
   try {
     await page.mouse.move(0, 0);
     await clickVisible(page.locator(action.selector), {

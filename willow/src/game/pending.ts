@@ -17,6 +17,7 @@ export interface Pending {
  * | pregame      | players without an Ancient   | abort, no contest             |
  * | discard      | the pending-discard owner    | discard the last card in hand |
  * | recycle      | the Cavern's player          | the last card of that hand    |
+ * | newAncient   | whoever chooses a new Ancient| keep the one they have, if any|
  * | finalBlow    | the striker (empty stack)    | pass: decline the final blow  |
  * | stack        | priority holder              | log + pass                    |
  * | damageChoice | turn player                  | additive                      |
@@ -52,15 +53,21 @@ export function isStarted(state: GameState): boolean {
 }
 
 /**
- * The choice of a card that a player owes before they may do anything else: one of their hand to
- * discard (an Ancient and two landscapes were given up for three cards), or one of the opponent's
- * hand to recycle (Cavern of the See). Only one that names a player counts.
+ * The choice that a player owes before they may do anything else, wherever the game stands: a card of their
+ * hand to discard (an Ancient and two landscapes were given up for three cards), one of the opponent's hand to
+ * recycle (Cavern of the See), or a new Ancient (a Grow resolved, or a Cancel was exiled for it). Where both players
+ * have a new Ancient to choose, the turn player is first. Only one that names a player counts, and no new Ancient in
+ * a final-blow window: that ends the game.
  */
-export function owedChoice(state: GameState): { kind: 'discard' | 'recycle'; uid: Uid } | null {
-  const { pendingDiscard, pendingRecycle } = state;
+export function owedChoice(state: GameState): { kind: 'discard' | 'recycle' | 'newAncient'; uid: Uid } | null {
+  const { pendingDiscard, pendingRecycle, player1, player2, p1State, p2State, currentTurn } = state;
   const owed = pendingDiscard && pendingDiscard.n > 0 ? { kind: 'discard', uid: pendingDiscard.uid } as const
     : pendingRecycle ? { kind: 'recycle', uid: pendingRecycle.uid } as const : null;
-  return owed && (owed.uid === state.player1 || owed.uid === state.player2) ? owed : null;
+  if (owed && (owed.uid === player1 || owed.uid === player2)) return owed;
+  if (finalBlowStriker(state) !== null) return null;
+  const choosing = [player1, player2].filter(uid => (uid === player1 ? p1State : p2State)?.needsNewAncient);
+  if (choosing.length === 0) return null;
+  return { kind: 'newAncient', uid: choosing.includes(currentTurn) ? currentTurn : choosing[0] };
 }
 
 /**

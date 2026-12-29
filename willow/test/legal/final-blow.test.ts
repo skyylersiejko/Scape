@@ -42,9 +42,11 @@ describe.each(SEATS)('a final blow, for %s', (_, me) => {
         wp: 5, hand: ['cancel', 'grow'], yard: times(5, 'insect'), zone: ['wasp'], field: ['wasp', 'landscape'], ancient: 'smoldering_volcano', needsNewAncient: true,
       };
       expect(reasons(striking(all))).toEqual(['danger']);
-      // The same cards in an ordinary window, against an opponent whom the Volcano would finish at once.
-      expect(reasons(position({ turn: 'me', me: all, opp: { wp: 3, field: ['insect'] }, stack: [['me', 'ignite']] }, me)))
-        .toEqual(['spell', 'ability', 'ritualFires', 'decision']);
+      // The same cards in an ordinary window, against an opponent whom the Volcano would finish at once. A new Ancient comes before it all.
+      const ordinary = (mine: Side) => position({ turn: 'me', me: mine, opp: { wp: 3, field: ['insect'] }, stack: [['me', 'ignite']] }, me);
+      expect(reasons(ordinary({ ...all, needsNewAncient: false }))).toEqual(['spell', 'ability', 'ritualFires']);
+      expect(getPending(ordinary(all))).toEqual({ kind: 'newAncient', actors: [me] });
+      expect(reasons(ordinary(all))).toEqual(['decision']);
     });
   });
 

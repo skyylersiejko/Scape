@@ -26,7 +26,7 @@ const MOVE_MS = 400;
 const ANSWER_MS = 1200;
 /** ... and for an answer with nothing on the stack, of which every turn has a few. Where there is nothing new to see she passes as fast as the player does (QUIET_PASS_DELAY_MS). */
 const STEP_MS = 600;
-const ANSWERS: ReadonlySet<PendingKind> = new Set<PendingKind>(['stack', 'finalBlow', 'blocks', 'recycle']);
+const ANSWERS: ReadonlySet<PendingKind> = new Set<PendingKind>(['stack', 'finalBlow', 'blocks', 'recycle', 'newAncient']);
 const STEPS: ReadonlySet<PendingKind> = new Set<PendingKind>(['predamage', 'respond']);
 
 /** A shorter wait isn't counted down: it is over before anybody reads a number. */

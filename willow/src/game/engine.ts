@@ -451,9 +451,14 @@ export function resolveInFull(state: GameState): GameState {
   return next;
 }
 
+/** Said as a Grow of an Ancient Stasis resolves over other cards: its landscape has come, and its player isn't asked for an Ancient. */
+const STASIS_WAITS = 'No new Ancient yet: Grow, Grow from both players is an Ancient Stasis, unless one of them is cancelled.';
+
 /**
  * Both players have passed over the stack: its top card resolves, and then both may act again before
- * the next one, the turn player first. When it was the last one, what the stack brings comes with it (finishStack).
+ * the next one, the turn player first. A Grow does all it says at once: its player chooses the new Ancient
+ * before anybody does anything else (askNewAncients). When it was the last card, what the stack brings comes with
+ * it (finishStack).
  *
  * The win check runs after every card. Damage counts at once; a player who paid their last WP and is
  * still below 1 hits zero once the stack is empty, before any stack ritual. When a player hits zero, the
@@ -468,20 +473,33 @@ export function resolveInFull(state: GameState): GameState {
 export function resolveStack(state: GameState): GameState {
   if (finalBlowStriker(state)) return decideFinalBlow(resolveInFull(state));
   const top = resolveTop(state, addedDamage(foreseenPlays(state)));
-  const judged = judge(top.state, top.hit, true);
-  if (judged.zero || judged.state.winner) return judged.state;
-  return judged.state.stack.length > 0 ? freshRound(judged.state, state.currentTurn) : finishStack(judged.state);
+  const { state: next, zero } = judge(top.state, top.hit, true);
+  if (zero || next.winner) return next;
+  if (next.stack.length === 0) return finishStack(next);
+  // The two Grows of an Ancient Stasis wait, since it may still stop them: until the stack is empty, or for the card that
+  // breaks the Stasis. Any other Grow brings its Ancient now.
+  const held = inStasis(next.stackHistoryPlays);
+  const waits = held.has(state.stack[state.stack.length - 1].id);
+  return freshRound(askNewAncients(waits ? addLog(next, STASIS_WAITS) : next, held), state.currentTurn);
+}
+
+/** Whoever's Grow has resolved now chooses a new Ancient, once for each Grow (StackPlay `asked`), but for the Grows of `held`. */
+function askNewAncients(state: GameState, held: ReadonlySet<string> = new Set()): GameState {
+  const lying = new Set(state.stack.map(e => e.id));
+  const asks = state.stackHistoryPlays.filter(e => e.defId === 'grow' && e.takenBy === undefined && !e.asked && !lying.has(e.id) && !held.has(e.id));
+  if (asks.length === 0) return state;
+  const asked: GameState = { ...state, stackHistoryPlays: state.stackHistoryPlays.map(e => (asks.includes(e) ? { ...e, asked: true } : e)) };
+  return asks.reduce((next, { playerId }) => setPlayerState(next, playerId, { ...getPlayerState(next, playerId), needsNewAncient: true }), asked);
 }
 
 /**
  * The stack is empty: its ritual happens, if its cards made one (findStackRitual), then STACK WAR, then
- * whoever's Grow resolved chooses a new Ancient, unless the Ancient Stasis stopped that. The next card
+ * whoever's Grow has still to ask for it chooses a new Ancient, but for the Grows that an Ancient Stasis stopped. The next card
  * begins a new history of plays. The Double Cancel Spike's 2 more can bring a player to zero: they are
  * judged as any damage is, and then nothing after them happens.
  */
 function finishStack(state: GameState): GameState {
-  const plays = state.stackHistoryPlays;
-  const ritual = findStackRitual(plays);
+  const ritual = findStackRitual(state.stackHistoryPlays);
   let next = state;
   if (ritual) {
     const done = completeStackRitual(next, ritual);
@@ -492,11 +510,7 @@ function finishStack(state: GameState): GameState {
   if (next.stackWarPlayer) {
     next = notice(drawCards(next, next.stackWarPlayer, 1), `⚔ STACK WAR: ${next.stackWarPlayer} draws a card for playing the last card.`);
   }
-  if (ritual?.name !== ANCIENT_STASIS) {
-    for (const { playerId } of plays.filter(e => e.defId === 'grow' && e.takenBy === undefined)) {
-      next = setPlayerState(next, playerId, { ...getPlayerState(next, playerId), needsNewAncient: true });
-    }
-  }
+  next = askNewAncients(next, ritual?.name === STASIS.name ? inStasis(next.stackHistoryPlays) : undefined);
   return freshRound({ ...next, stackHistoryPlays: [], stackWarPlayer: undefined }, next.currentTurn);
 }
 
@@ -560,7 +574,7 @@ function resolveSpellEffect(state: GameState, entry: StackEntry, more: number): 
       if (ritual) next = notice(next, voidCancel(opponentOf(state, uid)));
     }
   } else if (def.spellType === 'grow') {
-    // Its new Ancient comes when the stack is empty (finishStack), also when no landscape is left in the deck.
+    // Its new Ancient comes next (askNewAncients), also when no landscape is left in the deck.
     next = landscapeFromDeck(next, uid);
     // A completed win is decided here, before "Grow resolved." is logged. Zeros wait for
     // the caller's check: the stack has not finished yet.
@@ -1295,7 +1309,8 @@ export function resolveRitualTarget(state: GameState, uid: string, target: strin
 interface StackRitualDef {
   name: string;
   sequence: RitualRequirement[];
-  requiresDifferentPlayers?: boolean; // e.g. grow/grow from different players
+  /** Grow and Grow of two players, and only while neither has been asked for the new Ancient that the ritual stops. */
+  stopsAncients?: boolean;
 }
 
 /** What a stack ritual reads of a play. */
@@ -1312,7 +1327,8 @@ interface StackRitual<P extends RitualPlay = StackPlay> {
   plays: readonly P[];
 }
 
-const ANCIENT_STASIS = 'Ancient Stasis';
+/** Grow, Grow of two players: neither of the two brings a new Ancient. */
+const STASIS: StackRitualDef = { name: 'Ancient Stasis', sequence: [{ spellType: 'grow' }, { spellType: 'grow' }], stopsAncients: true };
 
 const STACK_RITUAL_DEFS: StackRitualDef[] = [
   {
@@ -1335,12 +1351,7 @@ const STACK_RITUAL_DEFS: StackRitualDef[] = [
     // flyer/cancel/ignite → create a 3/1 flyer token
     sequence: [{ isFlyer: true }, { spellType: 'cancel' }, { spellType: 'ignite' }],
   },
-  {
-    name: ANCIENT_STASIS,
-    // grow/grow from different players → negate re-selecting ancient
-    sequence: [{ spellType: 'grow' }, { spellType: 'grow' }],
-    requiresDifferentPlayers: true,
-  },
+  STASIS,
   {
     name: 'Knowledge Draw',
     // grow/cancel → each player draws a card
@@ -1361,22 +1372,33 @@ export const RITUAL_RECIPES: ReadonlyArray<{ readonly name: string; readonly whe
 /** The damage that Cancel, Cancel and Spike add, after the stack, at the Spike's target. */
 const DOUBLE_CANCEL_SPIKE = 2;
 
+/** The first time that `plays` complete one stack ritual (findStackRitual). */
+function completedIn<P extends RitualPlay>(plays: readonly P[], { name, sequence, stopsAncients }: StackRitualDef): StackRitual<P> | null {
+  for (let start = 0; start + sequence.length <= plays.length; start++) {
+    const its = plays.slice(start, start + sequence.length);
+    if (!sequence.every((req, i) => matchesRitualEntry(its[i], req))) continue;
+    if (stopsAncients && (new Set(its.map(e => e.playerId)).size < 2 || its.some(e => e.asked))) continue;
+    if (its.some(e => e.takenBy !== undefined && !its.some(({ id }) => id === e.takenBy))) continue;
+    const at = start + sequence.length - 1;
+    return { name, by: plays[at].playerId, at, plays: its };
+  }
+  return null;
+}
+
+/** The two Grows of `plays` that lie in an Ancient Stasis: of three in turns only the first two, so the third brings its Ancient. */
+const inStasis = (plays: readonly StackPlay[]): ReadonlySet<string> => new Set(completedIn(plays, STASIS)?.plays.map(e => e.id));
+
 /**
  * The stack ritual that `plays` complete, the first in the list's order: its cards one right after the
  * other, by either player, and each of them done. A card that a Cancel took is not done, and breaks the
  * ritual, unless that Cancel is a card of the same ritual (the owner's rule, 27 Dec 2026): Grow, Cancel
- * draws also when the Cancel takes that Grow, but Grow, Grow is broken by a Cancel on either.
+ * draws also when the Cancel takes that Grow, but Grow, Grow is broken by a Cancel on either. Nor does a Grow that has
+ * brought its new Ancient already count for Grow, Grow: there is nothing left to stop.
  */
 export function findStackRitual<P extends RitualPlay>(plays: readonly P[]): StackRitual<P> | null {
-  for (const { name, sequence, requiresDifferentPlayers } of STACK_RITUAL_DEFS) {
-    for (let start = 0; start + sequence.length <= plays.length; start++) {
-      const its = plays.slice(start, start + sequence.length);
-      if (!sequence.every((req, i) => matchesRitualEntry(its[i], req))) continue;
-      if (requiresDifferentPlayers && new Set(its.map(e => e.playerId)).size < 2) continue;
-      if (its.some(e => e.takenBy !== undefined && !its.some(({ id }) => id === e.takenBy))) continue;
-      const at = start + sequence.length - 1;
-      return { name, by: plays[at].playerId, at, plays: its };
-    }
+  for (const def of STACK_RITUAL_DEFS) {
+    const done = completedIn(plays, def);
+    if (done) return done;
   }
   return null;
 }
@@ -1424,9 +1446,9 @@ function completeStackRitual(state: GameState, ritual: StackRitual): Struck {
     case 'Storm Flyer':
       next = notice(token('flyer_token'), `⚡ STORM FLYER: ${by} gets a 3/1 flyer.`);
       break;
-    case ANCIENT_STASIS:
+    case STASIS.name:
       // What it stops comes after it: finishStack.
-      next = notice(next, '🌀 ANCIENT STASIS: a Grow from each player, so neither chooses a new Ancient.');
+      next = notice(next, '🌀 ANCIENT STASIS: a Grow from each player, so neither of the two brings a new Ancient.');
       break;
     case 'Knowledge Draw':
       next = drawCards(drawCards(next, state.player1, 1), state.player2, 1);

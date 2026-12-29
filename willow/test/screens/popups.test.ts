@@ -175,7 +175,7 @@ describe('the windows over the board', () => {
     const s = combat();
     const windows = [
       yardPopup(s, willow, 'mine'), yardPopup(s, willow, 'opp'), stackResultPopup(s, s, willow, [], []), theirAncientPopup(s, willow, WILLOW, 'misty_isle'),
-      resultPopup({ ...s, winner: HUMAN, endReason: 'life' }, willow), noContestPopup('No contest'), newAncientPopup(s.p1State), damageChoicePopup(s),
+      resultPopup({ ...s, winner: HUMAN, endReason: 'life' }, willow), noContestPopup('No contest'), newAncientPopup(s, willow), damageChoicePopup(s),
       ritualTargetPopup({ ...s, pendingRitualTarget: { ritualName: 'Flock Control', uid: HUMAN } }, willow, []), finalBlowPopup(s, willow),
       theirFinalBlowPopup(s, willow), ritualsPopup(() => true), settingsPopup(false, false), autoPassPopup(), pausePopup(), stopPopup(null), stoppedPopup('combat'),
     ].map((html) => draw(html));
@@ -193,7 +193,7 @@ describe('the windows over the board', () => {
     const all = draw([
       turnPopup(false, hostile), resultPopup(over, hostile), yardPopup(over, hostile, 'opp'), noContestPopup(HOSTILE),
       stackPopup({ ...over, stack: [{ id: 's1', cardDefId: 'ignite', playerId: WILLOW, target: WILLOW }] as GameState['stack'] }, hostile),
-      finalBlowPopup(over, hostile), theirFinalBlowPopup(over, hostile), newAncientPopup({ ...over.p1State, ancient }),
+      finalBlowPopup(over, hostile), theirFinalBlowPopup(over, hostile), newAncientPopup({ ...over, p1State: { ...over.p1State, ancient }, stack: [{ id: 's1', cardDefId: 'ignite', playerId: WILLOW, target: WILLOW }] as GameState['stack'] }, hostile),
     ].join(''));
     expect(all.querySelectorAll('img[src="x"]')).toHaveLength(0);
     expect(all.textContent).toContain(HOSTILE);

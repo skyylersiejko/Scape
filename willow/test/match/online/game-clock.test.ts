@@ -48,6 +48,7 @@ function passOn(s: GameState): GameAction {
     case 'damageChoice': return { t: 'chooseDamageMode', mode: 'additive' };
     case 'discard': return { t: 'discard', cardId: getPlayerState(s, uid).hand.at(-1)!.id };
     case 'recycle': return { t: 'recycle', cardId: getOpponentState(s, uid).hand[0].id };
+    case 'newAncient': return { t: 'reselectAncient', defId: 'misty_isle' };
     default: return { t: 'passPriority' };
   }
 }

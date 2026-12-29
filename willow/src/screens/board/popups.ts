@@ -7,7 +7,7 @@ import { ANCIENTS, CARD_DEFS } from '../../game/constants';
 import { getOpponentState, getPartialRitualMatches, getPlayerState, foreseenPlays, strayed, unblockedAttackers } from '../../game/engine';
 import { finalBlowPlan } from '../../game/finalBlow';
 import type { YardUse } from '../../game/legal';
-import { finalBlowStriker } from '../../game/pending';
+import { finalBlowStriker, owedChoice } from '../../game/pending';
 import { damageOf, inPlay, isBeing, powerOf } from '../../game/rules';
 import { esc } from '../../ui/escape';
 import { logLineHtml } from '../../ui/logText';
@@ -15,8 +15,9 @@ import { ritualAttrs, ritualOfMessage } from '../../ui/ritualTips';
 import { icon } from '../../ui/icons';
 import { VOLUMES, type FxSettings } from '../../fx/settings';
 import { wonHow } from '../../ui/won';
-import type { CardInstance, GamePhase, GameState, PlayerGameState, StackPlay } from '../../types';
+import type { CardInstance, GamePhase, GameState, StackPlay } from '../../types';
 import { cardHtml, kindIcon, type CardLook } from './cards';
+import { windowTimePlace } from './clocks';
 import { PHASES, aimedAt, asTarget, capital, inWords, finalBlowLine, logHtml, ownedCard, phaseOf, stackLineShort, targetOf, type Seat } from './words';
 import type { Table } from './view';
 import '../../styles/dialogs.css';
@@ -96,23 +97,28 @@ function stackEntries(gs: GameState, seat: Seat): string {
   }).join('');
 }
 
-/** The cards on the stack over a phone's board, with whose move it is, and a Pass of its own while the player has priority. */
-export function stackPopup(gs: GameState, seat: Seat, early: string | null = null, keepElsewhere = false): string {
+/**
+ * The cards on the stack over a phone's board, with whose move it is, and a Pass of its own while the player has priority:
+ * nobody passes before a choice that is owed. `lastUse`: words.ts, stackLine. `keepElsewhere`: the button that keeps an
+ * early card stands at the board's foot.
+ */
+export function stackPopup(gs: GameState, seat: Seat, early: string | null = null, lastUse: string | null = null, keepElsewhere = false): string {
   if (gs.stack.length === 0) return '';
-  const mine = gs.priorityPlayer === seat.uid;
+  const owed = owedChoice(gs);
+  const mine = (owed?.uid ?? gs.priorityPlayer) === seat.uid;
 
   // In a final blow the striker holds priority over their blows: more may be added from the board, and
   // nothing answers until they pass.
   const strikes = mine && finalBlowStriker(gs) === seat.uid;
   const priority = strikes ? `<div class="priority-banner-player" id="final-blow-stack-line">${esc(finalBlowLine(gs, seat))}</div>`
-    : `<div class="priority-banner-${mine ? 'player' : 'theirs'}">${icon('bolt')} ${esc(stackLineShort(gs, seat, early))}</div>`;
+    : `<div class="priority-banner-${mine ? 'player' : 'theirs'}">${icon('bolt')} ${esc(stackLineShort(gs, seat, early, lastUse))}</div>`;
 
   return `
       <div class="stack-popup" data-drop="table">
         <div class="stack-title">${icon('stack')} STACK</div>
         ${priority}
         <div class="stack-list">${stackEntries(gs, seat)}</div>
-        ${mine ? button('btn-pass-in-stack', 'btn-gold w-full mt-8', `${icon('bolt')} Pass Priority`) : early !== null && !keepElsewhere ? keepButton('w-full mt-8') : ''}
+        ${mine && !owed ? button('btn-pass-in-stack', 'btn-gold w-full mt-8', `${icon('bolt')} Pass Priority`) : early !== null && !keepElsewhere ? keepButton('w-full mt-8') : ''}
       </div>`;
 }
 
@@ -150,10 +156,10 @@ export function stackColumn(gs: GameState, seat: Seat, cancelling: Table['cancel
       </div>`;
 }
 
-/** Pass Priority on a big board, at the right of the hand: the action bar's, or the stack's own while the bar has none. */
+/** Pass Priority on a big board, at the right of the hand: the action bar's, or the stack's own while the bar has none. Nobody passes before a choice that is owed. */
 export function passButton(gs: GameState, seat: Seat, pass: string, waits = false): string {
   if (waits) return keepButton();
-  const early = !pass && gs.stack.length > 0 && gs.priorityPlayer === seat.uid;
+  const early = !pass && gs.stack.length > 0 && gs.priorityPlayer === seat.uid && !owedChoice(gs);
   return pass || (early ? button('btn-pass-in-stack', 'btn-gold', `${icon('bolt')} Pass Priority`) : '');
 }
 
@@ -366,17 +372,24 @@ export const noContestPopup = (why: string): string => popup({
 
 // ── What the state asks of the player ────────────────────────────────────────
 
-/** The new Ancient of a Grow or of an exiled Cancel. */
-/** `aside`: cards lie on the stack, and the choice can wait until it is empty. */
-export const newAncientPopup = ({ ancient }: PlayerGameState, aside = false): string => popup({
-  aside,
-  id: 'ancient-choice-overlay', tone: 'gold', title: `${icon('ancient')} Choose a New Ancient`,
-  body: text(ancient
-    ? `It takes the place of ${CARD_DEFS[ancient.defId]?.name}, which goes back to the pile outside the game.`
-    : 'Yours has left the game. Any of the five can be the new one.')
-    + `<div class="dialog-choices">${ANCIENTS.map(defId =>
-      `<button class="btn-ancient-choice" data-defid="${defId}">${CARD_DEFS[defId].name}${small(CARD_DEFS[defId].description)}</button>`).join('')}</div>`,
-});
+/**
+ * The new Ancient of a Grow or of an exiled Cancel. The game waits for it. While cards wait on the stack it says which one
+ * comes next: that can decide which Ancient is wanted.
+ */
+export function newAncientPopup(gs: GameState, seat: Seat): string {
+  const { ancient } = getPlayerState(gs, seat.uid);
+  const next = gs.stack.at(-1);
+  return popup({
+    id: 'ancient-choice-overlay', tone: 'gold', title: `${icon('ancient')} Choose a New Ancient`,
+    body: text(ancient
+      ? `It takes the place of ${CARD_DEFS[ancient.defId]?.name}, which goes back to the pile outside the game.`
+      : 'Yours has left the game. Any of the five can be the new one.')
+      + (next ? text(`${icon('stack')} Next on the stack: <b>${esc(ownedCard(seat, next.playerId, next.cardDefId))}</b>${next.target ? ` → ${esc(targetOf(gs, seat, next.target, next.playerId))}` : ''}`) : '')
+      + `<div class="dialog-choices">${ANCIENTS.map(defId =>
+        `<button class="btn-ancient-choice" data-defid="${defId}">${CARD_DEFS[defId].name}${small(CARD_DEFS[defId].description)}</button>`).join('')}</div>`,
+    hint: windowTimePlace(),
+  });
+}
 
 /** What a ritual from the zone is aimed at. `aims`: everything that can be dealt damage. */
 export function ritualTargetPopup(gs: GameState, seat: Seat, aims: ReadonlyArray<{ readonly target: Target; readonly label: string }>): string {
@@ -478,7 +491,7 @@ const RULES: ReadonlyArray<readonly [title: string, rows: ReadonlyArray<readonly
     ['Power Summon', 'whoever cast the Grow gets a 2/2 Merfolk', 'Shroon, Spike, Grow'],
     ['Flame Wave', 'the opponent of whoever cast the Grow loses a landscape', 'Ignite, Ignite, Grow'],
     ['Storm Flyer', 'whoever cast the Ignite gets a 3/1 flyer', 'Flyer, Cancel, Ignite'],
-    ['Ancient Stasis', 'neither player chooses a new Ancient', 'Grow, Grow, one from each player'],
+    ['Ancient Stasis', 'neither of the two brings one', 'Grow, Grow, one from each player, before either has brought its new Ancient'],
     ['Knowledge Draw', 'each player draws a card', 'Grow, Cancel'],
     ['Stack War', 'whoever casts the last card before the stack is empty draws a card', 'five cards or more at once'],
   ]],
@@ -504,7 +517,7 @@ const RULES: ReadonlyArray<readonly [title: string, rows: ReadonlyArray<readonly
     ['Last Breath', 'the yard is exiled, your WP become 1, and nothing deals damage for the rest of the turn', '10 cards in your yard'],
   ]],
   ['Prices and damage', [
-    ['Grow', 'costs 3 more for each one you have cast this turn'],
+    ['Grow', 'costs 3 more for each one you have cast this turn. Its landscape and then your new Ancient come as soon as it resolves'],
     ['Ignite', 'deals 1 more for each other Ignite cast on the same stack that no Cancel takes'],
   ]],
   ['Three turns of yours in a row', [

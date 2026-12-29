@@ -130,6 +130,7 @@ async function playOne(p: Person, over: () => boolean): Promise<void> {
       continue;
     }
     tried.add(action.key);
+    if (action.selector.includes('.btn-ancient-choice')) await sleep(600); // that window takes no press in its first half second
     const seq = Number((await matchView(page)).seq);
     if (!(await click(page, action))) {
       tried.delete(action.key); // redrawn under the pointer: look again

@@ -14,6 +14,8 @@ export type Side = 'mine' | 'theirs';
 /** The places, as markup. */
 export const countdownPlace = (): string =>
   `<span id="priority-timer" class="priority-timer" hidden>${icon('timer')}<span class="priority-timer-text"></span></span>`;
+/** In the window for a new Ancient: on a phone it covers the countdown and the rope. */
+export const windowTimePlace = (): string => `<p class="dialog-time" aria-hidden="true" hidden>${icon('timer')}<span></span></p>`;
 /** Along the line between the two sides: at the edge of the player whose time it is. */
 export const ropePlace = (): string => '<div id="rope" class="rope" aria-hidden="true" hidden><i></i></div>';
 export const gameClockPlace = (side: Side): string =>
@@ -50,7 +52,10 @@ function showCountdown(board: ParentNode, { seat, now, deadline }: Time, asked: 
   const words = place?.querySelector<HTMLElement>('.priority-timer-text');
   if (!place || !words) return;
   place.hidden = !deadline;
-  if (!deadline) return say(words, '');
+  if (!deadline) {
+    showInWindow(board, null);
+    return say(words, '');
+  }
   // Of a turn clock its own time is shown, until the extra time runs: that is shown for itself, and so is what is left of the game clock.
   const left = Math.max(0, asked ? Math.min(asked.turn, asked.game) : deadline.at - now);
   const mine = deadline.actors.includes(seat.uid);
@@ -59,6 +64,17 @@ function showCountdown(board: ParentNode, { seat, now, deadline }: Time, asked: 
     : !mine ? seat.opponent : deadline.kind === 'blocks' ? 'blocks' : 'you';
   say(words, `${Math.ceil(left / 1000)}s · ${label}`);
   place.classList.toggle('is-urgent', left <= URGENT_MS);
+  showInWindow(board, mine ? left : null);
+}
+
+function showInWindow(board: ParentNode, left: number | null): void {
+  const line = board.querySelector<HTMLElement>('.dialog-time');
+  const words = line?.querySelector('span');
+  if (!line || !words) return;
+  line.hidden = left === null;
+  if (left === null) return;
+  say(words, `${Math.ceil(left / 1000)} s left`);
+  line.classList.toggle('is-urgent', left <= URGENT_MS);
 }
 
 function showRope(board: ParentNode, left: number | null, side: Side): void {

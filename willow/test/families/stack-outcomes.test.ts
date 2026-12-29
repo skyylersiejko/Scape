@@ -12,7 +12,7 @@ import { applyAction } from '../../src/game/reducer';
 import { stackLines, stackResultPopup } from '../../src/screens/board/popups';
 import type { Seat } from '../../src/screens/board/words';
 import type { CardInstance, GameState, PlayerGameState, StackEntry, StackPlay } from '../../src/types';
-import { pass, playsOf } from '../lib/stack';
+import { chooseNew, pass, playsOf } from '../lib/stack';
 import { MODES, P1, P2, card, deepFreeze, game, ids, lands, ok, player, viaReducer } from './fixtures';
 
 /** A stack entry, as `putOnStack` makes one. */
@@ -85,15 +85,18 @@ function mulberry32(seed: number): () => number {
   };
 }
 
-/** Both players pass until the stack is empty: every state before one of these passes, and what the last one brought. */
+/** Both players pass until the stack is empty, and choose the new Ancients on the way: every state before one of these passes, and what the last one brought. */
 function passedOut(s: GameState, ctx: ApplyCtx): { states: GameState[]; state: GameState; events: GameEvent[] } {
   const states = [s];
   for (;;) {
     const { state, events } = pass(deepFreeze(states[states.length - 1]), ctx);
     if (state.stack.length === 0) return { states, state, events };
-    states.push(state);
+    states.push(chooseNew(state, ctx).state);
   }
 }
+
+/** `plays` without the mark that a Grow gets when its player is asked for the new Ancient: what became of the card stays the same. */
+const untouched = (plays: readonly StackPlay[]): StackPlay[] => plays.map(({ asked: _, ...play }) => play);
 
 /** What came of the cards of the stack, read off the stack itself: a card that left it under another one was taken by that one. */
 function cameOf(states: readonly GameState[], end: GameState): StackPlay[] {
@@ -187,7 +190,7 @@ describe.each(MODES)('foreseenPlays and the window against the real resolution (
 
   it('the same stacks: nobody casts anything more, so it stays the same while the cards resolve, and the window says it to both players', () => {
     for (const { which, states, came } of stacks()) {
-      for (const on of states) expect(foreseenPlays(on), `${which}, ${on.stack.length} left`).toEqual(came);
+      for (const on of states) expect(untouched(foreseenPlays(on)), `${which}, ${on.stack.length} left`).toEqual(came);
       for (const uid of [P1, P2]) expect(stackLines(states[states.length - 1], seatOf(uid)), which).toEqual(expectedWindow(came, uid));
     }
   });

@@ -378,12 +378,18 @@ export async function pick(one: Player, two: Player, picks: [string, string]): P
   return x.turn === one.uid ? { first: one, second: two } : { first: two, second: one };
 }
 
-/** Settings, Concede, and yes to the game's question (the turn popup closed first: it covers the board). */
+/** Settings, Concede, and yes to the game's question. What covers the board is closed or answered first: the scripted players may have stopped in the middle of a move. */
 export async function concede(player: Player): Promise<void> {
   const { page } = player;
   await atRest(page);
   if (await page.$('#btn-turn-popup-okay')) await pressAs(player, '#btn-turn-popup-okay').catch(() => {});
   await page.waitForSelector('#turn-popup-overlay', { state: 'detached', timeout: 10_000 });
+  if (await page.$('#ancient-choice-overlay')) {
+    await sleep(600); // that window takes no press in its first half second
+    await pressAs(player, '#ancient-choice-overlay .btn-ancient-choice >> nth=0');
+    await page.waitForSelector('#ancient-choice-overlay', { state: 'detached', timeout: 10_000 });
+  }
+  await page.keyboard.press('Escape'); // a card's box, or its targets
   await pressAs(player, '#btn-settings');
   await pressAs(player, '#btn-settings-concede');
   await pressAs(player, '#btn-question-confirm');
@@ -545,6 +551,7 @@ async function playOne(p: Person, opts: PlayOptions, over: () => boolean): Promi
       continue;
     }
     tried.add(action.key);
+    if (action.selector.includes('.btn-ancient-choice')) await sleep(600); // that window takes no press in its first half second
     const done = p.touch ? await tapAction(p, action, now - began) : await clickAction(page, action);
     tapped = Date.now();
     if (!done) {

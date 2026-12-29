@@ -140,14 +140,18 @@ export function whatNow(v: View): string {
   const striker = finalBlowStriker(gs);
   if (striker !== null && striker !== seat.uid) return line(esc(theirFinalBlowLine(gs, seat)), ' id="final-blow-info"');
   const owed = owedChoice(gs);
-  if (owed && owed.uid !== seat.uid) return line(owed.kind === 'recycle' ? `${them} looks at your hand and chooses a card of it.` : `${them} discards a card.`);
+  if (owed && owed.uid !== seat.uid) {
+    return line(owed.kind === 'newAncient' ? `${them} chooses a new Ancient.`
+      : owed.kind === 'recycle' ? `${them} looks at your hand and chooses a card of it.` : `${them} discards a card.`);
+  }
+  if (owed?.kind === 'newAncient') return line(`Choose your new Ancient${gs.stack.length > 0 ? ': the next card of the stack waits for it' : ''}.`);
   if (willowThinks(gs, seat)) return `<span class="center-phase-desc willow-thinking">${them} is thinking…</span>`;
   const top = gs.stack.at(-1);
   if (top) {
     if (striker !== null && myPriority) return line(esc(finalBlowLine(gs, seat)), ' id="final-blow-stack-line"');
     if (table.cancelling?.held) return line('Let your Cancel go on the card that it takes.');
     if (table.cancelling && myPriority) return line(`${press()} the card on the stack that your Cancel takes. ${byFinger() ? 'Tap your Cancel again' : 'Escape'}: not now.`);
-    return line(esc(stackLine(gs, seat)));
+    return line(esc(stackLine(gs, seat, table.lastUse)));
   }
   if (gs.phase === 'combat') return line(fightLine(v));
   if (!myTurn) {

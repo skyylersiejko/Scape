@@ -21,6 +21,7 @@ import type { RulesTestEnvironment } from '@firebase/rules-unit-testing';
 import type { GameState } from '../../../src/types';
 import { applyAction } from '../../../src/game/reducer';
 import { getPlayerState } from '../../../src/game/engine';
+import { owedChoice } from '../../../src/game/pending';
 import { encodeAction } from '../../../src/game/actions/parse';
 import type { GameAction } from '../../../src/game/actions/types';
 import {
@@ -431,8 +432,11 @@ describe.skipIf(!DB_HOST)(`OnlineMatchSession on the emulators (${PROJECT_ID})`,
     expect(m.result!.dispute![alice.uid].seq).toBe(n + 1);
   }, 120_000);
 
-  /** A move of bob's that makes alice the pending player and leaves him three cards: for threeForOne(), out of turn. */
-  const handsOver = (s: GameState) => legalActions(s, bob.uid, bob.now()).find((l) => toActOf(l.next) === alice.uid && threeForOne(l.next, bob.uid));
+  /**
+   * A move of bob's that makes alice the pending player and leaves him three cards: for threeForOne(), out of turn. Not one
+   * after which she owes a choice, a new Ancient for instance: until then no other move is one, not for a modified client either.
+   */
+  const handsOver = (s: GameState) => legalActions(s, bob.uid, bob.now()).find((l) => toActOf(l.next) === alice.uid && !owedChoice(l.next) && threeForOne(l.next, bob.uid));
 
   it('a cheater who lies in head.toAct while the opponent is away: the returning client finds the out-of-turn entry (toAct)', async () => {
     const { mid, sA, sB, n, state } = await untilBobHandsOver();

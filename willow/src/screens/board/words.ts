@@ -2,7 +2,7 @@
 // at, the game's log. Everything here is plain text but `logHtml`; who puts it into markup escapes it.
 import { CARD_DEFS } from '../../game/constants';
 import { getOpponentState, getPlayerState } from '../../game/engine';
-import { opponentOf } from '../../game/pending';
+import { opponentOf, owedChoice } from '../../game/pending';
 import { inPlay } from '../../game/rules';
 import { esc } from '../../ui/escape';
 import { logLineHtml, logText } from '../../ui/logText';
@@ -113,9 +113,10 @@ export const hasPassed = (gs: GameState, uid: string): boolean => gs.passedBy ==
 
 /**
  * With cards on the stack, who may do what about the top one: whoever cast it goes on first, then the other one
- * (actions/priority.ts). Two passes resolve that card, in a final blow all of them.
+ * (actions/priority.ts). Two passes resolve that card, in a final blow all of them. `lastUse`: the player's Ancient that
+ * the Grow at the top is about to replace (GameScreen).
  */
-export function stackLine(gs: GameState, seat: Seat): string {
+export function stackLine(gs: GameState, seat: Seat, lastUse: string | null = null): string {
   const top = gs.stack[gs.stack.length - 1];
   const next = gs.finalBlow ? 'the stack' : 'the top card';
   const them = seat.opponent;
@@ -124,6 +125,7 @@ export function stackLine(gs: GameState, seat: Seat): string {
     return hasPassed(gs, seat.uid) ? `You passed. If ${them} passes too, ${next} resolves.`
       : top.playerId === seat.uid ? `${them} may answer ${card}.` : `${capital(card)} is on the stack. You can answer when ${them} passes.`;
   }
+  if (lastUse !== null) return `Use your ${lastUse} now, or pass: your Grow brings a new Ancient.`;
   if (hasPassed(gs, opponentOf(gs, seat.uid))) {
     return gs.finalBlow ? `${them} passed. If you pass too, ${next} resolves.`
       : top.playerId === seat.uid ? `${them} passed. Add a card, or pass too and ${card} resolves.` : `Answer ${card} with a spell, or pass too and it resolves.`;
@@ -132,13 +134,16 @@ export function stackLine(gs: GameState, seat: Seat): string {
 }
 
 /** The same in few words, for the small boards: their box is narrow (so no name, which can be long), and the top card and whose it is stand right beside them. */
-export function stackLineShort(gs: GameState, seat: Seat, early: string | null = null): string {
+export function stackLineShort(gs: GameState, seat: Seat, early: string | null = null, lastUse: string | null = null): string {
   const mine = gs.stack[gs.stack.length - 1].playerId === seat.uid;
   if (early !== null) return `Your ${early} goes out when they pass.`;
+  const owed = owedChoice(gs);
+  if (owed?.kind === 'newAncient') return owed.uid === seat.uid ? 'Choose your new Ancient.' : 'They choose a new Ancient.';
   if (gs.priorityPlayer !== seat.uid) {
     return hasPassed(gs, seat.uid) ? 'You passed. They may still answer.' : mine ? 'They may answer.' : 'You can answer when they pass.';
   }
   if (gs.finalBlow) return mine ? 'Your card is last: pass, and you win.' : 'Final blow! Ignite, Spike or pass.';
+  if (lastUse !== null) return 'Use your Ancient now, or pass.';
   return hasPassed(gs, opponentOf(gs, seat.uid)) ? (mine ? 'Add a card, or pass too.' : 'Answer with a spell, or pass too.') : mine ? 'Add a card, or pass.' : 'Answer it, or pass.';
 }
 

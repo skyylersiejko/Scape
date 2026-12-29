@@ -84,7 +84,7 @@ export function phoneBoard(v: View): string {
         </div>
 
         <div class="side-col">
-          ${table.over ? '' : `${stackPopup(gs, seat, table.early?.name, true)}${nextSteps(v)}`}
+          ${table.over ? '' : `${stackPopup(gs, seat, table.early?.name, table.lastUse, true)}${nextSteps(v)}`}
         </div>
       </div>
 

@@ -389,6 +389,24 @@ describe.each(SEATS)('the time that is added (%s has the turn)', (_seat, me) => 
     expect(clock(act(begun(combat, { [you]: { used: 35, extra: 4 } }), you, PASS, 2), you)).toMatchObject({ used: 35, length: 60, extra: 4 });
   });
 
+  // [who chooses, what they have used of the whole, what is left for the choice: with the 7 s of the Cancel, and 15 s at least]
+  it.each([[me, 60, 61, 15], [me, 50, 61, 17], [me, 0, 61, 67], [you, 45, 45, 15], [you, 30, 45, 21], [you, 0, 45, 45]] as const)(
+    'a new Ancient to choose: %s, who has used %i of %i s, has %i s left for it', (who, used, _whole, left) => {
+      const start = begun(patchPlayer(turnState(me, who), who, { hand: [card('c805', 'cancel')] }), { [who]: { used } });
+      const s = act(start, who, { t: 'exileCancel', cardId: 'c805' }, 3);
+      expect(getPending(s)).toEqual({ kind: 'newAncient', actors: [who] });
+      expect(wait(s).until - 3).toBeCloseTo(left, 6);
+    });
+
+  it('a new Ancient to choose after the other player has passed over the Grow: 15 s, also when nothing was left, and the 2 s before them', () => {
+    const grow = patchPlayer(turnState(me), me, { hand: [card('c805', 'grow')], willPower: 20 });
+    let s = act(begun(grow, { [me]: { used: 60 } }), me, { t: 'playCard', cardId: 'c805' }, 2.5);
+    s = act(act(s, me, CLAIM, 10), you, PASS, 11);
+    expect([getPending(s), wait(s), clock(s, you).length]).toEqual([{ kind: 'newAncient', actors: [me] }, { uid: me, since: 11, from: 13, until: 28 }, 45]);
+    // The time is up: they keep the Ancient that they have.
+    expect(getPlayerState(act(s, you, CLAIM, 28), me).ancient).toEqual(getPlayerState(grow, me).ancient);
+  });
+
   it('a card costs its time first: what it takes of the clock is charged before its 7 s come', () => {
     const s = act(begun(turnState(me)), me, landscape(me), 62);
     expect([clock(s, me), wait(s)]).toMatchObject([{ used: 60, length: 68 }, { since: 62, until: 70 }]);

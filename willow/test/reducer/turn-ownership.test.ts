@@ -16,7 +16,7 @@ const NOT_YOUR_TURN = 'it is not your turn';
 
 /**
  * P1 can take each any-time action on its own: a landscape parked in the ritual
- * zone, a new Ancient owed after Grow, and an Ignite Surge target held.
+ * zone, and an Ignite Surge target held.
  */
 function ready(s: GameState): GameState {
   const ps = getPlayerState(s, P1);
@@ -25,7 +25,6 @@ function ready(s: GameState): GameState {
     ...patchPlayer(s, P1, {
       battlefield: ps.battlefield.filter(c => c.id !== parked.id),
       ritualZone: [parked],
-      needsNewAncient: true,
     }),
     pendingRitualTarget: { ritualName: 'Ignite Surge', uid: P1, igniteBoost: 1 },
   };
@@ -37,7 +36,6 @@ const ANY_TIME: Array<[string, unknown]> = [
   ['discardThree', { t: 'discardThree', cardIds: [cid(P1, 'can'), cid(P1, 'ins'), cid(P1, 'land')] }],
   ['ritualAdd', { t: 'ritualAdd', cardId: cid(P1, 'l1') }],
   ['ritualRemove', { t: 'ritualRemove', cardId: cid(P1, 'l3') }],
-  ['reselectAncient', { t: 'reselectAncient', defId: 'field_of_imagination' }],
   ['resolveRitualTarget', { t: 'resolveRitualTarget', target: 'opponent' }],
   ['cancelRitualTarget', { t: 'cancelRitualTarget' }],
 ];
@@ -106,6 +104,55 @@ describe('online, only the pending player acts (CONTRACT §8.1)', () => {
   });
 });
 
+// A new Ancient is chosen as soon as its Grow has resolved, whoever's turn it is, and the game waits for it (protocol 10;
+// before that, one owed in the other player's turn could be chosen only once the game waited for its player again).
+describe.each([['online', online], ['against Willow', local]] as const)('a new Ancient to choose comes before anything else, %s (CONTRACT §7)', (_mode, ctx) => {
+  const CHOOSE = { t: 'reselectAncient', defId: 'field_of_imagination' };
+  const owing = (s: GameState, ...uids: string[]): GameState => uids.reduce((at, uid) => patchPlayer(at, uid, { needsNewAncient: true }), s);
+  /** What a player could do besides. Each would be taken from P1 in one of the states below, or refused for another reason. */
+  const ELSE: unknown[] = [...ANY_TIME.map(([, action]) => action), { t: 'passPriority' }, { t: 'advancePhase' }, { t: 'endTurn' }, { t: 'useAncient' },
+    { t: 'playCard', cardId: cid(P1, 'ign1'), target: 'opponent' }];
+  const WAITS: Array<[string, GameState]> = [
+    ...P2_PENDING.filter(([name]) => name !== 'a discard P2 owes'),
+    ['P1\'s main phase', turnState(P1)], ['P1 answering on P2\'s turn', withStack(turnState(P2), P2, P1)], ['P1\'s attack before the damage', combatState(P1, 'pre-damage')],
+  ];
+
+  it.each(WAITS)('P1 chooses it, whatever the game waited for: %s', (_name, s) => {
+    const state = owing(ready(s), P1);
+    expect(getPending(state)).toEqual({ kind: 'newAncient', actors: [P1] });
+    for (const action of ELSE) {
+      expect(rejected(run(applyAction, state, P1, action, ctx()))).toBe('choose a new Ancient first');
+      expect(rejected(run(applyAction, state, P2, action, ctx()))).toBe('the other player chooses a new Ancient first');
+    }
+    expect(rejected(run(applyAction, state, P2, CHOOSE, ctx()))).toBe('the other player chooses a new Ancient first');
+    const chosen = accepted(run(applyAction, state, P1, CHOOSE, ctx()));
+    expect([getPlayerState(chosen, P1).ancient?.defId, getPlayerState(chosen, P1).needsNewAncient]).toEqual(['field_of_imagination', false]);
+    // Then the game goes on where it stood.
+    expect([getPending(chosen), chosen.priorityPlayer, chosen.stack]).toEqual([getPending(s), s.priorityPlayer, s.stack]);
+  });
+
+  it.each([P1, P2])('one of each player on %s\'s turn: the turn player chooses first', (turn) => {
+    const state = owing(turnState(turn), P1, P2);
+    const [first, second] = turn === P1 ? [P1, P2] : [P2, P1];
+    expect(getPending(state)?.actors).toEqual([first]);
+    expect(rejected(run(applyAction, state, second, CHOOSE, ctx()))).toBe('the other player chooses a new Ancient first');
+    const one = accepted(run(applyAction, state, first, CHOOSE, ctx()));
+    expect(getPending(one)).toEqual({ kind: 'newAncient', actors: [second] });
+    expect(getPending(accepted(run(applyAction, one, second, CHOOSE, ctx())))).toEqual({ kind: 'main', actors: [turn] });
+  });
+
+  it('the other player may concede meanwhile, and claim the time once it is over: the one who did not choose keeps the Ancient they have', () => {
+    const state = waiting(owing(withStack(turnState(P2), P2, P2), P1));
+    expect(accepted(run(applyAction, state, P2, { t: 'concede' }, ctx(T0 + 1))).winner).toBe(P1);
+    expect(rejected(run(applyAction, state, P2, { t: 'claimTimeout' }, ctx(T0 + 46_999)))).toBe('the deadline has not passed');
+    const late = accepted(run(applyAction, state, P2, { t: 'claimTimeout' }, ctx(T0 + 47_000)));
+    expect([getPlayerState(late, P1).ancient, getPlayerState(late, P1).needsNewAncient, late.timeouts]).toEqual([getPlayerState(state, P1).ancient, false, { [P1]: 1 }]);
+    expect(late.log.at(-1)).toBe(`${P1} chose no new Ancient in time.`);
+    // The Ignite under it is still there, and the turn player has priority over it as before.
+    expect([getPending(late), late.stack]).toEqual([{ kind: 'stack', actors: [P2] }, state.stack]);
+  });
+});
+
 // Adapted from the engine review of 3 Dec 2026 (F1, find-authz and find-determinism):
 // the states come from a real online genesis, with zones arranged for the scenario.
 describe('engine review F1: the player who is not toAct cannot act out of turn online', () => {
@@ -124,7 +171,7 @@ describe('engine review F1: the player who is not toAct cannot act out of turn o
     return accepted(applyAction(a, B, { t: 'selectAncient', defId: 'smoldering_volcano' }, online(T0 + 2000)));
   }
 
-  /** H's play1 with priority (toAct H). C has a landscape, two Wasps and a Grow reselect owed; H has a Shroon. */
+  /** H's play1 with priority (toAct H). C has a landscape and two Wasps; H has a Shroon. */
   function midTurn(): { s: GameState; H: string; C: string } {
     const s0 = onlineStart();
     const H = s0.currentTurn;
@@ -132,20 +179,18 @@ describe('engine review F1: the player who is not toAct cannot act out of turn o
     let s: GameState = { ...s0, phase: 'play1', priorityPlayer: H };
     s = patch(s, C, {
       battlefield: [...getPlayerState(s, C).battlefield, card('c901', 'landscape'), card('c902', 'wasp'), card('c903', 'wasp')],
-      needsNewAncient: true,
     });
     s = patch(s, H, { battlefield: [...getPlayerState(s, H).battlefield, card('c904', 'shroon')] });
     return { s, H, C };
   }
 
-  it('in H\'s main phase, C cannot sacrifice, use the ritual zone or reselect an Ancient', () => {
+  it('in H\'s main phase, C cannot sacrifice or use the ritual zone', () => {
     const { s, H, C } = midTurn();
     expect(getPending(s)).toEqual({ kind: 'main', actors: [H] });
     const attacks: unknown[] = [
       { t: 'sacrificeLandscape', cardId: 'c901' },
       { t: 'ritualAdd', cardId: 'c901' },
       { t: 'ritualAdd', cardId: 'c902' },
-      { t: 'reselectAncient', defId: 'field_of_imagination' },
     ];
     expect(attacks.filter(a => applyAction(s, C, a, online(NOW)).ok)).toEqual([]);
     // Against Willow every one of them is taken: there nobody needs priority for these.

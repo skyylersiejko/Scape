@@ -400,6 +400,7 @@ describe('casting Cancel', () => {
     expect(ctl.acts).toEqual([{ t: 'exileCancel', cardId: inHand(ANN, 1) }]);
     expect(getPlayerState(ctl.state, ANN)).toMatchObject({ willPower: before.willPower - 3, hand: [], exile: [{ id: inHand(ANN, 1) }], needsNewAncient: true });
     expect(q(el, '.btn-ancient-choice')).not.toBeNull();
+    await vi.advanceTimersByTimeAsync(500); // for so long the window takes no press
     await click(el, '.btn-ancient-choice[data-defid="cavern_of_the_see"]');
     expect(getPlayerState(ctl.state, ANN).ancient!.defId).toBe('cavern_of_the_see');
   });

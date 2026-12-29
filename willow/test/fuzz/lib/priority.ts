@@ -11,8 +11,13 @@
 // - the history of the stack tells of an Ignite or a Spike that did not hit what it was aimed at;
 // - the steps of a turn come in their order;
 // - the stack ritual comes with the stack's last card, and never before; a card that was
-//   countered breaks it, unless the Cancel that took the card is one of its own; whoever's
-//   Grow resolved chooses a new Ancient, unless it was an Ancient Stasis.
+//   countered breaks it, unless the Cancel that took the card is one of its own;
+// - a Grow does all it says as it resolves: its landscape comes, and then its player chooses a new
+//   Ancient, once for each Grow, before anybody does anything else, the turn player first where both
+//   have one to choose. Only the two Grows of an Ancient Stasis (one of each player, one played right
+//   after the other, neither countered; the first two of three in turns) wait: for the ritual that stops
+//   them, for the card that breaks it, or for the end of the stack when another ritual comes first. A
+//   Grow whose player has been asked is no card of an Ancient Stasis any more.
 // Once a final-blow window is open or the game is over, other rules hold (invariants.ts).
 import type { GameState, StackEntry, StackPlay } from '../../../src/types';
 import type { GameAction, Uid } from '../../../src/game/actions/types';
@@ -70,13 +75,24 @@ function ritualOf(plays: readonly StackPlay[]): { says: string | null; broken: b
     for (let i = 0; i + cards.length <= plays.length; i++) {
       const its = plays.slice(i, i + cards.length);
       if (!cards.every((fits, k) => fits(its[k].defId))) continue;
-      if (bothPlayers && its.every(p => p.playerId === its[0].playerId)) continue;
+      if (bothPlayers && (its.every(p => p.playerId === its[0].playerId) || its.some(p => p.asked))) continue;
       if (its.every(p => p.takenBy === undefined || its.some(q => q.id === p.takenBy))) return { says, broken };
       broken = true;
     }
   }
   return { says: null, broken };
 }
+
+/** The first two Grows of `plays` that lie in an Ancient Stasis: one of each player, right beside each other, neither countered nor asked for already. */
+const inStasis = (plays: readonly StackPlay[]): ReadonlySet<string> => {
+  const pairs = plays.map((one, i) => [one, plays[i + 1]]);
+  const [first] = pairs.filter(its => its.every(p => p?.defId === 'grow' && p.takenBy === undefined && !p.asked) && its[0].playerId !== its[1].playerId);
+  return new Set(first?.map(p => p.id));
+};
+
+const choosesNew = (s: GameState, uid: Uid): boolean => (uid === s.player1 ? s.p1State : s.p2State).needsNewAncient === true;
+/** Whom the game waits for to choose a new Ancient, the turn player first; null when nobody has one to choose. */
+const chooserOf = (s: GameState): Uid | null => [s.currentTurn, other(s, s.currentTurn)].find(uid => choosesNew(s, uid)) ?? null;
 
 /** Why the Ignite or Spike `top` does not hit what it is aimed at when it resolves in `s`; undefined when it does, and for every other card. */
 function missed(s: GameState, { cardDefId, playerId, target }: StackEntry): StackPlay['did'] {
@@ -106,8 +122,16 @@ export interface PriorityStats {
   brokenRituals: number;
   /** Ignites and Spikes that did not hit what they were aimed at. */
   missed: number;
+  /** New Ancients asked for: by a Grow, those of them over cards that still waited, and those that an Ancient Stasis held back at first; and how many were chosen, or let go by. */
+  grown: number;
+  grownOverMore: number;
+  heldBack: number;
+  chosen: number;
+  /** Stacks at whose end an Ancient Stasis lay there and another ritual came first. */
+  outranked: number;
 }
-export const noPriorityStats = (): PriorityStats => ({ resolved: 0, withMoreBelow: 0, stepsPassed: 0, stackRituals: 0, brokenRituals: 0, missed: 0 });
+export const noPriorityStats = (): PriorityStats =>
+  ({ resolved: 0, withMoreBelow: 0, stepsPassed: 0, stackRituals: 0, brokenRituals: 0, missed: 0, grown: 0, grownOverMore: 0, heldBack: 0, chosen: 0, outranked: 0 });
 
 /** Who has passed in a row, step after step of one game, and what breaks the rules above. */
 export class PriorityWatch {
@@ -142,6 +166,20 @@ export class PriorityWatch {
       }
     }
     if (prev.finalBlow || next.finalBlow || next.winner || next.aborted) return out;
+
+    const chooser = chooserOf(prev);
+    if (chooser !== null) {
+      // The game waits for the new Ancient alone: nothing else moves, whoever would have priority.
+      const wait = getPending(prev)!;
+      if (wait.kind !== 'newAncient' || wait.actors.join() !== chooser) bad('owed', `${chooser} has a new Ancient to choose, and the game waits for ${show(wait)}`);
+      if (who !== chooser || (action.t !== 'reselectAncient' && action.t !== 'claimTimeout')) bad('owed', `${what}, while ${chooser} has a new Ancient to choose`);
+      if (choosesNew(next, chooser)) bad('owed', `${what}: the choice is still open`);
+      if (left.length + cast.length > 0 || moved || next.priorityPlayer !== prev.priorityPlayer || show(next.stackHistoryPlays) !== show(prev.stackHistoryPlays)) {
+        bad('owed', `${what}: more happened than the choice of an Ancient`);
+      }
+      this.stats.chosen += 1;
+      return out;
+    }
 
     if (left.length > 0) {
       if (!bothPassed) bad('priority', `${what}: ${left.map(e => e.cardDefId).join(', ')} left the stack before both had passed in a row`);
@@ -197,23 +235,33 @@ export class PriorityWatch {
 
     const did = missed(prev, top);
     if (did) this.stats.missed += 1;
-    const plays = prev.stackHistoryPlays.map(p => (p.id === taken?.id ? { ...p, takenBy: top.id } : did && p.id === top.id ? { ...p, did } : p));
-    const { says, broken } = ritualOf(plays);
+    const played = prev.stackHistoryPlays.map(p => (p.id === taken?.id ? { ...p, takenBy: top.id } : did && p.id === top.id ? { ...p, did } : p));
+    const { says, broken } = ritualOf(played);
     const said = RECIPES.map(r => r.says).filter(x => ritualMessages(next).some(m => m.includes(`${x}:`)));
+    const cards = played.map(p => `${p.defId}(${p.playerId}${p.takenBy ? ', countered' : ''}${p.asked ? ', asked' : ''})`).join(' ');
+
+    // The Grows that have resolved and not asked yet: they ask now, but for the two of an Ancient Stasis.
+    const waiting = played.filter(p => p.defId === 'grow' && p.takenBy === undefined && !p.asked && !next.stack.some(e => e.id === p.id));
+    const stasis = inStasis(played);
+    const holds = next.stack.length > 0 || says === STASIS;
+    const asks = waiting.filter(p => !(holds && stasis.has(p.id)));
+    for (const uid of [prev.player1, prev.player2]) {
+      const due = asks.some(p => p.playerId === uid);
+      if (choosesNew(next, uid) !== due) bad('ritual', `${what}: ${cards}; ${uid} ${choosesNew(next, uid) ? 'chooses' : 'does not choose'} a new Ancient (${next.stack.length} card(s) left, ${stasis.size} Grows in an Ancient Stasis)`);
+    }
+    if (!holds && stasis.size > 0) this.stats.outranked += 1;
+    this.stats.grown += asks.length;
+    if (next.stack.length > 0) this.stats.grownOverMore += asks.length;
+    this.stats.heldBack += asks.filter(p => p.id !== top.id).length;
+
     if (next.stack.length > 0) {
+      const plays = played.map(p => (asks.includes(p) ? { ...p, asked: true } : p));
       if (said.length > 0) bad('ritual', `${what}: ${said.join(', ')} with ${next.stack.length} card(s) still on the stack`);
       if (show(next.stackHistoryPlays) !== show(plays)) bad('history', `${what}: the plays are ${show(next.stackHistoryPlays)}, expected ${show(plays)}`);
       return;
     }
-    const cards = plays.map(p => `${p.defId}(${p.playerId}${p.takenBy ? ', countered' : ''})`).join(' ');
     if (show(said) !== show(says ? [says] : [])) bad('ritual', `${what}: ${cards} made ${said.join(', ') || 'no ritual'}, the rules say ${says ?? 'none'}`);
     if (says) this.stats.stackRituals += 1;
     if (broken) this.stats.brokenRituals += 1;
-    for (const uid of [prev.player1, prev.player2]) {
-      const needs = (s: GameState) => (uid === s.player1 ? s.p1State : s.p2State).needsNewAncient === true;
-      const grew = plays.some(p => p.defId === 'grow' && p.playerId === uid && p.takenBy === undefined);
-      const due = needs(prev) || (grew && says !== STASIS);
-      if (needs(next) !== due) bad('ritual', `${what}: ${cards}; ${uid} ${needs(next) ? 'chooses' : 'does not choose'} a new Ancient (${says ?? 'no ritual'})`);
-    }
   }
 }

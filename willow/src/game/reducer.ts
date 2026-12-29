@@ -24,10 +24,19 @@ const BEFORE_START: ReadonlySet<ActionType> = new Set<ActionType>(['selectAncien
  * (CONTRACT.md §7).
  */
 const ANY_TIME: ReadonlySet<ActionType> = new Set<ActionType>(['concede', 'claimTimeout', 'claimAbandon']);
-/** The refusal of anything else, while a choice is owed. */
-const OWED_FIRST = { discard: 'discard a card first', recycle: 'choose a card of the opponent\'s hand first' } as const;
-/** And of anything by the player whose hand that is: it stays as it is until the card is chosen. */
-const HAND_SHOWN = 'the other player chooses a card of your hand first';
+/** The one move that answers a choice that is owed, and the refusal of any other. */
+const OWED = {
+  discard: { by: 'discard', first: 'discard a card first' },
+  recycle: { by: 'recycle', first: 'choose a card of the opponent\'s hand first' },
+  newAncient: { by: 'reselectAncient', first: 'choose a new Ancient first' },
+} as const;
+/**
+ * And of anything by the other player meanwhile: the hand that is shown stays as it is until its card is chosen, and
+ * the game waits for a new Ancient before the next card of the stack.
+ */
+const OWED_BY_THEM = {
+  recycle: 'the other player chooses a card of your hand first', newAncient: 'the other player chooses a new Ancient first',
+} as const;
 /** Every other action is voluntary and resets the actor's consecutive-timeout count. */
 const NOT_VOLUNTARY: ReadonlySet<ActionType> = new Set<ActionType>(['claimTimeout', 'claimAbandon']);
 /** The moves that pass priority or are over with a step (actions/priority.ts), and the timeout that does it for a player. */
@@ -83,8 +92,8 @@ function reduce(table: HandlerTable, state: GameState, actor: Uid, raw: unknown,
   if (!isStarted(state) && !BEFORE_START.has(action.t)) return fail('both Ancients must be chosen first');
   const owed = owedChoice(state);
   if (owed && !ANY_TIME.has(action.t)) {
-    if (owed.uid === actor && action.t !== owed.kind) return fail(OWED_FIRST[owed.kind]);
-    if (owed.uid !== actor && owed.kind === 'recycle') return fail(HAND_SHOWN);
+    if (owed.uid === actor && action.t !== OWED[owed.kind].by) return fail(OWED[owed.kind].first);
+    if (owed.uid !== actor && owed.kind !== 'discard') return fail(OWED_BY_THEM[owed.kind]);
   }
   // A final-blow window: the striker may only strike or pass, and the opponent only
   // race once the striker has passed it priority.
@@ -104,7 +113,7 @@ function reduce(table: HandlerTable, state: GameState, actor: Uid, raw: unknown,
   // Online turn ownership: the pending player is head.toAct, the only player the
   // rules let move. Checked after the family's gate, so a move that is illegal
   // anyway keeps its family's reason; what it refuses are the actions local play
-  // allows at any time (sacrifices, the ritual zone, Grow's reselect).
+  // allows at any time (sacrifices, the ritual zone).
   if (ctx.online && isStarted(state) && !ANY_TIME.has(action.t) && pendingBefore?.actors[0] !== actor) {
     return fail('it is not your turn');
   }

@@ -134,6 +134,7 @@ export const WILLOW_MS = 30_000;
 export const COUNTS_AS_MISSED: Readonly<Record<PendingKind, boolean>> = {
   discard: true,
   recycle: true,
+  newAncient: true,
   finalBlow: true,
   stack: true,
   damageChoice: true,
