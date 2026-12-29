@@ -241,4 +241,36 @@ describe("a match's words in the ritual zone", () => {
       }
     }));
   }, 60_000);
+
+  it('on the small board what a card of the zone says keeps clear of the tab, and in the window', async () => {
+    await Promise.all(([[601, 600], [700, 700], [820, 1180], [900, 1000]] as const).map(async ([width, height]) => {
+      const context = await browser.newContext({ viewport: { width, height } });
+      try {
+        const page = await context.newPage();
+        for (const scene of ['starting', 'waiting', 'crowd']) { // one card, two, four
+          await page.goto(`${url}?scene=${scene}&around=casual&time=calm`);
+          await page.waitForFunction(() => (window as unknown as { __board?: { ready: boolean } }).__board?.ready === true);
+          const cards = await page.locator('#ritual-zone .card').all();
+          expect(cards.length).toBeGreaterThan(0);
+          for (const card of cards) {
+            const at = (await card.boundingBox())!;
+            await page.mouse.move(at.x + 12, at.y + at.height * 0.6);
+            const tip = card.locator('.tooltip');
+            await tip.waitFor({ state: 'visible' });
+            const [letters, right] = await tip.evaluate((el) => {
+              const words = document.createRange();
+              words.selectNodeContents(el);
+              return [words.getBoundingClientRect().left, el.getBoundingClientRect().right];
+            });
+            const tab = (await page.locator('#btn-match-chat').boundingBox())!;
+            expect(letters, `${width} x ${height}, ${scene}`).toBeGreaterThanOrEqual(tab.x + tab.width);
+            expect(right, `${width} x ${height}, ${scene}`).toBeLessThanOrEqual(width);
+            await page.mouse.move(1, 1);
+          }
+        }
+      } finally {
+        await context.close().catch(() => {});
+      }
+    }));
+  }, 60_000);
 });
