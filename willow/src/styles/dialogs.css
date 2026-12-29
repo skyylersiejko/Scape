@@ -174,7 +174,6 @@
    the stack waits for its answer. Each place keeps the clock, the stack, the sentence, the hand and Pass Priority free. */
 .overlay.is-aside { align-items: flex-start; padding-top: calc(8px + env(safe-area-inset-top)); background: none; pointer-events: none; z-index: 650; }
 .overlay.is-aside > .dialog { width: min(460px, calc(100vw - 24px)); pointer-events: auto; }
-.dialog-option.is-plain { color: inherit; }
 .wide .overlay.is-aside > .dialog { max-height: calc(39dvh - 14px); }
 /* At the top of the board there is little room for them. */
 .is-aside > .dialog.is-told { gap: 8px; }

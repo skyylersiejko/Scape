@@ -40,10 +40,10 @@ import { attachDragging, type Zone } from './board/dragging';
 import { phoneBoard } from './board/phoneBoard';
 import {
   RITUALS, autoPassPopup, damageChoicePopup, finalBlowPopup, logPopup, newAncientPopup, noContestPopup, pausePopup, resultPopup, ritualTargetPopup,
-  ritualsPopup, settingsPopup, stackPopup, stackResultPopup, stopPopup, stoppedPopup, theirAncientPopup, theirFinalBlowPopup, toCancel, turnPopup, yardPopup,
+  ritualsPopup, settingsPopup, stackPopup, stackResultPopup, stopPopup, stoppedPopup, theirAncientPopup, theirFinalBlowPopup, turnPopup, yardPopup,
 } from './board/popups';
 import { smallBoard } from './board/smallBoard';
-import { boardData, boardView, moreAttackers, type Table } from './board/view';
+import { boardData, boardView, moreAttackers, toCancel, type Table } from './board/view';
 import { wideBoard } from './board/wideBoard';
 import { hasPassed, inWords, ownedCard, targetOf, type Seat } from './board/words';
 import '../styles/board.css';
@@ -177,14 +177,14 @@ export class GameScreen {
   private inView: { readonly message: string; readonly at: number } | null = null;
   private gameState: GameState;
   private selectedCard: string | null = null;
-  /** On the wide board, the Cancel of the hand that the player aims at a card on the stack, also `selectedCard` (castCancel). */
-  private cancelling: string | null = null;
+  /** On the wide board, the Cancel of the hand that the player aims at a card on the stack, also `selectedCard`: they drag it (`held`, dragCancel), or it had to ask (castCancel). */
+  private cancelling: { readonly cardId: string; readonly held: boolean } | null = null;
   /**
    * A spell that was pressed while the other player still goes first over the stack: it goes out by itself once they pass
    * (play, goEarly). `top`: the card on top of the stack then, and `wp`: what the player had. With another card there, or
-   * with fewer WP, the spell stays with them.
+   * with fewer WP, the spell stays with them. `at`: the card on the stack that a Cancel was let go on, or that its box named.
    */
-  private early: { readonly cardId: string; readonly top: string; readonly wp: number } | null = null;
+  private early: { readonly cardId: string; readonly top: string; readonly wp: number; readonly at?: string } | null = null;
   /**
    * A card goes out by itself, or its window opens: until then, and for a moment after it, no press counts, as something
    * else lies where the player pressed (guardDoubleClick). `card`: it is still on its way.
@@ -337,6 +337,7 @@ export class GameScreen {
     }, true);
     this.releaseDrags = attachDragging(this.container, {
       onZone: (cardId, zone, pick) => this.dropOnZone(cardId, zone, pick),
+      onHeld: (cardId) => this.dragCancel(cardId),
       anywhere: (cardId) => this.spellInHand(cardId) !== undefined,
       onHandCard: (cardId, onto) => this.reorderHand(cardId, onto),
     });
@@ -1163,8 +1164,7 @@ export class GameScreen {
     // pressing it says why (useAncientFlow).
     if (where.mine && where.zone === 'ancient' && !actions.some(a => a.t === 'useAncient')) actions.push({ t: 'useAncient' });
     const items = sheetItems(actions);
-    const play = this.playItem(gs, where);
-    if (play) items.unshift(play);
+    items.unshift(...this.playItems(gs, where));
     // With nothing to do with it but play it, read it, or discard it with two more, the details at once. They stay: the
     // card may come into play while it is read.
     if (items.every(({ id }) => READS.has(id))) this.sheet = { ...this.sheet, details: true };
@@ -1174,22 +1174,26 @@ export class GameScreen {
     return { card: where.card, mine: where.mine, price, items, details: this.sheet.details };
   }
 
-  /** The first item of the box of a card that can be played: any card of the hand, and a spell that lies in the player's ritual zone. */
-  private playItem(gs: GameState, { card, mine, zone }: SeenCard): SheetItem | null {
+  /**
+   * The first items of the box of a card that can be played: any card of the hand, and a spell that lies in the player's
+   * ritual zone. A Cancel has one for each card on the stack: first the one that a click takes, then from the top down.
+   */
+  private playItems(gs: GameState, { card, mine, zone }: SeenCard): SheetItem[] {
     const spell = CARD_DEFS[card.defId]?.type === 'spell';
-    if (!mine || this.gamePhase !== 'playing' || !(zone === 'hand' || (zone === 'ritual' && spell))) return null;
-    if (zone === 'ritual') return { id: 'play', icon: 'play', label: 'Take it back and cast it' };
-    if (!spell) return { id: 'play', icon: 'play', label: 'Play it' };
-    const [only] = gs.stack;
-    const takes = card.defId === 'cancel' && gs.stack.length === 1 && only.playerId !== this.seat.uid && !gs.finalBlow;
-    return { id: 'play', icon: 'play', label: takes ? `Cast it on ${ownedCard(this.seat, only.playerId, only.cardDefId)}` : 'Cast it' };
+    if (!mine || this.gamePhase !== 'playing' || !(zone === 'hand' || (zone === 'ritual' && spell))) return [];
+    const play = (label: string, at?: string): SheetItem => ({ id: 'play', icon: 'play', label, at });
+    if (zone === 'ritual') return [play('Take it back and cast it')];
+    if (card.defId !== 'cancel' || gs.stack.length === 0 || gs.finalBlow) return [play(spell ? 'Cast it' : 'Play it')];
+    const items = gs.stack.map((e, i) => play(`Cast it on ${ownedCard(this.seat, e.playerId, e.cardDefId)}${gs.stack.length > 1 ? ` (${i + 1})` : ''}`, e.id)).reverse();
+    const first = toCancel(gs, this.seat.uid)?.id;
+    return [...items.filter(({ at }) => at === first), ...items.filter(({ at }) => at !== first)];
   }
 
   private attachSheetListeners(): void {
     const sheet = this.sheet;
     if (!sheet) return;
     attachSheet(this.container, () => this.clock.now(), sheet.openedAt,
-      (item) => this.chooseSheetItem(item), () => this.closeSheet());
+      (item, at) => this.chooseSheetItem(item, at), () => this.closeSheet());
     this.container.querySelector<HTMLElement>('#card-sheet .card-sheet')?.focus();
   }
 
@@ -1202,9 +1206,9 @@ export class GameScreen {
    * An item of the sheet runs the same code as the mouse's way to the same move: the drop on the
    * ritual zone, the click on a being, the button at the hand. The
    * sheet closes first, without a render, so that a dialog the item opens (Smoldering Volcano's
-   * targets, the three cards to discard) stays.
+   * targets, the three cards to discard) stays. `at`: the card on the stack that the item names.
    */
-  private chooseSheetItem(item: SheetItemId): void {
+  private chooseSheetItem(item: SheetItemId, at?: string): void {
     const sheet = this.sheet;
     if (!sheet) return;
     if (item === 'details') {
@@ -1214,7 +1218,7 @@ export class GameScreen {
     }
     this.closeSheet();
     switch (item) {
-      case 'play': void this.playFrom(sheet.cardId); break;
+      case 'play': void this.playFrom(sheet.cardId, at); break;
       case 'use-ancient': this.useAncientFlow(); break;
       case 'exile-cancel': this.tryMove({ t: 'exileCancel', cardId: sheet.cardId }); break;
       case 'discard-three': this.dialogs.discardThree([sheet.cardId]); break;
@@ -1360,17 +1364,17 @@ export class GameScreen {
    * is aimed no longer once it has left the hand, the stack is empty, or the board is not the wide one any more.
    */
   private aimedCancel(gs: GameState, wide: boolean): Table['cancelling'] {
-    const cardId = this.cancelling;
-    if (cardId === null) return null;
+    if (this.cancelling === null) return null;
+    const { cardId, held } = this.cancelling;
     const me = getPlayerState(gs, this.seat.uid);
     if (!wide || gs.stack.length === 0 || this.selectedCard !== cardId || !me.hand.some(c => c.id === cardId)) {
       if (this.selectedCard === cardId) this.selectedCard = null;
       this.cancelling = null;
       return null;
     }
-    if (!legalOf(gs, this.seat.uid, 'exileCancel', this.rules()).some(a => a.cardId === cardId)) return { exile: null };
+    if (held || !legalOf(gs, this.seat.uid, 'exileCancel', this.rules()).some(a => a.cardId === cardId)) return { held, exile: null };
     const { cost, have } = priceOf(me, me.hand.find(c => c.id === cardId)!);
-    return { exile: { cost, all: cost >= have, price: exilePrice(me, cardId) } };
+    return { held, exile: { cost, all: cost >= have, price: exilePrice(me, cardId) } };
   }
 
   /** Each blocker in front of its attacker, and the line between them. */
@@ -1806,11 +1810,12 @@ export class GameScreen {
 
   // ── Cards ───────────────────────────────────────────────────────────────────
 
-  private clickHandCard(cardId: string): void {
+  /** `at`: the card on the stack that a Cancel takes, where the player has named it. */
+  private clickHandCard(cardId: string, at?: string): void {
     const card = getPlayerState(this.gameState, this.seat.uid).hand.find(c => c.id === cardId);
     if (!card) return;
     // Its pile is open: back into the hand.
-    if (this.cancelling === cardId) {
+    if (this.cancelling?.cardId === cardId && at === undefined) {
       this.stopCancelling();
       return;
     }
@@ -1819,7 +1824,7 @@ export class GameScreen {
       this.selectedCard = null;
       this.render();
     }
-    this.play(card);
+    this.play(card, undefined, at);
   }
 
   private spellInHand(cardId: string): CardInstance | undefined {
@@ -1832,8 +1837,8 @@ export class GameScreen {
     return [...hand, ...ritualZone].find(c => c.id === cardId);
   }
 
-  /** The first item of a card's box: it is played as by a click. A spell of the ritual zone comes back into the hand first. */
-  private async playFrom(cardId: string): Promise<void> {
+  /** The first items of a card's box: it is played as by a click, a Cancel at the card `at`. A spell of the ritual zone comes back into the hand first. */
+  private async playFrom(cardId: string, at?: string): Promise<void> {
     const card = this.mineToCast(cardId);
     if (!card) return;
     if (getPlayerState(this.gameState, this.seat.uid).ritualZone.includes(card)) {
@@ -1854,7 +1859,7 @@ export class GameScreen {
         }
       } else if (!(await this.submit(back)) || this.destroyed) return;
     }
-    this.clickHandCard(cardId);
+    this.clickHandCard(cardId, at);
   }
 
   // ── A spell that waits for the other player's pass ──────────────────────────
@@ -1868,10 +1873,10 @@ export class GameScreen {
   }
 
   /** It waits, marked, and the line over the stack says so. */
-  private hold(card: CardInstance): void {
+  private hold(card: CardInstance, at?: string): void {
     this.selectedCard = null;
     this.cancelling = null;
-    this.early = { cardId: card.id, top: this.gameState.stack.at(-1)!.id, wp: getPlayerState(this.gameState, this.seat.uid).willPower };
+    this.early = { cardId: card.id, top: this.gameState.stack.at(-1)!.id, wp: getPlayerState(this.gameState, this.seat.uid).willPower, at };
     this.raiseHand(false);
     this.render();
   }
@@ -1884,7 +1889,10 @@ export class GameScreen {
 
   private earlyCard(): Table['early'] {
     const card = this.early && this.mineToCast(this.early.cardId);
-    return card ? { cardId: card.id, name: CARD_DEFS[card.defId]?.name ?? 'card' } : null;
+    if (!card) return null;
+    const { stack } = this.gameState;
+    const taken = card.defId === 'cancel' ? stack.find(({ id }) => id === this.early!.at) ?? toCancel(this.gameState, this.seat.uid) : undefined;
+    return { cardId: card.id, name: CARD_DEFS[card.defId]?.name ?? 'card', takes: taken ? ownedCard(this.seat, taken.playerId, taken.cardDefId) : null };
   }
 
   private earlyStays(gs: GameState): boolean {
@@ -1902,13 +1910,13 @@ export class GameScreen {
     // It is no press of the player's: the message that is in view stays.
     if (this.inView) this.inView = { ...this.inView, at: this.clock.now() };
     this.render();
-    void this.playFrom(early.cardId).then(() => {
+    void this.playFrom(early.cardId, early.at).then(() => {
       // Its window has opened instead: the pile, or what it is aimed at.
       if (this.selectedCard === early.cardId) this.rest = { until: this.clock.now() + LATE_PRESS_MS, card: null };
     });
   }
 
-  /** A card was let go over a zone: one of the hand is played, where its kind goes; a spell, anywhere. */
+  /** A card was let go over a zone: one of the hand is played, where its kind goes; a spell, anywhere; a Cancel at the card `pick` of the stack under it. */
   private dropOnZone(cardId: string, zone: Zone, pick?: string): void {
     if (this.matchOver(this.gameState)) return;
     const ps = getPlayerState(this.gameState, this.seat.uid);
@@ -1921,16 +1929,29 @@ export class GameScreen {
       else this.tryMove({ t: 'ritualAdd', cardId });
       return;
     }
-    if (pick !== undefined && this.cancelling === cardId) {
-      this.cancelAt(pick);
-      return;
-    }
     if (zone === 'attack' && ps.battlefield.some(c => c.id === cardId && isBeing(c))) {
       this.clickMyBeing(cardId);
       return;
     }
     const card = ps.hand.find(c => c.id === cardId);
-    if (card) this.play(card, zone);
+    if (card) this.play(card, zone, pick);
+  }
+
+  /**
+   * While a Cancel that can be cast, now or once the other player has passed, is dragged and two cards or more are on the
+   * stack, the wide board's pile opens out: it can be let go on the card that it should take. Null: the drag is over.
+   */
+  private dragCancel(cardId: string | null): void {
+    if (cardId === null) {
+      if (this.cancelling?.held) this.stopCancelling();
+      return;
+    }
+    const card = this.spellInHand(cardId);
+    if (card?.defId !== 'cancel' || !this.wide?.matches || this.gameState.stack.length < 2 || this.matchOver(this.gameState)) return;
+    if (whyNotPlay(this.gameState, this.seat.uid, card, this.seat.opponent) !== null && !this.waitsForPass(card)) return;
+    this.selectedCard = cardId;
+    this.cancelling = { cardId, held: true };
+    this.render();
   }
 
   /** A card of the hand takes the place of another one. */
@@ -1942,11 +1963,11 @@ export class GameScreen {
     this.render();
   }
 
-  /** Plays a card of the hand, let go over `zone` or clicked: at once, or after its dialog has asked what it is for or how it is paid. */
-  private play(card: CardInstance, zone?: Zone): void {
+  /** Plays a card of the hand, let go over `zone` or clicked: at once, or after its dialog has asked what it is for or how it is paid. A Cancel takes the card `at` of the stack. */
+  private play(card: CardInstance, zone?: Zone, at?: string): void {
     const why = whyNotPlay(this.gameState, this.seat.uid, card, this.seat.opponent);
     if (why !== null) {
-      if (this.waitsForPass(card)) this.hold(card);
+      if (this.waitsForPass(card)) this.hold(card, at);
       else this.showNoticeToast(why);
       return;
     }
@@ -1964,7 +1985,7 @@ export class GameScreen {
         this.render();
         this.dialogs.aim(card.id);
         break;
-      case 'cancel': this.castCancel(card.id); break;
+      case 'cancel': this.castCancel(card.id, at); break;
       case 'wasp': this.dialogs.wasp(card.id); break;
       default: this.tryMove({ t: 'playCard', cardId: card.id });
     }
@@ -2001,21 +2022,21 @@ export class GameScreen {
   }
 
   /**
-   * A Cancel of the hand, by a click or a drop. With one card on the stack, the opponent's, it takes that one at once.
-   * Otherwise the player chooses, the cards of their own included: on the wide board with a click on the card in the
+   * A Cancel of the hand is cast at once, however many cards are on the stack: at the newest one of the other player's
+   * that no Cancel takes yet, or at the card `at`, which the player let it go on or chose in its box. With none of
+   * theirs to take they choose, the cards of their own included: on the wide board with a click on the card in the
    * stack's pile, opened out (Escape, or another click on the Cancel, takes it back); on a phone, or with nothing on
    * the stack, in the Cancel's window. Both offer its other use too, a new Ancient.
    */
-  private castCancel(cardId: string): void {
-    const { stack } = this.gameState;
-    if (stack.length === 1 && stack[0].playerId !== this.seat.uid) {
-      this.selectedCard = null;
-      this.tryMove({ t: 'playCard', cardId, target: stack[0].id });
+  private castCancel(cardId: string, at?: string): void {
+    const target = at ?? toCancel(this.gameState, this.seat.uid)?.id;
+    if (target !== undefined) {
+      this.tryMove({ t: 'playCard', cardId, target });
       return;
     }
     this.selectedCard = cardId;
-    if (this.wide?.matches && stack.length > 0) {
-      this.cancelling = cardId;
+    if (this.wide?.matches && this.gameState.stack.length > 0) {
+      this.cancelling = { cardId, held: false };
       this.render();
       return;
     }
@@ -2025,23 +2046,23 @@ export class GameScreen {
 
   /** The Cancel aimed at the stack takes the card `entryId` of its pile. */
   private cancelAt(entryId: string): void {
-    const cardId = this.cancelling;
-    if (cardId === null) return;
+    if (this.cancelling === null) return;
+    const { cardId } = this.cancelling;
     this.stopCancelling();
     this.tryMove({ t: 'playCard', cardId, target: entryId });
   }
 
   /** The Cancel aimed at the stack leaves the game for a new Ancient instead. */
   private exileCancel(): void {
-    const cardId = this.cancelling;
-    if (cardId === null) return;
+    if (this.cancelling === null) return;
+    const { cardId } = this.cancelling;
     this.stopCancelling();
     this.tryMove({ t: 'exileCancel', cardId });
   }
 
   /** The Cancel aimed at the stack goes back into the hand: nothing is cast. */
   private stopCancelling(): void {
-    if (this.selectedCard === this.cancelling) this.selectedCard = null;
+    if (this.selectedCard === this.cancelling?.cardId) this.selectedCard = null;
     this.cancelling = null;
     this.render();
   }
@@ -2049,9 +2070,8 @@ export class GameScreen {
   /** The cards on the stack as something to aim at, the top one first: "2 · Willow's Ignite → You". */
   private onTheStack(): Aim[] {
     const gs = this.ctl.state;
-    const newest = toCancel(gs, this.seat.uid);
     return gs.stack.map((e, i) => ({
-      target: e.id, first: e === newest,
+      target: e.id,
       label: `${i + 1} · ${ownedCard(this.seat, e.playerId, e.cardDefId)}${e.target ? ` → ${targetOf(gs, this.seat, e.target, e.playerId)}` : ''}`,
     })).reverse();
   }

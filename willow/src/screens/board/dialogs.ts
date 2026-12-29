@@ -50,8 +50,6 @@ export interface DialogHost {
 export interface Aim {
   readonly target: Target;
   readonly label: string;
-  /** The one that it is mostly for (popups.ts, toCancel). */
-  readonly first?: boolean;
 }
 
 type Tone = 'green' | 'red' | 'gold' | 'cyan' | 'purple';
@@ -180,7 +178,7 @@ const kindSign = (c: CardInstance): Child => {
 };
 
 /** A button's label: what it does, and under it what that takes. */
-const option = (name: Child, price: string, plain = false): Child => [el('span', { class: plain ? 'dialog-option is-plain' : 'dialog-option' }, name), el('span', { class: 'dialog-small' }, price)];
+const option = (name: Child, price: string): Child => [el('span', { class: 'dialog-option' }, name), el('span', { class: 'dialog-small' }, price)];
 
 const button = (id: string, className: string, label: string, click: () => void): HTMLElement =>
   el('button', { class: `btn-flat ${className}`, attrs: { type: 'button', id }, on: { click } }, label);
@@ -211,7 +209,7 @@ export class BoardDialogs {
       : { title: 'Cancel', sign: 'cancel' as const, text: 'There is no card on the stack to cancel.' };
     const exile = this.legal('exileCancel').find(a => a.cardId === cardId);
     this.target(cardId, { ...words, close: 'Back' }, aims, exile && [{
-      id: 'btn-exile-cancel', label: option([iconEl('ancient'), ' Exile it for a new Ancient'], exilePrice(this.mine(), cardId), aims.some(({ first }) => first)), pick: () => this.host.move(exile),
+      id: 'btn-exile-cancel', label: option([iconEl('ancient'), ' Exile it for a new Ancient'], exilePrice(this.mine(), cardId)), pick: () => this.host.move(exile),
     }]);
   }
 
@@ -222,7 +220,7 @@ export class BoardDialogs {
   ): void {
     this.pick({
       id: 'target-overlay', title: words.title, sign: words.sign, tone: 'green', text: words.text,
-      choices: [...aims.map(({ target, label, first }) => this.targetChoice(target, label, { t: 'playCard', cardId, target }, first)), ...more],
+      choices: [...aims.map(({ target, label }) => this.targetChoice(target, label, { t: 'playCard', cardId, target })), ...more],
       cancel: { id: 'btn-cancel-target', label: words.close },
     });
   }
@@ -257,9 +255,9 @@ export class BoardDialogs {
     return damageOf(spell.defId) > 0 ? this.toStrike() : spell.defId === 'cancel' ? this.host.onTheStack() : [];
   }
 
-  private targetChoice(target: Target, label: string, action: GameAction, first = false): Choice {
+  private targetChoice(target: Target, label: string, action: GameAction): Choice {
     const player = target === 'opponent';
-    return { label: player ? [iconEl('target'), ' ', label] : label, class: player ? 'is-player' : first ? 'btn-green' : '', data: { target }, pick: () => this.host.move(action) };
+    return { label: player ? [iconEl('target'), ' ', label] : label, class: player ? 'is-player' : '', data: { target }, pick: () => this.host.move(action) };
   }
 
   /** The board was drawn again, which took every dialog away, and the game goes on. */

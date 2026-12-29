@@ -136,7 +136,7 @@ export function whatNow(v: View): string {
   const { gs, seat, table, ps, myTurn, myPriority, them, forming } = v;
   const line = (text: string, attrs = ''): string => `<span class="center-phase-desc"${attrs}>${text}</span>`;
   if (table.over) return line('');
-  if (table.early) return line(esc(`Your ${table.early.name} goes out as soon as ${seat.opponent} passes.`));
+  if (table.early) return line(esc(`Your ${table.early.name} ${table.early.takes ? `takes ${table.early.takes}` : 'goes out'} as soon as ${seat.opponent} passes.`));
   const striker = finalBlowStriker(gs);
   if (striker !== null && striker !== seat.uid) return line(esc(theirFinalBlowLine(gs, seat)), ' id="final-blow-info"');
   const owed = owedChoice(gs);
@@ -145,6 +145,7 @@ export function whatNow(v: View): string {
   const top = gs.stack.at(-1);
   if (top) {
     if (striker !== null && myPriority) return line(esc(finalBlowLine(gs, seat)), ' id="final-blow-stack-line"');
+    if (table.cancelling?.held) return line('Let your Cancel go on the card that it takes.');
     if (table.cancelling && myPriority) return line(`${press()} the card on the stack that your Cancel takes. ${byFinger() ? 'Tap your Cancel again' : 'Escape'}: not now.`);
     return line(esc(stackLine(gs, seat)));
   }

@@ -4,7 +4,7 @@
 import type { ActionType } from '../../game/actions/types';
 import { CARD_DEFS } from '../../game/constants';
 import {
-  TWO_FOR_A_CARD, getOpponentState, getPlayerState, readyRitual, ritualChances, ritualProgress,
+  TWO_FOR_A_CARD, foreseenPlays, getOpponentState, getPlayerState, readyRitual, ritualChances, ritualProgress,
 } from '../../game/engine';
 import { getPending, opponentOf } from '../../game/pending';
 import { canAttack, canBlock, isBeing, isLandscape, landscapesOf, priceOf } from '../../game/rules';
@@ -12,11 +12,11 @@ import { esc } from '../../ui/escape';
 import { icon } from '../../ui/icons';
 import { DISCARD_THREE, RITUALS_MENU, ritualAttrs } from '../../ui/ritualTips';
 import { recipeCard } from '../../ui/rulesLookup';
-import type { CardInstance, GamePhase, GameState, PendingKind, PlayerGameState } from '../../types';
+import type { CardInstance, GamePhase, GameState, PendingKind, PlayerGameState, StackEntry } from '../../types';
 import { blocksOf } from './blockers';
 import { cardHtml, kindIcon, mouseHint, type CardLook } from './cards';
 import { countdownPlace, gameClockPlace, ropePlace } from './clocks';
-import { STEPS, phaseOf, type Seat } from './words';
+import { STEPS, ownedCard, phaseOf, type Seat } from './words';
 
 /** What the screen knows besides the game. */
 export interface Table {
@@ -34,13 +34,13 @@ export interface Table {
   /** The card the player has picked: a spell to aim, or a being to block with. */
   readonly selected: string | null;
   /**
-   * On the wide board, the player's Cancel aimed at the stack (`selected`): its pile opens out for a click on the card
-   * that it takes. `exile`: what its other use costs, a new Ancient for it, when the rules allow that now: its WP, whether
-   * that is all the player has, and the whole price in words.
+   * On the wide board, the player's Cancel aimed at the stack (`selected`): its pile opens out for the card that it takes.
+   * `held`: the player drags it, and lets it go on that card; else a click on the card. `exile`: what its other use costs,
+   * a new Ancient for it, when the rules allow that now: its WP, whether that is all the player has, and the whole price in words.
    */
-  readonly cancelling: { readonly exile: { readonly cost: number; readonly all: boolean; readonly price: string } | null } | null;
-  /** The spell that waits for the other player's pass, and then goes out (GameScreen: early): its id and its name. */
-  readonly early: { readonly cardId: string; readonly name: string } | null;
+  readonly cancelling: { readonly held: boolean; readonly exile: { readonly cost: number; readonly all: boolean; readonly price: string } | null } | null;
+  /** The spell that waits for the other player's pass, and then goes out (GameScreen: early): its id, its name, and what a Cancel takes then ("Bo's Grow"). */
+  readonly early: { readonly cardId: string; readonly name: string; readonly takes: string | null } | null;
   /** The pictures for the player's deck and for the other one's hand. */
   readonly cardBacks: { readonly mine: string; readonly theirs: string };
   /** The phase at which a local game stops. */
@@ -82,6 +82,12 @@ export function willowThinks(gs: GameState, seat: Seat): boolean {
 /** What "Attack with All" picks: the beings that can attack and aren't picked yet. */
 export const moreAttackers = (ps: PlayerGameState): CardInstance[] => ps.battlefield.filter(c => canAttack(c) && !ps.attackers.includes(c.id));
 
+/** What a click on a Cancel casts it at: the newest card of the other player's on the stack that no Cancel there takes yet. */
+export function toCancel(gs: GameState, uid: string): StackEntry | undefined {
+  const taken = new Set(foreseenPlays(gs).flatMap(({ id, takenBy }) => (takenBy === undefined ? [] : [id])));
+  return [...gs.stack].reverse().find(e => e.playerId !== uid && !taken.has(e.id));
+}
+
 export function boardView(gs: GameState, table: Table) {
   const { seat, selected } = table;
   const ps = getPlayerState(gs, seat.uid);
@@ -93,8 +99,10 @@ export function boardView(gs: GameState, table: Table) {
   const answers = ps.ritualZone.length === 0 && gs.stack.some(e => e.playerId !== seat.uid);
   const chances = new Set(table.can('ritualAdd') ? ritualChances(gs, seat.uid).filter(c => !(answers && c.defId === 'cancel')).map(c => c.id) : []);
   const plays = new Set(myPriority ? table.plays() : []);
+  const first = gs.stack.length > 1 ? toCancel(gs, seat.uid) : undefined;
+  const takes = first && ownedCard(seat, first.playerId, first.cardDefId);
   const card = (c: CardInstance, look: CardLook = {}): string =>
-    cardHtml(c, { selected: c.id === selected || c.id === table.early?.cardId, hint: table.wide ? mouseHint(c, ps) : '', fits: chances.has(c.id), ...look });
+    cardHtml(c, { selected: c.id === selected || c.id === table.early?.cardId, hint: table.wide ? mouseHint(c, ps, takes) : '', fits: chances.has(c.id), ...look });
 
   // The other player's ritual zone has no place of its own: its cards, which stay in play until the
   // ritual happens, stand in their rows with a mark, a spell of it with the beings.

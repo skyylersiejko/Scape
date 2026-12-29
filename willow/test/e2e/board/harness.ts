@@ -23,8 +23,9 @@
 //   overrun  the same with eight attackers and six blockers
 //   answer   the opponent's turn: their card and the player's answer on the stack, the player's priority
 //   cancel   the same with three cards: their Ignite, the player's Cancel for it, their Cancel for that one; the
-//            player holds a second Cancel, which now has two cards to choose from
-//   choosing the same, and that Cancel is aimed at the stack: its pile is open for the click on the card it takes
+//            player holds a second Cancel
+//   choosing the same, that Cancel is on the stack too, for theirs, and the player has clicked a third one: with no card
+//            of theirs left to take, the pile is open for the click on the card it takes
 //   told     the opponent's turn: they have used their Ancient, and its message is still open; their Grow is on the stack, the player's priority
 //   early    their Grow is on the stack and they still go first: the player's Cancel waits for their pass
 //   wasp     as play, with a Wasp in the hand, which can be paid for in three ways
@@ -175,7 +176,7 @@ function state(): GameState {
     }
     case 'answer': case 'cancel': case 'choosing': {
       const cancels = scene !== 'answer';
-      let s: GameState = { ...game(cancels ? { ...PLAY, hand: ['cancel', 'cancel', ...HAND] } : PLAY, THEIRS), currentTurn: them, priorityPlayer: them };
+      let s: GameState = { ...game(cancels ? { ...PLAY, hand: [...(scene === 'choosing' ? ['cancel'] : []), 'cancel', 'cancel', ...HAND] } : PLAY, THEIRS), currentTurn: them, priorityPlayer: them };
       // Whoever casts a card keeps priority: they pass before the other one answers.
       const play = (by: string, defId: string, target: string) => {
         if (s.priorityPlayer !== by) s = moved(s, s.priorityPlayer, { t: 'passPriority' });
@@ -188,7 +189,9 @@ function state(): GameState {
       }
       play(me, 'cancel', s.stack.at(-1)!.id);
       play(them, 'cancel', s.stack.at(-1)!.id);
-      return moved(s, them, { t: 'passPriority' });
+      s = moved(s, them, { t: 'passPriority' });
+      if (scene === 'choosing') play(me, 'cancel', s.stack.at(-1)!.id);
+      return s;
     }
     case 'told': case 'early': return { ...game({ ...PLAY, hand: ['cancel', ...HAND] }, { ...THEIRS, hand: ['grow', ...THEIRS.hand!] }), currentTurn: them, priorityPlayer: them };
     case 'waiting': return game({ ...PLAY, ...EVERY_BUTTON }, THEIRS);

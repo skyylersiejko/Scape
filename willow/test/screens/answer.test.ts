@@ -2,8 +2,9 @@
 // A card that may answer the stack can always be cast (the owner, 28 Dec 2026: "a player should always be able to add to
 // the stack when allowed"). Online a message stands aside: it lies over nothing, and goes with the player's next move. A
 // spell that is pressed while the other player still goes first waits for their pass, and goes out by itself. It can be
-// let go anywhere on the table, its box begins with casting it, and the opened pile has a button that casts. The game
-// itself is the reducer's: these are the clicks, and what the screen says.
+// let go anywhere on the table, and its box begins with casting it. A Cancel is cast by one click however many cards are
+// on the stack (the owner, 29 Dec 2026; cancel-screen.test.ts). The game itself is the reducer's: these are the clicks,
+// and what the screen says.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { CardInstance, GameState } from '../../src/types';
 import type { GameAction, Uid } from '../../src/game/actions/types';
@@ -11,7 +12,7 @@ import { createInitialGameState, getPlayerState } from '../../src/game/engine';
 import { applyAction } from '../../src/game/reducer';
 import { LocalController } from '../../src/match/LocalController';
 import { GameScreen } from '../../src/screens/GameScreen';
-import { drag, mouse } from '../ui/drag';
+import { drag, mouse, moveOver, press, release } from '../ui/drag';
 import { seen } from '../ui/seen';
 import { DESKTOP, FakeOnlineController, HUMAN, PASS_BUTTON, PHONE, SEED, T, TABLET, WILLOW, genesis, mount, windowSize, withPlayer } from '../match/local/fakes';
 
@@ -170,12 +171,13 @@ describe('online a message stands aside', () => {
     expect(message(u.el)).toBe(USED);
   });
 
-  it('Escape puts a Cancel back that is aimed under it', async () => {
+  it('Escape puts a Cancel back that is dragged under it, and the message stays', async () => {
     const t = await underMessage(['cancel'], [cast(BO, 1), cast(BO, 2, 'opponent')]);
-    await click(t.el, FIRST);
-    expect(picks(t.el)).toHaveLength(2);
-    expect(message(t.el), 'to open the pile is no move').toBe(USED);
-    await key('Escape');
+    press(q(t.el, FIRST)!);
+    moveOver(q(t.el, '.center-phase-desc')!);
+    expect([picks(t.el).length, message(t.el)]).toEqual([2, USED]);
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    await settle();
     expect([picks(t.el), message(t.el), t.ctl.acts]).toEqual([[], USED, []]);
   });
 
@@ -245,7 +247,7 @@ async function grown(ann: string[] = ['cancel'], bo: string[] = [], edit: (s: Ga
   return t;
 }
 const BO_FIRST = "Bo's Grow is on the stack. You can answer when Bo passes.";
-const WAITS = 'Your Cancel goes out as soon as Bo passes.';
+const WAITS = "Your Cancel takes Bo's Grow as soon as Bo passes.";
 
 describe('a spell pressed too early', () => {
   it.each([
@@ -277,12 +279,29 @@ describe('a spell pressed too early', () => {
     expect(t.ctl.acts).toEqual([cancel]);
   });
 
-  it('with two cards there it opens the pile instead, and an Ignite asks what it is aimed at', async () => {
-    const t = await grown(['cancel'], ['ignite']);
-    await t.bo(cast(BO, 2, 'opponent'));
+  it('with two cards there it goes out at the newest, or at the one that it was let go on; an Ignite asks what it is aimed at', async () => {
+    const two = async () => {
+      const t = await grown(['cancel'], ['ignite']);
+      await t.bo(cast(BO, 2, 'opponent'));
+      return t;
+    };
+    const t = await two();
     await click(t.el, FIRST);
+    expect(says(t.el)).toBe("Your Cancel takes Bo's Ignite as soon as Bo passes.");
+    const ignite = cancelOn(t, 1, 2);
     await t.bo(pass);
-    expect([t.ctl.acts, picks(t.el)]).toEqual([[], ["Cancel 2 · Bo's Ignite → You", "Cancel 1 · Bo's Grow"]]);
+    expect(t.ctl.acts).toEqual([ignite]);
+
+    const v = await two();
+    const grow = cancelOn(v, 1, 1);
+    press(q(v.el, FIRST)!);
+    moveOver(q(v.el, '.center-phase-desc')!);
+    expect(picks(v.el)).toEqual(["Cancel 2 · Bo's Ignite → You", "Cancel 1 · Bo's Grow"]);
+    release(q(v.el, `.stack-pick[data-cancel-at="${grow.t === 'playCard' ? grow.target : ''}"]`)!);
+    await settle();
+    expect([v.ctl.acts, picks(v.el), says(v.el)]).toEqual([[], [], "Your Cancel takes Bo's Grow as soon as Bo passes."]);
+    await v.bo(pass);
+    expect(v.ctl.acts).toEqual([grow]);
 
     const u = await grown(['ignite']);
     await click(u.el, FIRST);
@@ -416,7 +435,7 @@ describe('a spell pressed too early', () => {
     screen = new GameScreen(() => {}, { controller: local });
     const el = mount(screen.getElement());
     await click(el, FIRST);
-    expect(says(el)).toBe('Your Cancel goes out as soon as Willow passes.');
+    expect(says(el)).toBe("Your Cancel takes Willow's Spike as soon as Willow passes.");
     await wait(1_300); // she passes
     expect(local.state.stack.map(e => e.cardDefId)).toEqual(['spike', 'cancel']);
   });
@@ -485,15 +504,6 @@ describe('a spell let go on the table is cast', () => {
     expect(q(t.el, '.stack-popup')!.matches('.drag-over')).toBe(false);
   });
 
-  it('on a card of the opened pile it takes that one', async () => {
-    const t = await grown(['cancel'], ['ignite']);
-    await t.bo(cast(BO, 2, 'opponent'), pass);
-    await click(t.el, FIRST);
-    const grow = cancelOn(t, 1, 1);
-    await take(t, `.stack-pick[data-cancel-at="${grow.t === 'playCard' ? grow.target : ''}"]`);
-    expect(t.ctl.acts).toEqual([grow]);
-  });
-
   it("on the ritual zone it still goes into a ritual that Ann has begun there, and with no card of Bo's on the stack", async () => {
     // Her own turn, with a Landscape in the zone: Ignite Surge is Ignite and a landscape.
     const begun = withPlayer(online(ANN, ['ignite'], []), ANN, p => ({ ...p, ritualZone: cards(['landscape'], 9500) }));
@@ -558,83 +568,14 @@ describe("a card's box begins with playing it", () => {
     await click(t.el, PASS_BUTTON);
     await t.bo(cast(BO, 1), pass);
     const sent = t.ctl.acts.length;
+    const grow = entry(t.ctl.state, inHand(BO, 1));
     await click(t.el, '#ritual-zone .card[data-id="c9500"]', [300, 300]);
     expect(seen(q(t.el, PLAY)).trim()).toBe('[play] Take it back and cast it');
     await wait(1_000);
     await click(t.el, PLAY);
-    expect(t.ctl.acts[sent]).toEqual({ t: 'ritualRemove', cardId: 'c9500' });
-    // Two cards are there, Ann's own Ignite too: the pile asks which one.
-    expect(picks(t.el)).toEqual(["Cancel 2 · Bo's Grow", 'Cancel 1 · your Ignite → Bo']);
-  });
-});
-
-describe('the opened pile has a button that casts', () => {
-  const TAKES = '.stack-col.is-choosing #btn-cancel-newest';
-
-  it("Bo's newest card that no Cancel takes yet; the cards themselves can be pressed as before", async () => {
-    const t = await grown(['cancel', 'cancel'], ['ignite']);
-    await t.bo(cast(BO, 2, 'opponent'), pass);
-    await click(t.el, FIRST);
-    expect(q(t.el, TAKES)!.textContent).toBe("Cancel Bo's Ignite");
-    expect(q(t.el, '#btn-exile-for-ancient'), 'the exile is in the box of the card').toBeNull();
-    const first = cancelOn(t, 1, 2);
-    await click(t.el, TAKES, [900, 500]);
-    expect(t.ctl.acts).toEqual([first]);
-
-    // Her Cancel takes the Ignite: the next one is for the Grow.
-    await wait(1_000);
-    await click(t.el, card(inHand(ANN, 2)), [200, 10]);
-    expect(q(t.el, TAKES)!.textContent).toBe("Cancel Bo's Grow");
-  });
-
-  it('with nothing of his to take, the new Ancient stands there instead', async () => {
-    const t = open(online(ANN, ['ignite', 'cancel'], []));
-    await click(t.el, FIRST);
-    await click(t.el, '#target-overlay .btn-target[data-target="opponent"]', [60, 60]);
-    await wait(1_000);
-    await click(t.el, card(inHand(ANN, 2)), [200, 10]);
-    expect(q(t.el, TAKES)).toBeNull();
-    expect(q(t.el, '#btn-exile-for-ancient')).not.toBeNull();
-  });
-
-  it('a long name is not said on it, and a hostile one is text', async () => {
-    const named = async (name: string) => {
-      const t = open(online(BO, ['cancel'], ['grow', 'ignite']), name);
-      await t.bo(cast(BO, 1), cast(BO, 2, 'opponent'), pass);
-      await click(t.el, FIRST);
-      expect(t.el.querySelector('img[src="x"]')).toBeNull();
-      return q(t.el, TAKES)!.textContent;
-    };
-    expect(await named('Bartholomew')).toBe('Cancel their Ignite');
-    expect(await named('<img src=x')).toBe("Cancel <img src=x's Ignite");
-  });
-
-  it.each([['a phone', PHONE], ['a tablet', TABLET]] as const)('on %s the window has that card in green, and the new Ancient in plain letters', async (_board, size) => {
-    windowSize(size);
-    const t = await grown(['cancel'], ['ignite']);
-    await t.bo(cast(BO, 2, 'opponent'), pass);
-    await click(t.el, FIRST);
-    expect([...t.el.querySelectorAll('#target-overlay .btn-green')].map(b => b.textContent)).toEqual(["2 · Bo's Ignite → You"]);
-    expect(q(t.el, '#btn-exile-cancel .dialog-option')!.matches('.is-plain')).toBe(true);
-  });
-
-  it('the Cancel pressed again: back into the hand on the wide board; elsewhere its window opens again', async () => {
-    const t = await grown(['cancel'], ['ignite']);
-    await t.bo(cast(BO, 2, 'opponent'), pass);
-    await click(t.el, FIRST);
-    await wait(1_000);
-    await click(t.el, FIRST);
-    expect([picks(t.el), t.ctl.acts]).toEqual([[], []]);
-
-    windowSize(PHONE);
-    const u = await grown(['cancel'], ['ignite']);
-    await u.bo(cast(BO, 2, 'opponent'), pass);
-    await click(u.el, FIRST);
-    u.ctl.snapshot({ ...u.ctl.state }); // a catch-up draws the board again, and the window is gone
-    await wait(1_000);
-    q(u.el, '#target-overlay')?.remove();
-    await click(u.el, FIRST);
-    expect(q(u.el, '#target-overlay')).not.toBeNull();
+    // Two cards are there, Ann's own Ignite too: it takes Bo's.
+    expect(t.ctl.acts.slice(sent)).toEqual([{ t: 'ritualRemove', cardId: 'c9500' }, { t: 'playCard', cardId: 'c9500', target: grow }]);
+    expect(picks(t.el)).toEqual([]);
   });
 });
 

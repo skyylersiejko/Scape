@@ -295,43 +295,68 @@ describe('the board of a wide window', () => {
   }
 
   for (const size of [LAPTOP, SMALLEST]) {
-    it(`${size.join(' x ')}: a Cancel opens out the stack's pile, a click on a card there casts it, and Escape or a second click takes it back`, () => inWindow(size, async (page) => {
+    it(`${size.join(' x ')}: one click casts a Cancel at the newest of theirs; dragged, the stack's pile opens out and it takes the card it is let go on; with none of theirs left a click on a card there`, () => inWindow(size, async (page) => {
       const board = () => page.evaluate(() => {
         const b = (window as unknown as { __board: { moves(): string[]; state(): { stack: Array<{ target?: string }> } } }).__board;
         return { moves: b.moves(), target: b.state().stack.at(-1)?.target };
       });
       const choosing = page.locator('.stack-col.is-choosing');
       const cancel = '#hand-cards .card[data-def="cancel"]';
-      await show(page, 'cancel');
-      await page.click(cancel);
-      expect([await choosing.count(), await page.locator('.overlay').count()]).toEqual([1, 0]);
-      expect(await page.locator('.center-phase-desc').innerText()).toBe('Click the card on the stack that your Cancel takes. Escape: not now.');
-      // Each card's button is on top, in the middle of the part of it in view.
-      expect(await page.evaluate(() => [...document.querySelectorAll('.stack-pick')].flatMap((b) => {
+      const line = () => page.locator('.center-phase-desc').innerText();
+      /** The cards of the opened pile whose button is not on top, in the middle of the part of it in view. */
+      const covered = () => page.evaluate(() => [...document.querySelectorAll('.stack-pick')].flatMap((b) => {
         const r = b.getBoundingClientRect();
         const hit = document.elementFromPoint((r.left + r.right) / 2, (r.top + r.bottom) / 2);
         return hit === b ? [] : [`${b.getAttribute('aria-label')} is under ${hit?.className || 'nothing'}`];
-      }))).toEqual([]);
+      }));
+      const middle = async (target: Locator) => {
+        const box = (await target.boundingBox())!;
+        return [box.x + box.width / 2, box.y + box.height / 2] as const;
+      };
+
+      await show(page, 'cancel');
+      const [top, mine] = await page.locator('.stack-col .stack-entry').evaluateAll((all) => all.map((e) => (e as HTMLElement).dataset.cancelAt));
+      await page.click(cancel);
+      expect(await board()).toEqual({ moves: ['playCard'], target: top });
+      expect([await choosing.count(), await page.locator('.overlay').count()]).toEqual([0, 0]);
+
+      // Dragged: the pile opens under way. Escape, and it is closed; then onto the second card from the top, the player's own.
+      await show(page, 'cancel');
+      for (const back of [true, false]) {
+        await page.mouse.move(...await middle(page.locator(cancel).first()));
+        await page.mouse.down();
+        await page.mouse.move(...await middle(page.locator('.center-phase-desc')), { steps: 6 });
+        expect([await choosing.count(), await line(), await covered()]).toEqual([1, 'Let your Cancel go on the card that it takes.', []]);
+        if (back) {
+          await page.keyboard.press('Escape');
+          await page.mouse.up();
+          expect([await choosing.count(), (await board()).moves]).toEqual([0, []]);
+          continue;
+        }
+        const second = page.locator('.stack-pick').nth(1);
+        await page.mouse.move(...await middle(second), { steps: 6 });
+        // The card under the pointer shows that it is meant, and no other one.
+        await expect.poll(() => page.locator('.stack-col .stack-entry .card').evaluateAll((all) => all.map((c) => getComputedStyle(c).outlineWidth))).toEqual(['2px', '3px', '2px']);
+        await page.mouse.up();
+        expect(await board()).toEqual({ moves: ['playCard'], target: mine });
+        expect(await choosing.count()).toBe(0);
+      }
+
+      await show(page, 'choosing');
+      expect([await choosing.count(), await page.locator('.overlay').count(), await line(), await covered()])
+        .toEqual([1, 0, 'Click the card on the stack that your Cancel takes. Escape: not now.', []]);
       await page.keyboard.press('Escape');
       expect(await choosing.count()).toBe(0);
       await page.click(cancel);
+      expect(await choosing.count()).toBe(1);
       await page.click(cancel);
       expect([await choosing.count(), (await board()).moves]).toEqual([0, []]);
-      // The second card from the top: the player's own.
       await page.click(cancel);
-      const mine = page.locator('.stack-pick').nth(1);
-      const at = await mine.getAttribute('data-cancel-at');
-      await mine.click();
+      const third = page.locator('.stack-pick').nth(2);
+      const at = await third.getAttribute('data-cancel-at');
+      await third.click();
       expect(await board()).toEqual({ moves: ['playCard'], target: at });
       expect(await choosing.count()).toBe(0);
-
-      // The green button under the pile takes the newest of theirs: the top one here.
-      await show(page, 'cancel');
-      await page.click(cancel);
-      const top = await page.locator('.stack-pick').first().getAttribute('data-cancel-at');
-      expect(await page.locator('#btn-cancel-newest').innerText()).toBe("Cancel Bo's Cancel");
-      await page.click('#btn-cancel-newest');
-      expect(await board()).toEqual({ moves: ['playCard'], target: top });
     }));
   }
 
@@ -374,7 +399,7 @@ describe('the board of a wide window', () => {
     expect(await page.locator('#stack-result-overlay').count()).toBe(0);
   }));
 
-  it('the Ancient zones in gray pixel art, a tab over each; two Cancels on the stack each with its slight tilt while one is aimed', () => inWindow(LAPTOP, async (page) => {
+  it('the Ancient zones in gray pixel art, a tab over each; three Cancels on the stack each with its slight tilt while one is aimed', () => inWindow(LAPTOP, async (page) => {
     await show(page, 'choosing');
     expect(await page.locator('.ancient-col').evaluateAll((cols) => cols.map((col) => {
       const zone = col.querySelector('.ancient-zone');
@@ -382,8 +407,8 @@ describe('the board of a wide window', () => {
       return [col.querySelector('.ancient-tab')?.textContent, !!css && css.backgroundImage.includes('repeating-conic-gradient') && css.backgroundImage.includes('rgb(58, 58, 69)'), zone?.querySelectorAll('.card').length];
     }))).toEqual([['Ancient', true, 1], ['Ancient', true, 1]]);
     const turns = await page.locator('.stack-col.is-choosing .stack-pile > .stack-entry').evaluateAll((cards) => cards.map((c) => getComputedStyle(c).transform));
-    expect(turns.length).toBe(3);
-    expect(new Set(turns).size, 'no two cards of the pile lie exactly on top of each other').toBe(3);
+    expect(turns.length).toBe(4);
+    expect(new Set(turns).size, 'no two cards of the pile lie exactly on top of each other').toBe(4);
   }));
 
   for (const size of [LAPTOP, SMALLEST]) {

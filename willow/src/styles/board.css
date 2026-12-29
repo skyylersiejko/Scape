@@ -496,7 +496,7 @@
 .wide .stack-col.is-choosing .stack-pick { transform: rotate(calc(var(--r) * -1)); }
 .wide .stack-col.is-choosing .stack-pick:is(:hover, :focus-visible) { background: none; outline: none; }
 .wide .stack-col.is-choosing .stack-entry:has(> .stack-pick:is(:hover, :focus-visible)) .card { outline: 3px solid var(--neon-gold); outline-offset: 1px; }
-.wide .stack-col.is-choosing > :is(#btn-exile-for-ancient, #btn-cancel-newest) { flex: none; padding: 6px 10px; font-size: 13px; line-height: 1.3; letter-spacing: 0; text-transform: none; white-space: normal; }
+.wide .stack-col.is-choosing > #btn-exile-for-ancient { flex: none; padding: 6px 10px; font-size: 13px; line-height: 1.3; letter-spacing: 0; text-transform: none; white-space: normal; }
 
 /* ── Around the board: an online match's own items, each where no card is ───────────────────── */
 

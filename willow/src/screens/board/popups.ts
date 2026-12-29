@@ -15,7 +15,7 @@ import { ritualAttrs, ritualOfMessage } from '../../ui/ritualTips';
 import { icon } from '../../ui/icons';
 import { VOLUMES, type FxSettings } from '../../fx/settings';
 import { wonHow } from '../../ui/won';
-import type { CardInstance, GamePhase, GameState, PlayerGameState, StackEntry, StackPlay } from '../../types';
+import type { CardInstance, GamePhase, GameState, PlayerGameState, StackPlay } from '../../types';
 import { cardHtml, kindIcon, type CardLook } from './cards';
 import { PHASES, aimedAt, asTarget, capital, inWords, finalBlowLine, logHtml, ownedCard, phaseOf, stackLineShort, targetOf, type Seat } from './words';
 import type { Table } from './view';
@@ -83,7 +83,7 @@ function stackEntries(gs: GameState, seat: Seat): string {
       ? `<img src="${def.imageUrl}" alt="${def.name}" class="stack-card-img" onerror="this.style.display='none'" />`
       : `<div class="stack-card-img-placeholder">${kindIcon(entry.cardDefId, 32)}</div>`;
     return `
-        <div class="stack-entry ${i === 0 ? 'stack-top' : ''}" data-id="${entry.cardInstanceId}">
+        <div class="stack-entry ${i === 0 ? 'stack-top' : ''}" data-id="${entry.cardInstanceId}" data-cancel-at="${entry.id}">
           <div class="stack-entry-row">
             <div class="stack-card-preview">${picture}</div>
             <div class="stack-entry-info">
@@ -123,23 +123,21 @@ export function stackPopup(gs: GameState, seat: Seat, early: string | null = nul
  * line in the middle of the board says what to do. While a card of the other player's is put onto the stack,
  * the player has priority before the game waits for them: then the stack's own Pass, as on a phone.
  *
- * While the player aims a Cancel at it (`cancelling`), its pile opens out and each card is a button: a click casts the
- * Cancel at it. Under the pile, the Cancel's other use when the rules allow it now: it leaves the game for a new
- * Ancient, at its price (the line in the middle says how to leave it all).
+ * While the player aims a Cancel at it (`cancelling`), its pile opens out: the Cancel is let go on the card that it
+ * takes, or a click on that card's button casts it. Under the pile, the Cancel's other use when the rules allow it now:
+ * it leaves the game for a new Ancient, at its price (the line in the middle says how to leave it all).
  */
 export function stackColumn(gs: GameState, seat: Seat, cancelling: Table['cancelling'] = null): string {
   const top = gs.stack.at(-1);
   if (!top) return '';
   if (cancelling) {
     const { exile } = cancelling;
-    const newest = toCancel(gs, seat.uid);
     const label = exile && `${icon('ancient')} Exile it for a new Ancient: ${exile.cost} WP${exile.all ? ', all you have' : ''}`;
     return `
       <div class="stack-popup stack-col is-choosing" style="--deep:${gs.stack.length - 1}">
         <div class="stack-title">${icon('cancel')} Cancel which one?</div>
         <div class="stack-list stack-pile">${stackPile(gs, seat, true)}</div>
-        ${newest ? `<button id="btn-cancel-newest" class="btn-green" data-cancel-at="${newest.id}">Cancel ${esc(shortOwner(seat))} ${CARD_DEFS[newest.cardDefId]?.name ?? 'card'}</button>`
-          : exile ? `<button id="btn-exile-for-ancient" title="${esc(exile.price)}">${label}</button>` : ''}
+        ${exile ? `<button id="btn-exile-for-ancient" title="${esc(exile.price)}">${label}</button>` : ''}
       </div>`;
   }
   const by = top.playerId === seat.uid ? 'you' : esc(seat.opponent);
@@ -150,15 +148,6 @@ export function stackColumn(gs: GameState, seat: Seat, cancelling: Table['cancel
         <div class="stack-list stack-pile" style="--deep:${Math.min(gs.stack.length - 1, PILE_DEPTH)}">${stackPile(gs, seat)}</div>
         <div class="stack-top-line" aria-hidden="true">Top: <b>${CARD_DEFS[top.cardDefId]?.name ?? '?'}</b>, by ${by}${at}</div>
       </div>`;
-}
-
-/** Whose it is, on a button that has little room: a long name isn't said there. */
-const shortOwner = ({ opponent }: Seat): string => (opponent.length > 10 ? 'their' : `${opponent}'s`);
-
-/** The newest card of the other player's on the stack that no Cancel there takes yet: the one that a Cancel is mostly for. */
-export function toCancel(gs: GameState, uid: string): StackEntry | undefined {
-  const taken = new Set(foreseenPlays(gs).flatMap(({ id, takenBy }) => (takenBy === undefined ? [] : [id])));
-  return [...gs.stack].reverse().find(e => e.playerId !== uid && !taken.has(e.id));
 }
 
 /** Pass Priority on a big board, at the right of the hand: the action bar's, or the stack's own while the bar has none. */
@@ -203,7 +192,7 @@ function stackPile(gs: GameState, seat: Seat, choosing = false): string {
       ? `<button type="button" class="stack-pick" data-cancel-at="${entry.id}" aria-label="${esc(`Cancel ${n - i} · ${ownedCard(seat, entry.playerId, entry.cardDefId)}${aim && ` → ${aim}`}`)}"></button>`
       : '';
     return `
-        <div class="stack-entry${i === 0 ? ' stack-top' : ''}" style="--d:${d};--r:${+r.toFixed(2)}deg;--x:${+x.toFixed(2)};z-index:${n - i}">
+        <div class="stack-entry${i === 0 ? ' stack-top' : ''}" data-cancel-at="${entry.id}" style="--d:${d};--r:${+r.toFixed(2)}deg;--x:${+x.toFixed(2)};z-index:${n - i}">
           ${cardHtml({ id: entry.cardInstanceId, defId: entry.cardDefId, exhausted: false, counters: 0 })}
           <span class="stack-no" aria-hidden="true">${n - i}</span>
           <div class="stack-entry-info"><span class="stack-badge">${n - i}</span> <span>${CARD_DEFS[entry.cardDefId]?.name ?? '?'} (${entry.playerId === seat.uid ? 'YOU' : them})</span>${at && ` ${at}`}</div>

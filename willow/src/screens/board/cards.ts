@@ -3,6 +3,7 @@
 // the damage it has taken); how it stands there, its tooltip. What a click or a drag does with one is the
 // screen's part (screens/GameScreen.ts).
 import { CARD_DEFS } from '../../game/constants';
+import { esc } from '../../ui/escape';
 import { icon, type IconName, type IconSize } from '../../ui/icons';
 import type { CardInstance, CardType, PlayerGameState } from '../../types';
 
@@ -110,12 +111,13 @@ export function cardHtml(card: CardInstance, look: CardLook = {}): string {
 
 /**
  * What the mouse can do with a card of the player `ps` beyond a click, for its tooltip on the wide
- * board. (The small board says it in small print beside the cards, a finger has the action sheet.)
+ * board. (The small board says it in small print beside the cards, a finger has the action sheet.) `takes`: the card
+ * that a click on a Cancel casts it at, where there are others on the stack too.
  */
-export function mouseHint(card: CardInstance, ps: PlayerGameState): string {
+export function mouseHint(card: CardInstance, ps: PlayerGameState, takes?: string): string {
   const isIn = (zone: readonly CardInstance[]) => zone.some(c => c.id === card.id);
   const how = ps.ancient?.id === card.id ? 'Click, then Use Ancient: use it.'
-    : isIn(ps.hand) ? 'Click it, or drag it onto the board, to play it.'
+    : isIn(ps.hand) ? (takes !== undefined && card.defId === 'cancel' ? `Click it: it takes ${esc(takes)}. For another card, drag it there.` : 'Click it, or drag it onto the board, to play it.')
     : isIn(ps.ritualZone) ? 'Right click, then Return: take it back.'
     : isIn(ps.battlefield) && CARD_DEFS[card.defId]?.type === 'landscape' ? 'Right click, then Sacrifice: +1 WP.'
     : '';

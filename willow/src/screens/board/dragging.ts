@@ -10,8 +10,10 @@
 export type Zone = 'being' | 'landscape' | 'attack' | 'ritual' | 'table';
 
 export interface Drops {
-  /** The card was let go over that zone; on the stack's opened pile, over the button of its card `pick`. */
+  /** The card was let go over that zone; `pick`: over that card on the stack. */
   readonly onZone: (cardId: string, zone: Zone, pick?: string) => void;
+  /** The card comes along now. Null: it doesn't any more, before it is told where it was let go. */
+  readonly onHeld: (cardId: string | null) => void;
   /** Whether the card can be let go anywhere on the table. */
   readonly anywhere: (cardId: string) => boolean;
   /** A card of the hand was let go over another one there. */
@@ -59,7 +61,7 @@ function drawnAs(card: HTMLElement): { scale: number; turned: boolean } {
 }
 
 /** Lets the mouse drag the cards of `root`. Returns what stops it, and the drag under way. */
-export function attachDragging(root: HTMLElement, { onZone, onHandCard, anywhere }: Drops): () => void {
+export function attachDragging(root: HTMLElement, { onZone, onHeld, onHandCard, anywhere }: Drops): () => void {
   /** From the press on a card to its release. */
   let pressed: Press | null = null;
   /** The card came along during this press (it may have gone back on Escape since). */
@@ -171,6 +173,7 @@ export function attachDragging(root: HTMLElement, { onZone, onHandCard, anywhere
       if (moved || Math.hypot(e.clientX - pressed.x, e.clientY - pressed.y) < START_PX) return;
       held = lift(pressed);
       moved = true;
+      onHeld(held.id);
     }
     held.copy.style.left = `${e.clientX - held.gx}px`;
     held.copy.style.top = `${e.clientY - held.gy}px`;
@@ -188,6 +191,7 @@ export function attachDragging(root: HTMLElement, { onZone, onHandCard, anywhere
     if (!pressed || e.pointerId !== pressed.pointerId) return;
     const was = held;
     const at = was ? over(e.target, was.id) : null;
+    const pick = at?.dataset.drop ? (e.target as Element).closest<HTMLElement>('[data-cancel-at]')?.dataset.cancelAt : undefined;
     back();
     if (moved && e.target instanceof Element) {
       releasedOn = e.target;
@@ -197,7 +201,7 @@ export function attachDragging(root: HTMLElement, { onZone, onHandCard, anywhere
     }
     endPress();
     if (!was || !at) return;
-    if (at.dataset.drop) onZone(was.id, at.dataset.drop as Zone, (e.target as Element).closest<HTMLElement>('[data-cancel-at]')?.dataset.cancelAt);
+    if (at.dataset.drop) onZone(was.id, at.dataset.drop as Zone, pick);
     else if (at.dataset.id && at.dataset.id !== was.id) onHandCard(was.id, at.dataset.id);
   }
 
@@ -211,6 +215,7 @@ export function attachDragging(root: HTMLElement, { onZone, onHandCard, anywhere
     placeOf(was.id)?.classList.remove('dragging');
     root.classList.remove('drag-on');
     root.querySelectorAll('.drag-over, .drag-over-card').forEach(unmark);
+    onHeld(null);
   }
 
   function endPress(): void {

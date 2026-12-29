@@ -96,6 +96,8 @@ export interface SheetItem {
   readonly id: SheetItemId;
   readonly icon: IconName;
   readonly label: string;
+  /** The card on the stack that it is about. */
+  readonly at?: string;
 }
 
 /**
@@ -170,7 +172,7 @@ export function sheetHtml(view: SheetView): string {
       </div>` : '';
   const items = view.items
     .filter(item => !(view.details && item.id === 'details'))
-    .map(item => `<button type="button" class="card-sheet-item" data-item="${item.id}">${icon(item.icon)} ${esc(item.label)}</button>`)
+    .map(item => `<button type="button" class="card-sheet-item" data-item="${item.id}"${item.at === undefined ? '' : ` data-at="${esc(item.at)}"`}>${icon(item.icon)} ${esc(item.label)}</button>`)
     .join('');
   return `
     <div class="overlay card-sheet-overlay" id="${SHEET_IDS.overlay}" data-card="${esc(view.card.id)}">
@@ -199,14 +201,14 @@ export const SHEET_GUARD_MS = 350;
  */
 export function attachSheet(
   root: ParentNode, now: () => number, openedAt: number,
-  choose: (item: SheetItemId) => void, close: () => void,
+  choose: (item: SheetItemId, at?: string) => void, close: () => void,
 ): void {
   const overlay = root.querySelector<HTMLElement>(`#${SHEET_IDS.overlay}`);
   if (!overlay) return;
   const settled = () => now() - openedAt >= SHEET_GUARD_MS;
   overlay.querySelectorAll<HTMLElement>('.card-sheet-item').forEach(button => {
     button.addEventListener('click', () => {
-      if (settled()) choose(button.dataset.item as SheetItemId);
+      if (settled()) choose(button.dataset.item as SheetItemId, button.dataset.at);
     });
   });
   overlay.querySelector(`#${SHEET_IDS.close}`)?.addEventListener('click', () => {
