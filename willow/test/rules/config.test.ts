@@ -30,6 +30,7 @@ describe.skipIf(!DB_EMU)('/config, admins and mods', () => {
     ['chat', [false, true]],
     ['dm', [false, true]],
     ['chatRead', [...CHAT_READ_MODES]],
+    ['challenge', [false, true]],
   ];
   beforeAll(async () => {
     s = await openSuite('config');

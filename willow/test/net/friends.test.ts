@@ -3,6 +3,7 @@
 // rules are in friends.emulator.test.ts.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { accountOf } from '../../src/net/account';
+import { createChallenges } from '../../src/net/challenge';
 import { DAY_MS, usernameKey } from '../../src/net/contract';
 import {
   FriendStatuses,
@@ -335,6 +336,23 @@ describe('answering and the rest', () => {
     expect(await done(friends.unblock('zed'))).toEqual({ ok: true, text: 'Zed is no longer blocked' });
     await settle();
     expect([friends.relation('zed'), server.value('friends')]).toEqual(['none', null]); // the friendship stays over
+  });
+
+  it('who is removed or blocked is told to the challenges, once it is done', async () => {
+    const [ann] = [player('ann', 'Ann'), player('zed', 'Zed'), player('cat', 'Cat')];
+    for (const uid of ['zed', 'cat']) befriend(server, 'ann', uid);
+    const friends = await open(ann);
+    const challenges = createChallenges(ann.ctx);
+    const parted = vi.spyOn(challenges, 'partWith').mockImplementation(() => {});
+    server.rule = () => false;
+    expect(await done(friends.remove('zed'))).toMatchObject({ ok: false });
+    expect(await done(friends.block({ uid: 'cat', name: 'Cat' }))).toMatchObject({ ok: false });
+    expect(parted).not.toHaveBeenCalled();
+    server.rule = friendsRules(server);
+    expect(await done(friends.remove('zed'))).toMatchObject({ ok: true });
+    expect(await done(friends.block({ uid: 'cat', name: 'Cat' }))).toMatchObject({ ok: true });
+    expect(parted.mock.calls).toEqual([['zed'], ['cat']]);
+    challenges.dispose();
   });
 
   it('a guest may block, from a name it only knows from the chat', async () => {

@@ -4,7 +4,7 @@ import { ANCIENTS } from '../../src/game/constants';
 import type { CardInstance, GameState } from '../../src/types';
 import type { ApplyCtx, GameAction } from '../../src/game/actions/types';
 import {
-  LOCAL_ONLY, MODES, P1, P2,
+  MODES, P1, P2,
   act, card, expectIllegal, game, ids, lands, ok, player, viaReducer,
 } from './fixtures';
 
@@ -42,24 +42,21 @@ describe('reselectAncient', () => {
   const growGame = (p1Ancient: CardInstance | null = card('p1-ancient', 'nest_of_swarm')) =>
     game({ turn: P2, priority: P2, p1: { ancient: p1Ancient, needsNewAncient: true } });
 
-  it.each(LOCAL_ONLY)("%s: any time after Grow, even on the opponent's turn without priority", (_m, ctx) => {
-    const next = ok(act(growGame(), P1, { t: 'reselectAncient', defId: 'field_of_imagination' }, ctx));
+  it.each(MODES)("%s: after a Grow the game waits for it, on the opponent's turn and without priority too", (_m, ctx) => {
+    const next = ok(viaReducer(growGame(), P1, { t: 'reselectAncient', defId: 'field_of_imagination' }, ctx));
     expect([player(next, P1).ancient?.defId, player(next, P1).needsNewAncient]).toEqual(['field_of_imagination', false]);
+    expect(next.log.at(-1)).toBe(`${P1} chose a new Ancient: Field of Imagination.`);
   });
 
-  it.each(LOCAL_ONLY)('%s: works with no Ancient (used) and with the same Ancient again', (_m, ctx) => {
-    ok(act(growGame(null), P1, { t: 'reselectAncient', defId: 'misty_isle' }, ctx));
-    ok(act(growGame(), P1, { t: 'reselectAncient', defId: 'nest_of_swarm' }, ctx));
+  it.each(MODES)('%s: works with no Ancient (used) and with the same Ancient again', (_m, ctx) => {
+    ok(viaReducer(growGame(null), P1, { t: 'reselectAncient', defId: 'misty_isle' }, ctx));
+    ok(viaReducer(growGame(), P1, { t: 'reselectAncient', defId: 'nest_of_swarm' }, ctx));
   });
 
-  it("online: after Grow, on your own turn (also with no Ancient, or the same one again); the reducer refuses it on the opponent's", () => {
-    const grown = (turn: string, p1Ancient: CardInstance | null = card('p1-ancient', 'nest_of_swarm')) =>
-      game({ turn, priority: turn, p1: { ancient: p1Ancient, needsNewAncient: true } });
-    expectIllegal(viaReducer(grown(P2), P1, { t: 'reselectAncient', defId: 'field_of_imagination' }), /not your turn/);
-    const next = ok(viaReducer(grown(P1), P1, { t: 'reselectAncient', defId: 'field_of_imagination' }));
-    expect([player(next, P1).ancient?.defId, player(next, P1).needsNewAncient]).toEqual(['field_of_imagination', false]);
-    ok(viaReducer(grown(P1, null), P1, { t: 'reselectAncient', defId: 'misty_isle' }));
-    ok(viaReducer(grown(P1), P1, { t: 'reselectAncient', defId: 'nest_of_swarm' }));
+  it.each(MODES)('%s: on their own turn as well, and the other player does nothing before it', (_m, ctx) => {
+    const own = game({ turn: P1, priority: P1, p1: { ancient: null, needsNewAncient: true } });
+    ok(viaReducer(own, P1, { t: 'reselectAncient', defId: 'misty_isle' }, ctx));
+    for (const s of [own, growGame()]) expectIllegal(viaReducer(s, P2, { t: 'passPriority' }, ctx), /the other player chooses a new Ancient first/);
   });
 
   it.each(MODES)('%s: rejects a player who has no new Ancient to choose', (_m, ctx) => {

@@ -1,7 +1,9 @@
 import './style.css';
+import { hearPresses } from './fx/press';
 import { hasAccountMark } from './net/accountMark';
 import { MATCH_ID_RE, isUid } from './net/contract';
 import { ONLINE_UNAVAILABLE_MESSAGE, fetchSdk, resolveOnlineConfig, type FirebaseClient } from './net/firebase';
+import type { Challenges } from './net/challenge';
 import type { Matchmaker } from './net/matchmaking';
 import type { PresenceHandle } from './net/presence';
 import { placementWaits } from './net/placementRecord';
@@ -91,6 +93,8 @@ export interface OnlineContext {
 export interface ShellContext extends OnlineContext {
   /** The page's one matchmaker. */
   readonly mm: Matchmaker;
+  /** Challenges between friends, one for the page. Without them (a test) no screen has a key for it. */
+  readonly challenges?: Challenges;
 }
 
 /** Parses a location hash; null for anything that is not a route. */
@@ -301,11 +305,13 @@ function fetchWillow(): void {
 function openWillow(key: string, gen: number): void {
   type Willow = NonNullable<typeof willow.here>;
   const create = ({ createWillowScreen }: Willow) => () => createWillowScreen(goStart);
+  // Taken before mount() releases the lobby's, as between two online routes.
+  const release = mounted?.key === routeHash({ name: 'lobby' }) ? online.here?.besideWillow() ?? null : null;
   if (willow.here) {
-    mount(key, null, create(willow.here));
+    mount(key, release, create(willow.here));
     return;
   }
-  mount(key, null, message('Scape', 'Loading…'));
+  mount(key, release, message('Scape', 'Loading…'));
   willow.load().then((here) => swap(gen, create(here)), (error: unknown) => cannotOpen(gen, 'Scape', error));
 }
 
@@ -395,6 +401,7 @@ const message = (title: string, text: string) => (): AppScreen => {
 const appRoot = typeof document === 'undefined' ? null : document.getElementById('app');
 if (appRoot) {
   root = appRoot;
+  hearPresses();
   addRulebook(appRoot);
   // Earlier versions kept here what Willow had learned from each game, up to 2 MB of it.
   for (const key of ['willow_ai_model_v1', 'willow_learning_rate']) browserStore()?.removeItem(key);

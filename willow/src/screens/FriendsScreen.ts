@@ -15,12 +15,14 @@ import { FriendStatuses, friendsOf, statusText, type Friend, type FriendRequest,
 import { timeText } from '../net/rate';
 import { requestPath, type Rings } from '../net/social-contract';
 import type { KeyValueStore } from '../net/store';
+import { challengeKey, showChallengeKey, watchOwnSide } from '../ui/ChallengeKey';
 import { mountDmThread, type MountedThread } from '../ui/DmThread';
 import { el, setText } from '../ui/dom';
 import { blockAsking, removeAsking, showNotice } from '../ui/friend-actions';
-import { addForm, fillFriendRow, friendRow, requestRow, sortByActivity, summaryText, syncList } from '../ui/FriendsPanel';
+import { addForm, fillFriendRow, friendRow, keysOf, requestRow, sortByActivity, summaryText } from '../ui/FriendsPanel';
 import { gateLine } from '../ui/gate';
 import { displayText } from '../ui/sanitize';
+import { syncList } from '../ui/syncList';
 
 export interface FriendsScreenOptions {
   /** Default: the page's, friendsOf(ctx). */
@@ -94,7 +96,7 @@ export class FriendsScreen implements AppScreen {
       el('div', { class: 'friends-screen-body' }, this.lists, this.threadPane));
 
     const render = () => this.render();
-    this.cleanups.push(this.friends.subscribe(render), this.statuses.subscribe(render), this.heads.subscribe(render), accountOf(ctx).subscribe(render));
+    this.cleanups.push(this.friends.subscribe(render), this.statuses.subscribe(render), this.heads.subscribe(render), accountOf(ctx).subscribe(render), watchOwnSide(ctx, render));
     const ticking = setInterval(render, 30_000); // "Offline since …" and the like
     this.cleanups.push(() => clearInterval(ticking));
     this.render();
@@ -150,11 +152,13 @@ export class FriendsScreen implements AppScreen {
     this.list.el.hidden = rows.length === 0;
     setText(this.list.heading, `Friends (${rows.length})`);
     syncList(this.list.list, rows, ({ uid }) => uid, (friend) => friendRow(friend, () => this.openThread(friend), [
-      el('span', { class: 'friends-buttons' },
+      el('span', { class: 'friends-buttons' }, keysOf(challengeKey(ctx, friend)),
         el('button', { attrs: { type: 'button', 'data-action': 'remove' }, on: { click: () => void removeAsking(friends, this.current(friend)) } }, 'Remove'),
         el('button', { attrs: { type: 'button', 'data-action': 'block' }, on: { click: () => void blockAsking(friends, this.current(friend)) } }, 'Block')),
     ]), (row, friend) => {
-      fillFriendRow(row, friend, statuses.statusOf(friend.uid), heads.unread(friend.uid), now);
+      const status = statuses.statusOf(friend.uid);
+      fillFriendRow(row, friend, status, heads.unread(friend.uid), now);
+      showChallengeKey(row, status.activity);
       row.classList.toggle('is-open', this.thread?.friend === friend.uid);
     });
     this.empty.hidden = !open || rows.length > 0 || view.missing !== null;

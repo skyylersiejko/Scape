@@ -61,7 +61,7 @@ export function wideBoard(v: View): string {
         </div>
       </div>
 
-      <div class="game-area">
+      <div class="game-area" data-drop="table">
         ${ground(gs.phase)}
         <div class="opponent-area ${myPriority ? '' : 'priority-active'}">
           <div class="side-grid">
@@ -96,8 +96,8 @@ export function wideBoard(v: View): string {
             <div class="ritual-col">
               <div class="ritual-top">${v.ritualReady ? '' : '<div class="zone-label">Ritual</div>'}${v.ritualHead}</div>
               <div class="ritual-zone ${forming.length > 0 ? 'ritual-zone-forming' : ''} ${v.ritualLit ? 'ritual-lit' : ''}" id="ritual-zone" data-drop="ritual">${
-                cards.ritual || `<div class="ritual-hint">Drag ${icon('landscape', { label: 'landscapes' })} ${icon('being', { label: 'beings' })} ${icon('spell', { label: 'spells' })} here to form a ritual</div>`}</div>
-              ${v.onTheWay}
+                cards.ritual || `<div class="ritual-hint">Drag ${icon('landscape', { label: 'landscapes' })} ${icon('being', { label: 'beings' })} ${icon('spell', { label: 'spells' })} here to form a ritual</div>`}${table.slate ? v.onTheWay : ''}</div>
+              ${table.slate ? '' : v.onTheWay}
             </div>
           </div>
         </div>
@@ -136,16 +136,22 @@ export function whatNow(v: View): string {
   const { gs, seat, table, ps, myTurn, myPriority, them, forming } = v;
   const line = (text: string, attrs = ''): string => `<span class="center-phase-desc"${attrs}>${text}</span>`;
   if (table.over) return line('');
+  if (table.early) return line(esc(`Your ${table.early.name} ${table.early.takes ? `takes ${table.early.takes}` : 'goes out'} as soon as ${seat.opponent} passes.`));
   const striker = finalBlowStriker(gs);
   if (striker !== null && striker !== seat.uid) return line(esc(theirFinalBlowLine(gs, seat)), ' id="final-blow-info"');
   const owed = owedChoice(gs);
-  if (owed && owed.uid !== seat.uid) return line(owed.kind === 'recycle' ? `${them} looks at your hand and chooses a card of it.` : `${them} discards a card.`);
+  if (owed && owed.uid !== seat.uid) {
+    return line(owed.kind === 'newAncient' ? `${them} chooses a new Ancient.`
+      : owed.kind === 'recycle' ? `${them} looks at your hand and chooses a card of it.` : `${them} discards a card.`);
+  }
+  if (owed?.kind === 'newAncient') return line(`Choose your new Ancient${gs.stack.length > 0 ? ': the next card of the stack waits for it' : ''}.`);
   if (willowThinks(gs, seat)) return `<span class="center-phase-desc willow-thinking">${them} is thinking…</span>`;
   const top = gs.stack.at(-1);
   if (top) {
     if (striker !== null && myPriority) return line(esc(finalBlowLine(gs, seat)), ' id="final-blow-stack-line"');
+    if (table.cancelling?.held) return line('Let your Cancel go on the card that it takes.');
     if (table.cancelling && myPriority) return line(`${press()} the card on the stack that your Cancel takes. ${byFinger() ? 'Tap your Cancel again' : 'Escape'}: not now.`);
-    return line(esc(stackLine(gs, seat)));
+    return line(esc(stackLine(gs, seat, table.lastUse)));
   }
   if (gs.phase === 'combat') return line(fightLine(v));
   if (!myTurn) {

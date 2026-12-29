@@ -14,6 +14,7 @@ import '../../styles/ranked.css';
 import type { Route } from '../../main';
 import { watchActiveMatch } from '../../match/online/rejoin';
 import { watchMissing, type Missing } from '../../net/account';
+import { isUnderWay } from '../../net/challenge';
 import { configOf } from '../../net/config';
 import { ratingPath, type RatingRow } from '../../net/contract';
 import { stakesOf, type RankedTerms } from '../../net/elo';
@@ -159,6 +160,11 @@ export const rankedPanel: LobbyPanel = {
       } else if (state.phase === 'paired') {
         show(PLAY, false);
         say = state.ranked ? stakesText(state.ranked) : '';
+      } else if (ctx.challenges && isUnderWay(ctx.challenges.state())) {
+        // Before the running match: once both have accepted there is one, and it opens by itself.
+        show(PLAY, false);
+        const { phase } = ctx.challenges.state();
+        say = phase === 'accepting' || phase === 'starting' ? 'Your match is starting.' : 'Your challenge is open. Take it back to play ranked.';
       } else if (activeMid !== null) {
         show(PLAY, false);
         say = 'Return to your match first.';

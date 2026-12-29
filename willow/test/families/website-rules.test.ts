@@ -16,7 +16,7 @@ import { GameClock } from '../../src/match/local/clock';
 import { WILLOW_UID } from '../../src/match/local/WillowDriver';
 import { onlineGameConfig } from '../../src/net/contract';
 import type { CardInstance, GameState } from '../../src/types';
-import { resolveAll, resolveTop } from '../lib/stack';
+import { chooseNew, resolveAll, resolveTop } from '../lib/stack';
 import {
   MODES, P1, P2, card, expectIllegal, game as bareGame, ids, isIllegal, ok, player, viaReducer, type Setup, type Side,
 } from './fixtures';
@@ -55,9 +55,13 @@ function rules(ctx: ApplyCtx) {
   const pass = (s: GameState, uid = s.priorityPlayer): GameState => act(s, uid, { t: 'passPriority' });
   /** Both pass over every card until the stack is empty. */
   const settle = (s: GameState): GameState => resolveAll(s, ctx).state;
-  /** A card of the hand onto the stack. If the other player has priority, they pass first. */
-  const play = (s: GameState, uid: string, x: CardInstance, target?: string, pay?: ActionOf<'playCard'>['pay']): GameState =>
-    act(s.priorityPlayer === uid ? s : pass(s), uid, { t: 'playCard', cardId: x.id, ...(target && { target }), ...(pay && { pay }) });
+  /** Every new Ancient that the game waits for is chosen. */
+  const chosen = (s: GameState): GameState => chooseNew(s, ctx).state;
+  /** A card of the hand onto the stack, once every new Ancient is chosen. If the other player has priority, they pass first. */
+  const play = (from: GameState, uid: string, x: CardInstance, target?: string, pay?: ActionOf<'playCard'>['pay']): GameState => {
+    const s = chosen(from);
+    return act(s.priorityPlayer === uid ? s : pass(s), uid, { t: 'playCard', cardId: x.id, ...(target && { target }), ...(pay && { pay }) });
+  };
   /** The same, and both pass. */
   const cast = (s: GameState, uid: string, x: CardInstance, target?: string): GameState => settle(play(s, uid, x, target));
   /** These cards one over the other, each by its player ('top': at the card under it). */
@@ -116,7 +120,7 @@ function rules(ctx: ApplyCtx) {
     refused(at({ turn: P2, priority: P1 }), P1, action, /only on your own turn/);
     refused(play(at({}), P1, ignite, 'opponent'), P1, action, /not while cards are on the stack/);
   };
-  return { act, refused, pass, settle, play, cast, stackOf, able, bothMayAct, next, until, endTurn, onlyInMyPlayPhase };
+  return { act, refused, pass, settle, chosen, play, cast, stackOf, able, bothMayAct, next, until, endTurn, onlyInMyPlayPhase };
 }
 
 describe.each(MODES)('START OF GAME, %s', (_mode, ctx) => {
@@ -522,7 +526,7 @@ describe.each(MODES)('HOW TO WIN, %s', (_mode, ctx) => {
 
 describe.each(MODES)('CASTING, %s', (_mode, ctx) => {
   const says = under('CASTING');
-  const { act, refused, cast, play, settle, until, endTurn, stackOf } = rules(ctx);
+  const { act, refused, cast, chosen, play, settle, until, endTurn, stackOf } = rules(ctx);
 
   it.each([['insect', 1], ['merfolk', 2], ['pondus', 3], ['cephalodon', 4], ['shroon', 5]])('%s: %i landscapes', (defId, cost) => {
     const being = c(defId);
@@ -567,9 +571,34 @@ describe.each(MODES)('CASTING, %s', (_mode, ctx) => {
     expect(player(s, P1).willPower).toBe(40 - 3 - 6);
     s = play(play(s, P1, d), P2, theirs);
     expect(wp(s)).toEqual([40 - 3 - 6 - 9, 25 - 3]);
-    s = until(endTurn(settle(s)), (x) => x.phase === 'play1');
+    s = until(endTurn(chosen(settle(s))), (x) => x.phase === 'play1');
     s = until(endTurn(s), (x) => x.phase === 'play1');
     expect(player(play(s, P1, later), P1).willPower).toBe(40 - 3 - 6 - 9 - 3);
+  });
+
+  it.each([P1, P2])(`${says('When a Grow resolves, its landscape comes into play, and then whoever cast it chooses a new Ancient, before the next card of the stack resolves.')} (%s's turn)`, (turn) => {
+    const [ignite, grow] = [c('ignite'), c('grow')];
+    const [lower, upper] = [{ hand: [ignite] }, { hand: [grow], deck: many(3, 'landscape') }];
+    for (const grower of [P1, P2]) {
+      const other = opponentOf(game(), grower);
+      const table = grower === P1 ? { p1: upper, p2: lower } : { p1: lower, p2: upper };
+      let s = resolveTop(play(play(game({ turn, ...table }), other, ignite, 'opponent'), grower, grow), ctx).state;
+      expect([names(player(s, grower).battlefield), s.stack.length, getPending(s)]).toEqual([['landscape'], 1, { kind: 'newAncient', actors: [grower] }]);
+      for (const u of [P1, P2]) refused(s, u, { t: 'passPriority' }, /new Ancient first/);
+      s = act(s, grower, { t: 'reselectAncient', defId: 'nest_of_swarm' });
+      expect([player(s, grower).ancient?.defId, player(s, grower).willPower, s.stack.length]).toEqual(['nest_of_swarm', 22, 1]);
+      expect(player(settle(s), grower).willPower).toBe(20);
+    }
+  });
+
+  it(says('The choice waits only while that Grow is part of the stack ritual Grow, Grow, which may still stop it.'), () => {
+    // Over P1's Insect: P2's Grow resolves on top of P1's, and nobody is asked. P2's Cancel at P1's Grow ends the ritual, and P2 chooses.
+    const [insect, mine, theirs, cancel] = [c('insect'), c('grow'), c('grow'), c('cancel')];
+    let s = game({ p1: { hand: [insect, mine], battlefield: many(1, 'landscape') }, p2: { hand: [theirs, cancel] } });
+    s = resolveTop(play(play(play(s, P1, insect), P1, mine), P2, theirs), ctx).state;
+    expect([s.stack.length, getPending(s)?.kind]).toEqual([2, 'stack']);
+    s = resolveTop(play(s, P2, cancel, s.stack[1].id), ctx).state;
+    expect([s.stack.length, getPending(s)]).toEqual([1, { kind: 'newAncient', actors: [P2] }]);
   });
 
   it(says('An Ignite deals 2 damage, and 1 more for each other Ignite that either player has cast since the stack was last empty and that no Cancel takes.'), () => {
@@ -949,11 +978,18 @@ describe.each(MODES)('STACK RITUALS, %s', (_mode, ctx) => {
     expect(CARD_DEFS.flyer_token).toMatchObject({ power: 3, toughness: 1, isFlyer: true });
   });
 
-  it(says('Grow, Grow, one from each player: neither player chooses a new Ancient. Both still get their landscape.'), () => {
+  it(says('Grow, Grow, one from each player, before either has brought its new Ancient: neither of the two brings one. Both still bring their landscape.'), () => {
     const chooses = (s: GameState) => [P1, P2].map((u) => !!player(s, u).needsNewAncient);
     const s = settle(stackOf([[P1, 'grow'], [P2, 'grow']]));
     expect([chooses(s), [P1, P2].map((u) => names(player(s, u).battlefield))]).toEqual([[false, false], [['landscape'], ['landscape']]]);
     expect(chooses(settle(stackOf([[P1, 'grow'], [P1, 'grow']])))).toEqual([true, false]);
+    // Over an Insect: P2's Grow is cast once P1's has resolved, and P1 has chosen by then.
+    const [insect, mine, theirs] = [c('insect'), c('grow'), c('grow')];
+    let late = game({ p1: { hand: [insect, mine], battlefield: many(1, 'landscape'), deck: many(3, 'landscape') }, p2: { hand: [theirs], deck: many(3, 'landscape') } });
+    late = resolveTop(play(play(late, P1, insect), P1, mine), ctx).state;
+    expect([chooses(late), late.stack.length]).toEqual([[true, false], 1]);
+    late = resolveTop(play(late, P2, theirs), ctx).state;
+    expect([chooses(late), late.stack.length]).toEqual([[false, true], 1]);
   });
 
   it(says('Grow, Cancel: each player draws a card, also when the Cancel counters that Grow.'), () => {
@@ -1311,7 +1347,7 @@ describe('TIME IN ONLINE GAMES', () => {
     expect([t.turn()[0], t.extra()[0]]).toEqual([30 - 10, 3]);
   });
 
-  it(says('When your time for the turn is up and you have no extra time left, the game passes for you.'), () => {
+  it(says('When your time for the turn is up and you have no extra time left, the game passes for you. If you have a new Ancient to choose then, you keep the one you have.'), () => {
     const t = online();
     expect(t.runOut()).toBe(2 + 61);
     expect(t.asked()).toBe(t.other);
@@ -1325,6 +1361,10 @@ describe('TIME IN ONLINE GAMES', () => {
       }
     }
     expect([answers, t.over(), t.turn()]).toEqual([2, [undefined, undefined], [45, 61]]);
+    const grown = online((s, me) => ({ ...s, [me === P1 ? 'p1State' : 'p2State']: { ...player(s, me), needsNewAncient: true } }));
+    expect(getPending(grown.now())).toEqual({ kind: 'newAncient', actors: [grown.me] });
+    expect(grown.runOut()).toBe(2 + 61);
+    expect([player(grown.now(), grown.me).ancient?.defId, getPending(grown.now())?.kind]).toEqual(['misty_isle', 'main']);
   });
 
   it(says('If the game has waited 150 seconds for you and you have not answered at all, you lose when your time for the turn runs out.'), () => {

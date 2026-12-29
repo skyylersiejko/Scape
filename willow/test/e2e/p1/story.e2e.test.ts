@@ -17,15 +17,15 @@ import {
  * Ann and Bob arrive as guests on two desktops (1280x800). Ann makes an account (verified, with a
  * username) and writes in the lobby chat, which Bob reads as a guest; then Bob makes his and
  * answers. Ann asks Bob to be friends, he accepts, and they write each other. They play ranked to
- * a natural end, with auto-pass on as it is for everybody. In the match the desktop chat button
- * stays above the opponent's Ancient with the stakes line beside it, and the opponent's words
- * float beside it. Bob insults Ann in the match chat; she reports it, and after the match Bob's
+ * a natural end, with auto-pass on as it is for everybody. In the match the chat's tab stands at
+ * the side of the player's ritual zone, and the opponent's words come up in the zone; the stakes
+ * line is in the bar at the top. Bob insults Ann in the match chat; she reports it, and after the match Bob's
  * name from his profile. Both lobbies show the rating, the game in the history, the SP and the
  * leaderboard (still in placement). Bob signs out and leaves that browser; a moderator finds both
  * reports in the Reports tab, through the lobby's Staff panel, and mutes Bob. Bob signs in on his
  * phone on its side (844x390, touch): the mute came with him. They play ranked once more, the
- * phone by touch: what the match chat's bubble and auto-pass's explanation cover there is written
- * down; the stakes, once folded into their chip after the first seconds of play, cover nothing there
+ * phone by touch: what auto-pass's explanation covers there is written down; the stakes, once folded
+ * into their chip after the first seconds of play, and the chat cover nothing there
  * (bug E2E-1). Now both are placed: the leaderboard, the profiles and the SP on both sides.
  *
  * Nobody but the moderator ever sees the Staff panel. No browser's console may show a warning or an
@@ -141,32 +141,31 @@ describe.skipIf(!ENABLED)(`the long story (${PROJECT})`, () => {
         expect(await until(`${p.name}'s stakes`, () => read(p.page, '#match-stakes'), (now) => now !== '')).toBe('Ranked · Placement game: no rating change');
       }
 
-      // The desktop board's own places for the match's items: the chat button right of the opponent's beings, clear of
-      // his yard (in the bar at the top, by his WP), the stakes under his name in the bar at the top
+      // The desktop board's own places for the match's items: the chat belongs to the player's ritual zone, with its tab
+      // at the zone's left side, clear of the beings; the stakes stand under his name in the bar at the top
       // (board.e2e.test.ts looks at them in every size).
-      const corner = await chatCorner(ann.page);
-      const apart = (a: Box, b: Box) => a.right <= b.left || b.right <= a.left || a.bottom <= b.top || b.bottom <= a.top;
-      expect(corner.button.left, "the chat button stands right of the opponent's beings").toBeGreaterThanOrEqual(corner.beings.right);
-      expect(apart(corner.button, corner.yard), 'and clear of his yard').toBe(true);
-      expect(corner.stakes.bottom, 'the stakes line is in the bar at the top').toBeLessThanOrEqual(corner.bar.bottom);
-      expect(corner.stakes.right, "left of the opponent's WP").toBeLessThanOrEqual(corner.wp.left);
-      // Bob's words show where his name is, and push nothing.
+      const inside = (a: Box, b: Box) => a.left >= b.left && a.right <= b.right && a.top >= b.top && a.bottom <= b.bottom;
+      const places = await matchPlaces(ann.page);
+      expect(Math.abs(places.tab.right - places.zone.left), 'the tab touches the ritual zone').toBeLessThanOrEqual(3);
+      expect([places.tab.top >= places.zone.top - 3, places.tab.bottom <= places.zone.bottom], 'at its side').toEqual([true, true]);
+      expect(places.tab.left, 'and right of the beings').toBeGreaterThanOrEqual(places.beings.right);
+      expect(places.stakes.bottom, 'the stakes line is in the bar at the top').toBeLessThanOrEqual(places.bar.bottom);
+      expect(places.stakes.right, "left of the opponent's WP").toBeLessThanOrEqual(places.wp.left);
+      // Bob's words come up in Ann's ritual zone, and push nothing.
       await sayInMatch(bob, 'good luck, Ann');
-      await until("Ann's bubble", () => read(ann.page, '#match-chat-bubble'), (now) => now === 'Bob: good luck, Ann');
-      const floating = await chatCorner(ann.page);
-      // The button grows by its unread count ("Chat1") to its left, its right edge kept, and lies on no being even then.
-      const where = ({ right, top, bottom }: Box) => ({ right, top, bottom });
-      expect(where(floating.button), 'the button stays where it was').toEqual(where(corner.button));
-      expect(floating.button.left, "still right of the opponent's beings").toBeGreaterThanOrEqual(floating.beings.right);
-      expect(floating.bubble!.bottom, 'the words are in the bar at the top').toBeLessThanOrEqual(floating.bar.bottom);
-      expect(floating.bubble!.right, "left of the opponent's WP").toBeLessThanOrEqual(floating.wp.left);
-      shots.chatCorner = await shot(ann.page, 'story-05-ranked-chat-corner-1280x800');
+      await until("Bob's words in the zone", () => read(ann.page, '#match-slate'), (now) => now === 'Bob good luck, Ann');
+      const written = await matchPlaces(ann.page);
+      expect(inside(written.words!, written.zone), 'the words are in the zone').toBe(true);
+      expect([written.zone, written.beings], 'which stays as it was').toEqual([places.zone, places.beings]);
+      expect(await read(ann.page, '#match-chat-bubble'), 'a screen reader hears them').toBe('Bob: good luck, Ann');
+      shots.chatWords = await shot(ann.page, 'story-05-ranked-words-in-the-zone-1280x800');
       expect(await misfits(ann.page, '.match-chrome-top')).toEqual([]);
 
       // Bob insults Ann; she reports the line from the match chat.
       await sayInMatch(bob, INSULT);
       await until("Ann's bubble", () => read(ann.page, '#match-chat-bubble'), (now) => now === `Bob: ${INSULT}`);
       await pressAs(ann, '#btn-match-chat');
+      await pressAs(ann, '#btn-match-chat-turn');
       const line = `#match-chat-log .chatlog-row:has-text("${INSULT}")`;
       await pressAs(ann, `${line} .chatlog-more`);
       await pressAs(ann, `${line} [data-action="mod-report"]`);
@@ -298,15 +297,15 @@ describe.skipIf(!ENABLED)(`the long story (${PROJECT})`, () => {
       expect(await visible(bobOnPhone.page, '#match-chat-input')).toBe(false);
       shots.phoneChat = await shot(bobOnPhone.page, 'story-12-phone-match-chat-muted-844x390');
       await pressAs(bobOnPhone, '#btn-match-chat');
-      // Ann writes; the phone shows her words in its bubble while Bob plays.
+      // Ann writes; her words come up in the phone's ritual zone while Bob plays.
       await sayInMatch(ann, 'rematch! good luck');
-      await until("the phone's bubble", () => read(bobOnPhone.page, '#match-chat-bubble'), (now) => now === 'Ann: rematch! good luck');
-      shots.phoneBubble = await shot(bobOnPhone.page, 'story-13-phone-board-bubble-844x390');
+      await until("Ann's words in the phone's zone", () => read(bobOnPhone.page, '#match-slate'), (now) => now === 'Ann rematch! good luck');
+      shots.phoneWords = await shot(bobOnPhone.page, 'story-13-phone-words-in-the-zone-844x390');
       // What the match's top lines lie over on the phone: how much of the opponent's WP, Ancient and hand, the
       // clock and auto-pass's explanation (per cent). Bug E2E-1 (reports/e2e.md): the stakes line lay over the
       // opponent's WP circle and hand the whole match long. Now it shows whole for the first seconds of play
       // only, then folds into a chip at the left, which lies over none of them.
-      const top = { stakes: '#match-stakes', chip: '#btn-match-stakes', chat: '#btn-match-chat', bubble: '#match-chat-bubble' };
+      const top = { stakes: '#match-stakes', chip: '#btn-match-stakes', chat: '#btn-match-chat', words: '#match-slate' };
       const under = {
         wp: '.opp-wp-circle', ancient: '.opponent-area .ancient-col .card', hand: '.opponent-area .opp-hand-row, .opponent-area [class*="hand"]',
         clock: '#priority-timer', autoPass: '#auto-pass-hint',
@@ -320,6 +319,7 @@ describe.skipIf(!ENABLED)(`the long story (${PROJECT})`, () => {
       const onNothing = { wp: 0, ancient: 0, hand: 0, clock: 0, autoPass: 0 };
       expect(phoneTop.stakes, 'the stakes line, folded').toEqual(onNothing);
       expect(phoneTop.chip, 'the stakes chip').toEqual(onNothing);
+      expect([phoneTop.chat, phoneTop.words], "the chat's tab and the words, at the player's own ritual zone").toEqual([onNothing, onNothing]);
 
       const game2: [Person, Person] = [person(ann), person(bobOnPhone, { touch: true })];
       await playBoth(game2, { patienceMs: 2_000 });
@@ -366,7 +366,7 @@ describe.skipIf(!ENABLED)(`the long story (${PROJECT})`, () => {
         story: {
           shots, endReasons: [end1, replay2.state.endReason], blocks: [blocksIn(replay1.moves).length, blocksIn(replay2.moves).length],
           moves: [replay1.moves.length, replay2.moves.length], stakes: [meta2.sa, meta2.sb], mutedHint, foot1, phoneTop,
-          phone: { inputs: phonePerson.inputs, hint: phonePerson.hint, bubble: phonePerson.bubble, covers: phonePerson.covers },
+          phone: { inputs: phonePerson.inputs, hint: phonePerson.hint, covers: phonePerson.covers },
           desktop: { inputs: game2[0].inputs, hint: game2[0].hint, covers: game2[0].covers, game1: game1.map((g) => ({ hint: g.hint, covers: g.covers })) },
           winners: [one.winner.name, two.winner.name], uids: { ann: ann.uid, bob: bobUid, guest },
         },
@@ -411,23 +411,22 @@ describe.skipIf(!ENABLED)(`the long story (${PROJECT})`, () => {
   }
 
   type Box = { left: number; right: number; top: number; bottom: number };
-  /** The top left corner of a match: the chat button, the opponent's Ancient, the stakes line, the opponent's words. */
-  const chatCorner = (page: Page) => page.evaluate(() => {
+  /** Where a match has its own items on the wide board: the chat's tab, the ritual zone it belongs to with the newest words in it, the stakes line. */
+  const matchPlaces = (page: Page) => page.evaluate(() => {
     const box = (selector: string) => {
       const el = document.querySelector(selector);
       if (!el || el.getClientRects().length === 0) return null;
       const r = el.getBoundingClientRect();
       return { left: Math.round(r.left), right: Math.round(r.right), top: Math.round(r.top), bottom: Math.round(r.bottom) };
     };
-    const bubble = document.getElementById('match-chat-bubble');
     return {
-      button: box('#btn-match-chat')!,
-      beings: box('#opp-being-zone')!,
-      yard: box('#btn-opp-yard')!,
+      tab: box('#btn-match-chat')!,
+      zone: box('#ritual-zone')!,
+      beings: box('#my-being-zone')!,
+      words: box('#match-slate .slate-line:last-child'),
       bar: box('.game-info-bar')!,
       wp: box('.opp-wp-circle')!,
       stakes: box('#match-stakes')!,
-      bubble: bubble && bubble.textContent ? box('#match-chat-bubble .matchchat-says') ?? box('#match-chat-bubble') : null,
     };
-  }) as Promise<Record<'button' | 'beings' | 'yard' | 'bar' | 'wp' | 'stakes', Box> & { bubble: Box | null }>;
+  }) as Promise<Record<'tab' | 'zone' | 'beings' | 'bar' | 'wp' | 'stakes', Box> & { words: Box | null }>;
 });

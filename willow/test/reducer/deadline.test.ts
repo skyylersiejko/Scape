@@ -14,10 +14,26 @@ import {
 /** A game against Willow that began to wait at T0. An online one: `waiting`. */
 const timed = (s: GameState): GameState => ({ ...s, deadline: computeDeadline(s, local(T0)) });
 
+/** `s` with a new Ancient to choose for each of `uids`. */
+const chooses = (s: GameState, ...uids: string[]): GameState => ({
+  ...s,
+  p1State: { ...s.p1State, needsNewAncient: uids.includes(P1) },
+  p2State: { ...s.p2State, needsNewAncient: uids.includes(P2) },
+});
+
 describe('getPending', () => {
   const cases: Array<[string, GameState, ReturnType<typeof getPending>]> = [
     ['before the picks', pregameState(), { kind: 'pregame', actors: [P1, P2] }],
     ['a forced discard', turnState(P1, P1, { pendingDiscard: { uid: P2, n: 1 } }), { kind: 'discard', actors: [P2] }],
+    // A new Ancient to choose, after a Grow or for a Cancel: before anything else, whoever has priority.
+    ['a new Ancient on one\'s own turn', chooses(turnState(P1), P1), { kind: 'newAncient', actors: [P1] }],
+    ['a new Ancient on the other player\'s turn', chooses(turnState(P1), P2), { kind: 'newAncient', actors: [P2] }],
+    ['a new Ancient over the cards that are left on the stack', chooses(withStack(turnState(P1), P1, P1), P2), { kind: 'newAncient', actors: [P2] }],
+    ['a new Ancient in a step of combat', chooses(combatState(P1, 'pre-damage', P1), P2), { kind: 'newAncient', actors: [P2] }],
+    ['a new Ancient of each player: the turn player first', chooses(turnState(P2, P1), P1, P2), { kind: 'newAncient', actors: [P2] }],
+    ['a discard comes before a new Ancient', chooses(turnState(P1, P1, { pendingDiscard: { uid: P2, n: 1 } }), P1), { kind: 'discard', actors: [P2] }],
+    ['a final-blow window ends the game: nobody chooses a new Ancient in it', chooses(turnState(P1, P2, { finalBlow: { uid: P2, both: false } }), P1, P2),
+      { kind: 'finalBlow', actors: [P2] }],
     ['guard: a stack comes before a damage choice', { ...withStack(combatState(P1, 'pre-damage'), P1, P2), pendingDamageChoice: true },
       { kind: 'stack', actors: [P2] }],
     ['the damage choice', { ...combatState(P2, 'pre-damage'), pendingDamageChoice: true }, { kind: 'damageChoice', actors: [P2] }],
@@ -75,8 +91,8 @@ describe('getPending', () => {
 describe('every pending kind', () => {
   /** Whether a player whose time runs out in a wait of this kind has missed a deadline (`state.timeouts`). */
   const MISSED: Record<PendingKind, boolean> = {
-    pregame: false, discard: true, recycle: true, finalBlow: true, damageChoice: true, blocks: true, stack: true, predamage: true,
-    early: false, respond: true, main: true,
+    pregame: false, discard: true, recycle: true, newAncient: true, finalBlow: true, damageChoice: true, blocks: true, stack: true,
+    predamage: true, early: false, respond: true, main: true,
   };
   const kinds = Object.keys(MISSED) as PendingKind[];
 
@@ -106,6 +122,8 @@ describe('computeDeadline', () => {
     ['predamage', P2, combatState(P1, 'pre-damage', P2), 47_000],
     ['discard', P1, turnState(P1, P1, { pendingDiscard: { uid: P1, n: 1 } }), 63_000],
     ['recycle', P2, turnState(P1, P1, { pendingRecycle: { uid: P2 } }), 47_000],
+    ['newAncient', P1, chooses(withStack(turnState(P1), P1, P1), P1), 63_000],
+    ['newAncient', P2, chooses(withStack(turnState(P1), P1, P1), P2), 47_000],
     ['finalBlow', P1, turnState(P1, P1, { finalBlow: { uid: P1, both: false } }), 63_000],
     ['finalBlow', P2, turnState(P1, P1, { finalBlow: { uid: P2, both: false } }), 47_000],
   ];

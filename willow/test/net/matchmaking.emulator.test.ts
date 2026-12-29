@@ -439,7 +439,7 @@ describe.skipIf(!DB_HOST)(`matchmaking on the emulators (${PROJECT_ID}, ${RULES_
     expect(a.holds.isOffline()).toBe(false);
     expect(a.presence.isConnected()).toBe(true);
     expect(await rest(`mm/q/${a.uid}`)).toMatchObject({ v: PROTOCOL_VERSION });
-    expect(await rest(`presence/${a.uid}`)).toMatchObject({ on: true, st: 'willow' });
+    expect(await rest(`presence/${a.uid}`)).toMatchObject({ on: true, st: 'queue' });
     expect(ma.state()).toMatchObject({ phase: 'searching', willow: true });
 
     const mb = matchmaker(b);

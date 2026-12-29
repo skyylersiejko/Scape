@@ -69,6 +69,10 @@ vi.mock('../../src/net/matchmaking', async (importOriginal) => {
   const { FakeMatchmaker } = await import('../screens/lobby-fakes');
   return { ...(await importOriginal<typeof import('../../src/net/matchmaking')>()), createMatchmaker: () => new FakeMatchmaker({ phase: 'idle' }) };
 });
+vi.mock('../../src/net/challenge', async (importOriginal) => {
+  const { FakeChallenges } = await import('../ui/challenge-fakes');
+  return { ...(await importOriginal<typeof import('../../src/net/challenge')>()), createChallenges: () => new FakeChallenges() };
+});
 vi.mock('../../src/match/online/rejoin', () => ({
   resumeActiveMatch: async (ctx: { uid: string }) => {
     fakes.resumes.push(ctx.uid);
@@ -108,7 +112,7 @@ it('Play Online that signs the guest in goes to the unfinished match instead of 
   $('#btn-play-online')!.click();
   expect(location.hash).toBe('#/signin');
   expect($('#signin-window')).not.toBeNull(); // "Connecting…"
-  await vi.waitFor(() => expect($('#online-match')).not.toBeNull());
+  await vi.waitFor(() => expect($('#online-match')).not.toBeNull(), { timeout: 4_000 }); // the online part loads first
   expect(location.hash).toBe(`#/match/${MID}`);
   expect([fakes.resumes, fakes.matchScreens]).toEqual([['me1'], [MID]]);
   expect([$('#signin-window'), $('#account-screen')]).toEqual([null, null]);

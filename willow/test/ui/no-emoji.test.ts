@@ -109,7 +109,7 @@ describe('the windows over the board', () => {
       stackPopup(stacked, willow), stackColumn(stacked, willow), ritualPopup(zone, willow),
       yardPopup(zone, willow, 'mine'), yardPopup(zone, online, 'opp'),
       resultPopup({ ...gs, winner: HUMAN }, willow), resultPopup({ ...gs, winner: WILLOW }, online), noContestPopup('The match was called off.'),
-      newAncientPopup(me),
+      newAncientPopup(gs, willow), newAncientPopup(stacked, willow),
       ritualTargetPopup({ ...gs, pendingRitualTarget: { ritualName: 'Flock Control', uid: HUMAN } }, willow, aims),
       ritualTargetPopup({ ...gs, pendingRitualTarget: { ritualName: 'Ignite Surge', uid: HUMAN, igniteBoost: 1 } }, willow, aims),
       damageChoicePopup(gs), finalBlowPopup(gs, willow), ritualsPopup(() => true),

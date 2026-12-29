@@ -27,7 +27,7 @@ const [, , LAPTOP, , LOW, , SQUARE, , SMALLEST] = SIZES;
 const TABLETS = [[1180, 820], [1024, 690]] as const;
 /** The harness's positions, and an online match's own items around some of them. */
 const SCENES = [
-  'play', 'crowd', 'tapped', 'attack', 'buttons', 'charge', 'horde', 'block', 'answer', 'cancel', 'choosing', 'waiting', 'starting', 'both', 'bare', 'play&local', 'crowd&local',
+  'play', 'crowd', 'tapped', 'attack', 'buttons', 'charge', 'horde', 'block', 'answer', 'cancel', 'choosing', 'early', 'waiting', 'starting', 'both', 'bare', 'play&local', 'crowd&local',
   'blocks', 'blocked', 'overrun', 'blocks&around=ranked&notices', 'overrun&around=casual&notices',
   'crowd&around=casual&notices', 'block&around=ranked&notices', 'attack&around=casual&notices', 'answer&around=ranked', 'charge&around=casual',
   'crowd&time=rope&around=ranked', 'attack&time=extra&around=casual', 'block&time=low&around=ranked', 'play&time=theirs&around=casual',
@@ -295,35 +295,88 @@ describe('the board of a wide window', () => {
   }
 
   for (const size of [LAPTOP, SMALLEST]) {
-    it(`${size.join(' x ')}: a Cancel opens out the stack's pile, a click on a card there casts it, and Escape or a second click takes it back`, () => inWindow(size, async (page) => {
+    it(`${size.join(' x ')}: one click casts a Cancel at the newest of theirs; dragged, the stack's pile opens out and it takes the card it is let go on; with none of theirs left a click on a card there`, () => inWindow(size, async (page) => {
       const board = () => page.evaluate(() => {
         const b = (window as unknown as { __board: { moves(): string[]; state(): { stack: Array<{ target?: string }> } } }).__board;
         return { moves: b.moves(), target: b.state().stack.at(-1)?.target };
       });
       const choosing = page.locator('.stack-col.is-choosing');
       const cancel = '#hand-cards .card[data-def="cancel"]';
-      await show(page, 'cancel');
-      await page.click(cancel);
-      expect([await choosing.count(), await page.locator('.overlay').count()]).toEqual([1, 0]);
-      expect(await page.locator('.center-phase-desc').innerText()).toBe('Click the card on the stack that your Cancel takes. Escape: not now.');
-      // Each card's button is on top, in the middle of the part of it in view.
-      expect(await page.evaluate(() => [...document.querySelectorAll('.stack-pick')].flatMap((b) => {
+      const line = () => page.locator('.center-phase-desc').innerText();
+      /** The cards of the opened pile whose button is not on top, in the middle of the part of it in view. */
+      const covered = () => page.evaluate(() => [...document.querySelectorAll('.stack-pick')].flatMap((b) => {
         const r = b.getBoundingClientRect();
         const hit = document.elementFromPoint((r.left + r.right) / 2, (r.top + r.bottom) / 2);
         return hit === b ? [] : [`${b.getAttribute('aria-label')} is under ${hit?.className || 'nothing'}`];
-      }))).toEqual([]);
+      }));
+      const middle = async (target: Locator) => {
+        const box = (await target.boundingBox())!;
+        return [box.x + box.width / 2, box.y + box.height / 2] as const;
+      };
+
+      await show(page, 'cancel');
+      const [top, mine] = await page.locator('.stack-col .stack-entry').evaluateAll((all) => all.map((e) => (e as HTMLElement).dataset.cancelAt));
+      await page.click(cancel);
+      expect(await board()).toEqual({ moves: ['playCard'], target: top });
+      expect([await choosing.count(), await page.locator('.overlay').count()]).toEqual([0, 0]);
+
+      // Dragged: the pile opens under way. Escape, and it is closed; then onto the second card from the top, the player's own.
+      await show(page, 'cancel');
+      for (const back of [true, false]) {
+        await page.mouse.move(...await middle(page.locator(cancel).first()));
+        await page.mouse.down();
+        await page.mouse.move(...await middle(page.locator('.center-phase-desc')), { steps: 6 });
+        expect([await choosing.count(), await line(), await covered()]).toEqual([1, 'Let your Cancel go on the card that it takes.', []]);
+        if (back) {
+          await page.keyboard.press('Escape');
+          await page.mouse.up();
+          expect([await choosing.count(), (await board()).moves]).toEqual([0, []]);
+          continue;
+        }
+        const second = page.locator('.stack-pick').nth(1);
+        await page.mouse.move(...await middle(second), { steps: 6 });
+        // The card under the pointer shows that it is meant, and no other one.
+        await expect.poll(() => page.locator('.stack-col .stack-entry .card').evaluateAll((all) => all.map((c) => getComputedStyle(c).outlineWidth))).toEqual(['2px', '3px', '2px']);
+        await page.mouse.up();
+        expect(await board()).toEqual({ moves: ['playCard'], target: mine });
+        expect(await choosing.count()).toBe(0);
+      }
+
+      await show(page, 'choosing');
+      expect([await choosing.count(), await page.locator('.overlay').count(), await line(), await covered()])
+        .toEqual([1, 0, 'Click the card on the stack that your Cancel takes. Escape: not now.', []]);
       await page.keyboard.press('Escape');
       expect(await choosing.count()).toBe(0);
       await page.click(cancel);
+      expect(await choosing.count()).toBe(1);
       await page.click(cancel);
       expect([await choosing.count(), (await board()).moves]).toEqual([0, []]);
-      // The second card from the top: the player's own.
       await page.click(cancel);
-      const mine = page.locator('.stack-pick').nth(1);
-      const at = await mine.getAttribute('data-cancel-at');
-      await mine.click();
+      const third = page.locator('.stack-pick').nth(2);
+      const at = await third.getAttribute('data-cancel-at');
+      await third.click();
       expect(await board()).toEqual({ moves: ['playCard'], target: at });
       expect(await choosing.count()).toBe(0);
+    }));
+  }
+
+  for (const size of [...SIZES, ...TABLETS]) {
+    it(`${size.join(' x ')}: a message stands aside: the stack, the sentence, the hand, the clock and Pass Priority are free under it, and the Cancel goes out`, () => inWindow(size, async (page) => {
+      await show(page, 'told&time=calm');
+      expect(await page.locator('.overlay.is-aside').count()).toBe(1);
+      // Each of them is what the pointer finds, in the middle of the part of it in view.
+      expect(await page.evaluate(() => ['.stack-col .stack-entry .card', '.center-phase-desc', '#hand-cards .card[data-def="cancel"]', '#btn-pass-in-stack, #btn-pass-priority', '#btn-settings', '#btn-told-ok']
+        .flatMap((sel) => {
+          const el = document.querySelector<HTMLElement>(sel);
+          if (!el) return [`${sel} is not there`];
+          const r = el.getBoundingClientRect();
+          const hit = document.elementFromPoint((r.left + r.right) / 2, (Math.max(r.top, 0) + Math.min(r.bottom, innerHeight)) / 2);
+          return hit && (el.contains(hit) || hit.contains(el)) && !hit.closest('.overlay:not(#their-ancient-overlay)') ? [] : [`${sel} is under ${hit?.id || hit?.className || 'nothing'}`];
+        }))).toEqual([]);
+      await page.waitForTimeout(1_100);
+      await page.click('#hand-cards .card[data-def="cancel"]');
+      expect(await page.evaluate(() => (window as unknown as { __board: { moves(): string[] } }).__board.moves())).toEqual(['playCard']);
+      expect(await page.locator('.overlay').count()).toBe(0);
     }));
   }
 
@@ -346,7 +399,7 @@ describe('the board of a wide window', () => {
     expect(await page.locator('#stack-result-overlay').count()).toBe(0);
   }));
 
-  it('the Ancient zones in gray pixel art, a tab over each; two Cancels on the stack each with its slight tilt while one is aimed', () => inWindow(LAPTOP, async (page) => {
+  it('the Ancient zones in gray pixel art, a tab over each; three Cancels on the stack each with its slight tilt while one is aimed', () => inWindow(LAPTOP, async (page) => {
     await show(page, 'choosing');
     expect(await page.locator('.ancient-col').evaluateAll((cols) => cols.map((col) => {
       const zone = col.querySelector('.ancient-zone');
@@ -354,8 +407,8 @@ describe('the board of a wide window', () => {
       return [col.querySelector('.ancient-tab')?.textContent, !!css && css.backgroundImage.includes('repeating-conic-gradient') && css.backgroundImage.includes('rgb(58, 58, 69)'), zone?.querySelectorAll('.card').length];
     }))).toEqual([['Ancient', true, 1], ['Ancient', true, 1]]);
     const turns = await page.locator('.stack-col.is-choosing .stack-pile > .stack-entry').evaluateAll((cards) => cards.map((c) => getComputedStyle(c).transform));
-    expect(turns.length).toBe(3);
-    expect(new Set(turns).size, 'no two cards of the pile lie exactly on top of each other').toBe(3);
+    expect(turns.length).toBe(4);
+    expect(new Set(turns).size, 'no two cards of the pile lie exactly on top of each other').toBe(4);
   }));
 
   for (const size of [LAPTOP, SMALLEST]) {
@@ -663,38 +716,40 @@ describe('the board of a wide window', () => {
     expect([await on(), await moves()]).toEqual(['true', ['passPriority']]);
   }));
 
-  it("the open chat leaves the player's own side and the buttons free", async () => {
+  it('the open emotes leave the hand, the stack, the clocks and every button free, and go with a press beside them', async () => {
     for (const size of [LAPTOP, SQUARE, SMALLEST]) {
       await inWindow(size, async (page) => {
-        await show(page, 'play&around=casual');
+        await show(page, 'answer&around=casual');
         await page.click('#btn-match-chat');
+        await page.evaluate(() => Promise.all(document.querySelector('.matchchat-panel')!.getAnimations().map((a) => a.finished)));
         const free = await page.evaluate(() => {
           const box = (el: Element) => el.getBoundingClientRect();
           const panel = box(document.querySelector('.matchchat-panel')!);
           const meets = (r: DOMRect) => Math.min(r.right, panel.right) > Math.max(r.left, panel.left) + 1 && Math.min(r.bottom, panel.bottom) > Math.max(r.top, panel.top) + 1;
           return {
             inWindow: panel.width > 200 && panel.left >= 0 && panel.top >= 0 && panel.right <= innerWidth && panel.bottom <= innerHeight,
-            under: [...document.querySelectorAll('.action-bar button, .player-area .card, #hand-cards .card, .opp-wp-circle, #priority-timer, #btn-settings, #btn-match-chat')]
+            under: [...document.querySelectorAll('.action-bar button, #hand-cards .card, .stack-popup, .opp-wp-circle, .my-wp-circle, .game-clock, #priority-timer, #btn-settings, #ritual-zone, .ritual-top > *')]
               .filter((el) => meets(box(el))).map((el) => el.id || (el as HTMLElement).dataset.def || el.className),
           };
         });
         await page.screenshot({ path: join(SHOTS_DIR, `${size.join('x')}-chat.png`) });
         expect(free, size.join('x')).toEqual({ inWindow: true, under: [] });
+        await page.click('.opponent-area', { position: { x: 300, y: 8 } });
+        expect(await page.locator('.matchchat-panel').isVisible(), size.join('x')).toBe(false);
       });
     }
   });
 
-  it("over the result the chat's button stands where it was during play, and the open chat leaves the result free", async () => {
+  it("over the result the chat's button stands at the top of the stack's column, and the open chat leaves the result free", async () => {
     const rect = (page: Page, sel: string) => page.locator(sel).evaluate((el) => {
       const { left, top, right, bottom } = el.getBoundingClientRect();
       return { left, top, right, bottom };
     });
     for (const size of [LAPTOP, SQUARE, SMALLEST]) {
       await inWindow(size, async (page) => {
-        await show(page, 'play&around=casual');
-        const during = await rect(page, '#btn-match-chat');
         await show(page, 'over&around=casual');
-        expect(await rect(page, '#btn-match-chat'), size.join('x')).toEqual(during);
+        const [button, bar] = [await rect(page, '#btn-match-chat'), await rect(page, '.game-info-bar')];
+        expect([button.top > bar.bottom, button.right <= size[0], button.left > size[0] / 2], size.join('x')).toEqual([true, true, true]);
         await page.click('#btn-match-chat');
         await page.screenshot({ path: join(SHOTS_DIR, `${size.join('x')}-chat-over.png`) });
         const [panel, result] = [await rect(page, '#match-chat-panel'), await rect(page, '#win-overlay .dialog')];

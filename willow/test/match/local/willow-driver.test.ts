@@ -207,6 +207,20 @@ describe('Willow\'s driver: she plays', () => {
     expect([answer.by(WILLOW), getPlayerState(answer.ctl.state, WILLOW).willPower]).toEqual([['claimTimeout'], 23]);
   });
 
+  it('her Grow over a card that still waits: she chooses her new Ancient after a moment, and only then does the game go on', async () => {
+    const s = withPlayer(table(HUMAN, 'play1'), WILLOW, (ps) => ({ ...ps, hand: cards('grow', 1, 9100), deck: cards('landscape', 3, 9400) }));
+    const game = open(withPlayer(s, HUMAN, (ps) => ({ ...ps, hand: cards('ignite', 1, 9000) })));
+    game.act({ t: 'playCard', cardId: 'c9000', target: 'opponent' });
+    game.act({ t: 'passPriority' });
+    expect(game.ctl.actNow({ t: 'playCard', cardId: 'c9100' }, WILLOW).ok).toBe(true);
+    game.ctl.actNow({ t: 'passPriority' }, WILLOW);
+    game.act({ t: 'passPriority' });
+    expect([getPending(game.ctl.state), game.ctl.state.stack.length, game.left()]).toEqual([{ kind: 'newAncient', actors: [WILLOW] }, 1, 1_200]);
+    expect(game.act({ t: 'passPriority' })).toBe(false);
+    await vi.advanceTimersByTimeAsync(1_200);
+    expect([getPlayerState(game.ctl.state, WILLOW).ancient?.defId, game.mine(), game.ctl.state.stack.length]).toEqual(['nest_of_swarm', 'stack', 1]);
+  });
+
   it('hands priority back that she shouldn\'t have', async () => {
     const game = open({ ...table(HUMAN, 'play1'), priorityPlayer: WILLOW });
     await vi.advanceTimersByTimeAsync(1_200);
@@ -323,6 +337,22 @@ describe('Willow\'s driver: the player\'s time', () => {
     expect(game.ctl.state.combatStep).toBe('blocks');
     await vi.advanceTimersByTimeAsync(1);
     expect(game.ctl.state.combatStep).toBe('pre-damage');
+  });
+
+  it("a Grow of the player's over her card: the game waits for their new Ancient, 30 s, before her card goes on", async () => {
+    const game = await herCardOnTheStack((ps) => ({ ...ps, hand: cards('grow', 1, 9000), deck: cards('landscape', 3, 9600) }));
+    game.act({ t: 'playCard', cardId: 'c9000' });
+    game.act({ t: 'passPriority' });
+    await vi.advanceTimersByTimeAsync(1_200);
+    expect([game.mine(), game.ctl.state.stack.length, game.left()]).toEqual(['newAncient', 1, 30_000]);
+    await vi.advanceTimersByTimeAsync(29_999);
+    expect([game.mine(), game.by(WILLOW).at(-1)]).toEqual(['newAncient', 'passPriority']);
+    // Whoever doesn't choose keeps what they have: here none.
+    await vi.advanceTimersByTimeAsync(1);
+    expect([game.by(HUMAN).at(-1), getPlayerState(game.ctl.state, HUMAN).ancient, game.ctl.state.stack.length]).toEqual(['claimTimeout', null, 1]);
+    // Her Merfolk goes on: she passes over it again, and then the player has their window.
+    await vi.advanceTimersByTimeAsync(1_200);
+    expect(game.mine()).toBe('stack');
   });
 
   it.each(['attacked', 'pre-damage', 'stack'] as const)('Cavern of the See at %s: who doesn\'t choose has the card chosen for them, and then their window again', async (at) => {

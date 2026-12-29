@@ -7,6 +7,7 @@
 // over before its end must be refused, and the first one that begins after it must
 // pass. That holds on a busy machine too.
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { challengeUpdate } from '../../src/net/contract';
 import * as C from '../../src/net/social-contract';
 import { testConfig } from '../../tools/config/lib/config.mjs';
 import { DB_EMU, RINGS, TS, sleep, type Player } from './helpers';
@@ -87,6 +88,14 @@ describe.skipIf(!DB_EMU)('gaps, daily limits and slow mode', () => {
     blk: { actor: async () => w.guest(), act: async (who, i) => w.block(who, `rude${i}`) },
     // The record of a casual dispute is a rule of mod/disputes; here its stamp alone.
     disp: { actor: async () => w.guest(), act: async (who) => ({ [C.ratePath(who.uid, 'disp')]: C.rateStamp(await w.s.get(C.ratePath(who.uid, 'disp')), today(), TS, pushId()) }) },
+    chal: {
+      actor: () => w.player('pat'),
+      act: async (who) => {
+        const friend = await w.player('new');
+        await w.befriend(who, friend);
+        return challengeUpdate({ from: who.uid, n: who.n as string, to: friend.uid, day: today(), rate: await w.s.get(C.ratePath(who.uid, 'chal')) }, TS);
+      },
+    },
   };
   const kinds = Object.keys(KINDS) as C.RateKind[];
   const rowOf = (who: Who, kind: C.RateKind): Promise<C.RateRow | null> => w.s.get(C.ratePath(who.uid, kind));
@@ -175,7 +184,8 @@ describe.skipIf(!DB_EMU)('gaps, daily limits and slow mode', () => {
     await free(kind);
   });
 
-  it.each(kinds)('%s: the owner of a stamp can spend it, and nothing else', async (kind) => {
+  // The stamp of a challenge never goes alone: challenge.test.ts.
+  it.each(kinds.filter((kind) => kind !== 'chal'))('%s: the owner of a stamp can spend it, and nothing else', async (kind) => {
     const who = await KINDS[kind].actor();
     const stamp = C.ratePath(who.uid, kind);
     await w.takes(who, await KINDS[kind].act(who, 0));
@@ -228,7 +238,7 @@ describe.skipIf(!DB_EMU)('gaps, daily limits and slow mode', () => {
     for (const kind of kinds) await free(kind);
   });
 
-  it.each(kinds.filter((k) => k !== 'disp'))('%s: a stamp that was made before serves nothing later', async (kind) => {
+  it.each(kinds.filter((k) => k !== 'disp' && k !== 'chal'))('%s: a stamp that was made before serves nothing later', async (kind) => {
     const who = await KINDS[kind].actor();
     const stamp = C.ratePath(who.uid, kind);
     const act = await KINDS[kind].act(who, 0);

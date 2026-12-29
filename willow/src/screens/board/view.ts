@@ -4,19 +4,19 @@
 import type { ActionType } from '../../game/actions/types';
 import { CARD_DEFS } from '../../game/constants';
 import {
-  TWO_FOR_A_CARD, getOpponentState, getPlayerState, readyRitual, ritualChances, ritualProgress,
+  TWO_FOR_A_CARD, foreseenPlays, getOpponentState, getPlayerState, readyRitual, ritualChances, ritualProgress,
 } from '../../game/engine';
-import { getPending, opponentOf } from '../../game/pending';
+import { getPending, opponentOf, owedChoice } from '../../game/pending';
 import { canAttack, canBlock, isBeing, isLandscape, landscapesOf, priceOf } from '../../game/rules';
 import { esc } from '../../ui/escape';
 import { icon } from '../../ui/icons';
 import { DISCARD_THREE, RITUALS_MENU, ritualAttrs } from '../../ui/ritualTips';
 import { recipeCard } from '../../ui/rulesLookup';
-import type { CardInstance, GamePhase, GameState, PendingKind, PlayerGameState } from '../../types';
+import type { CardInstance, GamePhase, GameState, PendingKind, PlayerGameState, StackEntry } from '../../types';
 import { blocksOf } from './blockers';
 import { cardHtml, kindIcon, mouseHint, type CardLook } from './cards';
 import { countdownPlace, gameClockPlace, ropePlace } from './clocks';
-import { STEPS, phaseOf, type Seat } from './words';
+import { STEPS, ownedCard, phaseOf, type Seat } from './words';
 
 /** What the screen knows besides the game. */
 export interface Table {
@@ -34,11 +34,15 @@ export interface Table {
   /** The card the player has picked: a spell to aim, or a being to block with. */
   readonly selected: string | null;
   /**
-   * On the wide board, the player's Cancel aimed at the stack (`selected`): its pile opens out for a click on the card
-   * that it takes. `exile`: what its other use costs, a new Ancient for it, when the rules allow that now: its WP, whether
-   * that is all the player has, and the whole price in words.
+   * On the wide board, the player's Cancel aimed at the stack (`selected`): its pile opens out for the card that it takes.
+   * `held`: the player drags it, and lets it go on that card; else a click on the card. `exile`: what its other use costs,
+   * a new Ancient for it, when the rules allow that now: its WP, whether that is all the player has, and the whole price in words.
    */
-  readonly cancelling: { readonly exile: { readonly cost: number; readonly all: boolean; readonly price: string } | null } | null;
+  readonly cancelling: { readonly held: boolean; readonly exile: { readonly cost: number; readonly all: boolean; readonly price: string } | null } | null;
+  /** The spell that waits for the other player's pass, and then goes out (GameScreen: early): its id, its name, and what a Cancel takes then ("Bo's Grow"). */
+  readonly early: { readonly cardId: string; readonly name: string; readonly takes: string | null } | null;
+  /** The player's Ancient, by name, that they can use for the last time now: their Grow at the top of the stack brings a new one. Null: none. */
+  readonly lastUse: string | null;
   /** The pictures for the player's deck and for the other one's hand. */
   readonly cardBacks: { readonly mine: string; readonly theirs: string };
   /** The phase at which a local game stops. */
@@ -53,6 +57,8 @@ export interface Table {
   readonly ritualTips: boolean;
   /** The window that waits for the player goes by without them (match/autoPassSetting.ts goesBy): it is shown as one that is not theirs. */
   readonly passing: boolean;
+  /** Something is written in the player's ritual zone, behind its cards (GameScreen.layInRitualZone): the cards have a row of their own there. */
+  readonly slate: boolean;
   /** Whether the rules let the player make a move of this kind now. */
   can(t: ActionType): boolean;
   /** The ids of the cards in the player's hand that the rules let them play now. */
@@ -71,6 +77,9 @@ export function askedOf(gs: GameState, uid: string): PendingKind | null {
   return wait?.actors.includes(uid) ? wait.kind : null;
 }
 
+/** Whose move it is: whoever owes a choice comes before whoever has priority. */
+const moverOf = (gs: GameState): string => owedChoice(gs)?.uid ?? gs.priorityPlayer;
+
 /** Willow decides in her own turn, or how she blocks. Where she could only answer, the line says what. */
 export function willowThinks(gs: GameState, seat: Seat): boolean {
   const wait = seat.online ? null : getPending(gs);
@@ -80,17 +89,27 @@ export function willowThinks(gs: GameState, seat: Seat): boolean {
 /** What "Attack with All" picks: the beings that can attack and aren't picked yet. */
 export const moreAttackers = (ps: PlayerGameState): CardInstance[] => ps.battlefield.filter(c => canAttack(c) && !ps.attackers.includes(c.id));
 
+/** What a click on a Cancel casts it at: the newest card of the other player's on the stack that no Cancel there takes yet. */
+export function toCancel(gs: GameState, uid: string): StackEntry | undefined {
+  const taken = new Set(foreseenPlays(gs).flatMap(({ id, takenBy }) => (takenBy === undefined ? [] : [id])));
+  return [...gs.stack].reverse().find(e => e.playerId !== uid && !taken.has(e.id));
+}
+
 export function boardView(gs: GameState, table: Table) {
   const { seat, selected } = table;
   const ps = getPlayerState(gs, seat.uid);
   const opp = getOpponentState(gs, seat.uid);
   const myTurn = gs.currentTurn === seat.uid;
-  const myPriority = gs.priorityPlayer === seat.uid && !table.passing;
+  const myPriority = moverOf(gs) === seat.uid && !table.passing;
   // A ritual that the player can form now: the cards that go into the zone next glow gold.
-  const chances = new Set(table.can('ritualAdd') ? ritualChances(gs, seat.uid).map(c => c.id) : []);
+  // Not a Cancel while a card of the other player's waits on the stack: there it is a card to cast.
+  const answers = ps.ritualZone.length === 0 && gs.stack.some(e => e.playerId !== seat.uid);
+  const chances = new Set(table.can('ritualAdd') ? ritualChances(gs, seat.uid).filter(c => !(answers && c.defId === 'cancel')).map(c => c.id) : []);
   const plays = new Set(myPriority ? table.plays() : []);
+  const first = gs.stack.length > 1 ? toCancel(gs, seat.uid) : undefined;
+  const takes = first && ownedCard(seat, first.playerId, first.cardDefId);
   const card = (c: CardInstance, look: CardLook = {}): string =>
-    cardHtml(c, { selected: c.id === selected, hint: table.wide ? mouseHint(c, ps) : '', fits: chances.has(c.id), ...look });
+    cardHtml(c, { selected: c.id === selected || c.id === table.early?.cardId, hint: table.wide ? mouseHint(c, ps, takes) : '', fits: chances.has(c.id), ...look });
 
   // The other player's ritual zone has no place of its own: its cards, which stay in play until the
   // ritual happens, stand in their rows with a mark, a spell of it with the beings.
@@ -118,6 +137,7 @@ export function boardView(gs: GameState, table: Table) {
     (inFront.has(c.id) ? `<div class="being-slot is-blocking">${card(c, { ...look, blocking: true })}</div>` : card(c, look));
 
   const forming = ritualProgress(gs, seat.uid);
+  const ritualCards = ps.ritualZone.map((c, i) => `<div class="ritual-card-slot"><span class="ritual-pos">${i + 1}</span>${card(c)}</div>`).join('');
   const buttons = actionBar(gs, table, chances.size > 0);
   const head = ritualHead(gs, table);
 
@@ -165,7 +185,7 @@ export function boardView(gs: GameState, table: Table) {
         ...ps.limbo.filter(isBeing).map(c => card(c, { onStack: true })),
       ].join(''),
       myLandscapes: myLandscapes.map(c => card(c, { interactive: myTurn, draggable: true })).join(''),
-      ritual: ps.ritualZone.map((c, i) => `<div class="ritual-card-slot"><span class="ritual-pos">${i + 1}</span>${card(c)}</div>`).join(''),
+      ritual: table.slate && ritualCards ? `<div class="ritual-row">${ritualCards}</div>` : ritualCards,
       hand: hand.map(c => {
         // A spell can be cast whenever one has priority, not only in one's own turn.
         const playable = myTurn || (myPriority && CARD_DEFS[c.defId]?.type === 'spell');
@@ -288,19 +308,21 @@ export function boardData(gs: GameState, uid: string, passing = false): Record<s
   const opp = getOpponentState(gs, uid);
   const lands = landscapesOf(gs, uid);
   return {
-    phase: gs.phase, step: gs.combatStep, turn: gs.currentTurn === uid ? 'you' : 'them', priority: gs.priorityPlayer === uid && !passing ? 'you' : 'them',
+    phase: gs.phase, step: gs.combatStep, turn: gs.currentTurn === uid ? 'you' : 'them', priority: moverOf(gs) === uid && !passing ? 'you' : 'them',
     hand: ps.hand.length, deck: ps.deck.length, exile: ps.exile.length, theirHand: opp.hand.length, theirDeck: opp.deck.length,
     lands: lands.played, maxLands: lands.most,
   };
 }
 
+const IN_A_WINDOW: ReadonlySet<PendingKind> = new Set<PendingKind>(['finalBlow', 'discard', 'recycle', 'newAncient', 'damageChoice']);
+
 /**
  * The buttons for what the game waits for from the player, and Pass Priority among them. A final blow, and the choice
- * of a card or of the damage, have theirs in a window of their own. `ritual`: a ritual can be formed, the Rituals button glows.
+ * of a card, of a new Ancient or of the damage, have theirs in a window of their own. `ritual`: a ritual can be formed, the Rituals button glows.
  */
 function actionBar(gs: GameState, { seat, wide, can, passing: goesBy }: Table, ritual: boolean): { bar: string; pass: string; steps: Steps } {
   const wait = goesBy ? null : askedOf(gs, seat.uid);
-  if (wait === null || wait === 'finalBlow' || wait === 'discard' || wait === 'recycle' || wait === 'damageChoice') return { bar: '', pass: '', steps: NO_STEPS };
+  if (wait === null || IN_A_WINDOW.has(wait)) return { bar: '', pass: '', steps: NO_STEPS };
 
   const left: string[] = [];
   const right: string[] = [];
@@ -347,7 +369,9 @@ function actionBar(gs: GameState, { seat, wide, can, passing: goesBy }: Table, r
     }
   }
   // Study and Last Breath need only priority, as a spell does, and two cards of one name are a card at any time.
-  if (playing || can('study')) rare.push(button('btn-rituals', ritual ? 'btn-gold pulse-anim' : 'btn-gold', `${icon('ritual')} Rituals`, ritualAttrs(RITUALS_MENU)));
+  // Beside a card of the other player's on the stack it is plain: what waits there is an answer, cast from the hand.
+  const answers = gs.stack.some(e => e.playerId !== seat.uid);
+  if (playing || can('study')) rare.push(button('btn-rituals', ritual ? 'btn-gold pulse-anim' : answers ? '' : 'btn-gold', `${icon('ritual')} Rituals`, ritualAttrs(RITUALS_MENU)));
   if (can('lastBreath')) rare.push(button('btn-last-breath', 'btn-danger', `${icon('skull')} Last Breath`, ritualAttrs('Last Breath')));
   if (can('ritualDraw')) rare.push(button('btn-ritual-draw', 'btn-green', `${icon('draw')} Draw a card`, ritualAttrs(TWO_FOR_A_CARD)));
   // There Pass Priority stands first at the right end of the bar.

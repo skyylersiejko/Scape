@@ -64,6 +64,10 @@ describe('fuzz: seeded whole games (§7.2)', () => {
     expect(stats.priority.stepsPassed).toBeGreaterThan(500);
     expect(stats.priority.stackRituals).toBeGreaterThan(0);
     expect(stats.priority.brokenRituals).toBeGreaterThan(0);
+    // New Ancients that a Grow asked for as it resolved, some of them over cards that still waited (more of those: stack-drill.test.ts).
+    expect(stats.priority.grown).toBeGreaterThan(20);
+    expect(stats.priority.grownOverMore).toBeGreaterThan(5);
+    expect(stats.priority.chosen).toBeGreaterThan(40);
     // Ignites and Spikes that hit something else than their target, or nothing.
     expect(stats.priority.missed).toBeGreaterThan(20);
     expect(stats.bounds.idle).toBeGreaterThan(0);

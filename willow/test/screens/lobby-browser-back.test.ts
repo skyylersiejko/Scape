@@ -119,7 +119,7 @@ describe('leaving a searching lobby (main.ts router)', () => {
     expect(location.hash).toBe('#/willow');
     expect(h.holds).toBe(1); // the matchmaker's
     expect(leaveCalls().slice(before)).toEqual([]);
-    expect(presence().getStatus()).toBe('willow');
+    expect(presence().getStatus()).toBe('queue');
     expect(db().listenerCount('active/u1')).toBe(1);
 
     // Back in the lobby, Cancel ends the search.

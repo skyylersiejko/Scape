@@ -73,7 +73,7 @@ export function game(
  * The seed of a game against `keepsOneBack` in which Willow learns one thing, and what: which situation, and the move of
  * the player's that beat hers. Another game takes its place whenever a change of the rules, or of how she plays, moves it.
  */
-export const LESSON = { seed: 3, k: 'k|me:po,wa|them:-|wp:2|dp:0', m: 'k:wa' } as const;
+export const LESSON = { seed: 2, k: 'k|me:in,in,in|them:-|wp:1|dp:0', m: 'k:in.in' } as const;
 
 /** Whose WP is lower at the end; for a game cut short. */
 export const ahead = (s: GameState, uid: Uid): boolean => getPlayerState(s, uid).willPower > getOpponentState(s, uid).willPower;

@@ -111,7 +111,7 @@ describe('limits', () => {
     expect(onlineGameConfig(l).pregameMs).toBe(l.ancientMs);
   });
 
-  it('uses the approved defaults, and protocol version 9', () => {
+  it('uses the approved defaults, and protocol version 10', () => {
     // A player's time, as in MTG Arena: a game clock of 15 minutes, and per turn 61 s or, in the other one's turn, 45 s.
     expect(LIMITS).toMatchObject({
       gameClockMs: 900_000,
@@ -130,7 +130,7 @@ describe('limits', () => {
     expect(LIMITS.ancientMs).toBe(60_000);
     expect(LIMITS.disputeWindowMs).toBe(180_000);
     expect(LIMITS.maxActsPerPlayer).toBe(1_499);
-    expect(PROTOCOL_VERSION).toBe(9);
+    expect(PROTOCOL_VERSION).toBe(10);
   });
 
   it('in production, a staller cannot run a match into a stale void, and an offline opponent could have been abandoned first', () => {
@@ -553,7 +553,7 @@ describe('plain Node', () => {
   it('imports contract.ts without a bundler (the rules generator relies on it)', () => {
     const script = `const m = await import(${JSON.stringify(CONTRACT_TS)}); console.log(JSON.stringify([m.PROTOCOL_VERSION, m.LIMITS.gameClockMs, m.actionPath(${JSON.stringify(MID)}, 7)]));`;
     const out = execFileSync(process.execPath, ['--input-type=module', '-e', script], { encoding: 'utf8' });
-    expect(JSON.parse(out.trim().split('\n').pop() ?? '')).toEqual([9, 900_000, `matches/${MID}/actions/s000007`]);
+    expect(JSON.parse(out.trim().split('\n').pop() ?? '')).toEqual([10, 900_000, `matches/${MID}/actions/s000007`]);
   });
 
   it('has no runtime imports', () => {

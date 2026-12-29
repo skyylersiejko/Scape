@@ -4,10 +4,10 @@ import type { DamageMode, GameState } from '../../src/types';
 import type { GameAction, Uid } from '../../src/game/actions/types';
 import { getPlayerState } from '../../src/game/engine';
 import { projectWindow } from '../../src/game/legal';
-import { getPending } from '../../src/game/pending';
+import { getPending, owedChoice } from '../../src/game/pending';
 import { applyAction } from '../../src/game/reducer';
 import { pass, resolveAll } from '../lib/stack';
-import { accepted, deepFreeze, other } from '../reducer/fixtures';
+import { accepted, deepFreeze, other, patchPlayer } from '../reducer/fixtures';
 import { NOW, isWindow, playGame } from './games';
 import { ONLINE, SEATS, position, times, type Spec } from './positions';
 
@@ -110,6 +110,19 @@ describe.each(SEATS)('projectWindow, seen by %s', (_, me) => {
     expect(wp(projectWindow(s, ONLINE), me)).toBe(8);
   });
 
+  it('a Grow over other cards: they resolve too, and its new Ancient is still to choose at the end', () => {
+    for (const [who, uid] of [['me', me], ['opp', other(me)]] as const) {
+      const end = lead({ stack: [['opp', 'ignite'], [who, 'grow'], ['opp', 'pondus']], me: { deck: ['landscape'] }, opp: { deck: ['landscape'] } });
+      expect([end.stack.length, wp(end, me), getPlayerState(end, uid).battlefield.some(c => c.defId === 'landscape')]).toEqual([0, 8, true]);
+      expect(getPending(end)).toEqual({ kind: 'newAncient', actors: [uid] });
+    }
+    // One that is owed already is still owed too, and nothing else is waited for.
+    const owed = position({ stack: [['opp', 'ignite']], me: { needsNewAncient: true } }, me);
+    expect(getPending(owed)).toEqual({ kind: 'newAncient', actors: [me] });
+    const end = projectWindow(owed, ONLINE);
+    expect([end.stack.length, wp(end, me), getPending(end)]).toEqual([0, 8, { kind: 'newAncient', actors: [me] }]);
+  });
+
   it('it ends with the step, also where the next one waits in the same way: no pass is made in that', () => {
     // The end of the opponent's turn, which they have passed in. My turn begins, and I may act in my draw step.
     const s = act(position({ at: 'end', holder: 'opp', me: { field: ['landscape'] }, opp: { field: ['landscape'] } }, me), other(me), { t: 'passPriority' });
@@ -121,6 +134,7 @@ describe.each(SEATS)('projectWindow, seen by %s', (_, me) => {
 
 it('real windows: two passes for each card on the stack at most, or two for the step', { timeout: 60_000 }, () => {
   let windows = 0;
+  let put = 0;
   for (let seed = 1; seed <= 12; seed++) {
     for (const s of playGame(seed, 'natural').filter(isWindow)) {
       windows++;
@@ -128,10 +142,24 @@ it('real windows: two passes for each card on the stack at most, or two for the 
       let passes = 0;
       const open = (at: GameState) => !at.winner && !(at.finalBlow && at.stack.length === 0)
         && (s.stack.length > 0 ? at.stack.length > 0 : at.phase === s.phase && at.combatStep === s.combatStep && at.turnNumber === s.turnNumber);
-      for (; open(end); passes++) end = pass(end, NOW).state;
+      // A new Ancient on the way is put off to the end, and nobody passes for it.
+      const later = new Set<Uid>();
+      while (open(end)) {
+        const owed = owedChoice(end);
+        if (owed) {
+          later.add(owed.uid);
+          end = patchPlayer(end, owed.uid, { needsNewAncient: false });
+          continue;
+        }
+        end = pass(end, NOW).state;
+        passes++;
+      }
+      for (const uid of later) end = patchPlayer(end, uid, { needsNewAncient: true });
+      put += later.size;
       expect(passes).toBeLessThanOrEqual(2 * Math.max(1, s.stack.length));
       expect(projectWindow(s, NOW)).toEqual(end);
     }
   }
   expect(windows).toBeGreaterThan(300);
+  expect(put).toBeGreaterThan(0);
 });

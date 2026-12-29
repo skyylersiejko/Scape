@@ -168,8 +168,8 @@ describe('in real games', () => {
 
   it('the sample has every wait of a running game, and nearly every move', () => {
     expect([...sample.keys()].sort()).toEqual([
-      'blocks', 'blocks with a ritual ready', 'damageChoice', 'discard', 'finalBlow in a final blow', 'main', 'main with a ritual ready',
-      'predamage', 'predamage with a ritual ready', 'recycle', 'respond', 'respond with a ritual ready',
+      'blocks', 'blocks with a ritual ready', 'damageChoice', 'damageChoice with a ritual ready', 'discard', 'finalBlow in a final blow',
+      'main', 'main with a ritual ready', 'newAncient', 'predamage', 'predamage with a ritual ready', 'recycle', 'respond', 'respond with a ritual ready',
       'stack', 'stack in a final blow', 'stack with a ritual ready',
     ]);
     const moves = new Set(states.flatMap(s => legal(s, toAct(s), NOW).map(a => a.t)));

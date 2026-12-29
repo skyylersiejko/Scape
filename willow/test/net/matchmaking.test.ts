@@ -33,8 +33,8 @@ const OTHER_MID = '-NmmMatch00000000002';
 const OFFSET = 7_000;
 const ENTRY_VALUE = { at: SERVER_TS, v: PROTOCOL_VERSION };
 const STAMP = 'rate/u1/q';
-/** A casual join: the entry and its stamp in one root update. */
-const JOIN = ['update', '', { [ENTRY]: ENTRY_VALUE, [STAMP]: { at: SERVER_TS } }];
+/** A casual join: the entry and its stamp in one root update, which takes back a challenge to a friend. */
+const JOIN = ['update', '', { [ENTRY]: ENTRY_VALUE, [STAMP]: { at: SERVER_TS }, 'chal/u1': null }];
 /** A little more than the matchmaker waits between two joins. */
 const GAP = QUEUE_JOIN_GAP_MS + 200;
 
@@ -745,7 +745,7 @@ describe('cancel(), setWillow(), reset(), dispose()', () => {
     expect(r.mm.state().phase).toBe('searching');
   });
 
-  it('setWillow(): presence willow or queue; the entry and the hold stay', async () => {
+  it('setWillow(): the entry, the hold and presence queue stay: to the others the player searches', async () => {
     const r = rig();
     r.mm.setWillow(true); // idle: no-op
     expect(r.presence.statuses).toEqual([]);
@@ -756,7 +756,7 @@ describe('cancel(), setWillow(), reset(), dispose()', () => {
     r.mm.setWillow(false);
     expect(r.mm.state()).toEqual({ phase: 'searching', since: 1234, willow: false });
     r.mm.setWillow(false); // re-asserts 'queue' (the lobby calls it on mount)
-    expect(r.presence.statuses).toEqual(['queue', 'willow', 'queue', 'queue']);
+    expect(r.presence.statuses).toEqual(['queue', 'queue', 'queue']);
     expect(writes(r.db.calls)).toHaveLength(before);
     expect(r.holds.count()).toBe(1);
   });

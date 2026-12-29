@@ -906,7 +906,7 @@ describe('player updates refuse malformed ids', () => {
 
 describe('vocabularies and /config keys', () => {
   it('are the approved lists', () => {
-    expect([...S.RATE_KINDS]).toEqual(['chat', 'mchat', 'dm', 'dmn', 'fr', 'rep', 'blk', 'disp']);
+    expect([...S.RATE_KINDS]).toEqual(['chat', 'mchat', 'dm', 'dmn', 'fr', 'rep', 'blk', 'disp', 'chal']);
     expect([...S.REPORT_KINDS]).toEqual(['lobby', 'dm', 'mchat', 'name', 'player']);
     expect([...S.REPORT_WHYS]).toEqual(['spam', 'abuse', 'cheat', 'name', 'other']);
     expect([...S.REPORT_RESULTS]).toEqual(['acted', 'dismissed']);
@@ -949,7 +949,7 @@ describe('plain Node', () => {
   it('imports social-contract.ts without a bundler (the rules generator relies on it)', () => {
     const script = `const m = await import(${JSON.stringify(SOCIAL_TS)}); console.log(JSON.stringify([m.RINGS, m.RATE_KINDS.length, m.dmMessagePath('b', 'a', 100)]));`;
     const out = execFileSync(process.execPath, ['--input-type=module', '-e', script], { encoding: 'utf8' });
-    expect(JSON.parse(out.trim().split('\n').pop() ?? '')).toEqual([{ lobby: 500, dm: 100, mchat: 32 }, 8, 'dm/a/b/m/k0']);
+    expect(JSON.parse(out.trim().split('\n').pop() ?? '')).toEqual([{ lobby: 500, dm: 100, mchat: 32 }, 9, 'dm/a/b/m/k0']);
   });
 
   it('has no runtime imports', () => {

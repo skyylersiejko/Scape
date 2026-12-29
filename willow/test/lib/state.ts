@@ -33,7 +33,7 @@ function has(table: object, key: unknown): boolean {
 const PHASES: Record<GamePhase, true> = { replenish: true, draw: true, play1: true, combat: true, play2: true, end: true };
 const COMBAT_STEPS: Record<CombatStep, true> = { none: true, pre: true, attackers: true, attacked: true, blocks: true, 'pre-damage': true, after: true };
 const PENDING_KINDS: Record<PendingKind, true> = {
-  pregame: true, discard: true, recycle: true, finalBlow: true, damageChoice: true, blocks: true, stack: true, predamage: true,
+  pregame: true, discard: true, recycle: true, newAncient: true, finalBlow: true, damageChoice: true, blocks: true, stack: true, predamage: true,
   early: true, respond: true, main: true,
 };
 const CLOCK_CONFIG: Record<keyof ClockConfig, true> = {
@@ -173,6 +173,7 @@ function check(state: unknown): void {
     isPlayer(h.playerId, `${path}.playerId`);
     int(h.paid, `${path}.paid`);
     for (const key of ['target', 'takenBy'] as const) if (!absent(h[key])) str(h[key], `${path}.${key}`, true);
+    if (!absent(h.asked) && h.asked !== true) fail(`${path}.asked`, 'neither absent nor true');
   });
 
   if (!absent(s.winner)) isPlayer(s.winner, 'winner');

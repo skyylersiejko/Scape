@@ -146,7 +146,7 @@ export function pictures(dist) {
   const assets = join(dist, 'assets');
   const code = readdirSync(assets).filter((f) => /\.(js|css)$/.test(f)).map((f) => readFileSync(join(assets, f), 'utf8')).join('\n');
   const named = [...new Set([...code.matchAll(/[\w-]+\.(?:png|jpe?g|webp|gif|svg)\b/g)].map((m) => m[0]))].sort();
-  const held = Object.fromEntries(['cards', 'arena'].map((folder) => [folder, new Set(readdirSync(join(dist, folder)))]));
+  const held = Object.fromEntries(['cards', 'arena', 'icons'].map((folder) => [folder, new Set(readdirSync(join(dist, folder)))]));
   const folders = Object.fromEntries(named.map((name) => [name, Object.keys(held).filter((folder) => held[folder].has(name))]));
   return { named, folders, missing: named.filter((name) => folders[name].length === 0) };
 }

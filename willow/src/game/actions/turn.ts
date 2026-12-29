@@ -1,7 +1,7 @@
 // The course of a turn: the next phase, the end of the turn, a timeout that ran out, a win
 // against a player who went away.
 import type { GameState, PendingKind } from '../../types';
-import { addLog, freshRound, getOpponentState, getPlayerState } from '../engine';
+import { addLog, freshRound, getOpponentState, getPlayerState, setPlayerState } from '../engine';
 import { timeUp } from '../clock';
 import { deadlineMatches, getPending, isMissed, opponentOf } from '../pending';
 import { nextStep, passed } from './priority';
@@ -64,6 +64,9 @@ function applyDefault(state: GameState, kind: PendingKind, idle: Uid, dispatch: 
       const { hand } = getOpponentState(state, idle);
       return dispatch(state, idle, { t: 'recycle', cardId: hand[hand.length - 1].id });
     }
+    // Nobody chooses an Ancient for them: they keep the one they have, or have none.
+    case 'newAncient':
+      return addLog(setPlayerState(state, idle, { ...getPlayerState(state, idle), needsNewAncient: false }), `${idle} chose no new Ancient in time.`);
     case 'stack':
       return dispatch(addLog(state, STACK_TIMEOUT_LOG), idle, { t: 'passPriority' });
     case 'damageChoice':

@@ -1,0 +1,313 @@
+/* The chat of an online match while the match is being played (ui/MatchChat.ts, ui/ChatSlate.ts): the player's
+   ritual zone is a slate too. What the two players say comes up in it for a few seconds, behind its cards; a tab at
+   its left side brings the emotes out. A game against Willow has none of this, and its ritual zone stays as board.css,
+   phone.css and style.css have it: every rule here is for .has-slate (the board, GameScreen.layInRitualZone) or for
+   the chat in the slot `side` (.is-side), which is where it is only while the match is being played.
+
+   The zone has one size whatever is written in it or lies in it, so nothing on the board moves for a word. The tab
+   and the panel stand over the board, not on it: --zone-x, -y, -foot and -side tell where the zone is
+   (MatchChat.ts, stand), its left edge, its top, its foot, and the top of the player's side. */
+
+.game-screen.has-slate, .is-side .matchchat { --slate-tab: 32px; }
+@media (pointer: coarse) { .game-screen.has-slate, .is-side .matchchat { --slate-tab: 44px; } }
+
+/* ── The slate ──────────────────────────────────────────────────────────────────────────────── */
+
+/* Dark stone with a faint grain, as the Ancient's zone has its gray one, and the ritual's sign cut into it. */
+.has-slate .ritual-zone { background: repeating-conic-gradient(#17111f 0 25%, #1c1527 0 50%) 0 0 / 4px 4px; }
+.has-slate .ritual-zone::before { content: ''; position: absolute; inset: 4px; background: url('/icons/ritual.svg') 50% 50% / var(--slate-sign, 64px) no-repeat; image-rendering: pixelated; opacity: .1; pointer-events: none; }
+/* A card dragged over it, or over its tab, lights up both. */
+.has-slate .ritual-zone.drag-over, .has-slate:has(~ .match-chrome-side .drag-over) .ritual-zone { background: repeating-conic-gradient(#2a2430 0 25%, #302936 0 50%) 0 0 / 4px 4px !important; outline: 2px solid var(--neon-gold); outline-offset: 2px; }
+#online-match:has(> .has-slate .ritual-zone.drag-over, > .match-chrome-side .drag-over) .is-side .matchchat .matchchat-toggle { background: var(--panel-2) !important; border-color: #000 !important; box-shadow: inset 0 0 0 2px var(--neon-gold), 0 3px 0 #000 !important; }
+
+/* The words. No click, tap or drop is theirs: all of them go to the zone they stand in. */
+.slate { position: relative; display: flex; flex-direction: column; flex: 1 1 0; align-self: stretch; min-width: 0; min-height: 0; overflow: hidden; contain: inline-size; pointer-events: none; user-select: none; }
+.slate-lines { display: flex; flex-direction: column; justify-content: flex-end; flex: 1 1 0; min-height: 0; list-style: none; }
+.slate-line { flex: none; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; padding-bottom: 3px; overflow: hidden; font: 13px/1.25 'Share Tech Mono', monospace; overflow-wrap: anywhere; color: var(--salmon-l); opacity: .5; }
+/* The player's own stand at the right: an emote flush with the edge, what was typed as a block whose lines begin below one another. */
+.slate-line.is-mine { align-self: flex-end; max-width: 100%; color: var(--sage-l); }
+.slate-line.is-mine.is-emote { text-align: right; }
+.slate-line:nth-last-child(2) { font-size: 14px; opacity: .8; }
+.slate-line:nth-last-child(3) { opacity: .65; }
+.slate :is(.slate-line, .slate-note)[hidden] { display: none !important; }
+.slate-name { font-size: 12px; opacity: .8; }
+.slate-name::after { content: ':'; }
+/* The newest: its size is the largest that its words fit in (ChatSlate.ts, fit). */
+.slate-line:last-child { display: flex; flex-direction: column; padding-bottom: 0; opacity: 1; }
+.slate-line:last-child.is-mine { align-items: flex-end; }
+.slate-line:last-child > .slate-name { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; line-height: 1.15; opacity: 1; color: var(--salmon); }
+.slate-line:last-child.is-mine > .slate-name { color: var(--sage); }
+.slate-line:last-child > .slate-name::after { content: none; }
+.slate-line:last-child > .slate-words { display: -webkit-box; -webkit-box-orient: vertical; max-width: 100%; overflow: hidden; text-shadow: 2px 2px 0 #000; }
+.slate-line.is-emote:last-child > .slate-words { font-weight: bold; line-height: 1.15; overflow-wrap: normal; }
+.slate-line[data-look='block']:last-child > .slate-words { font-family: 'Press Start 2P', monospace; font-weight: normal; line-height: 1.2; }
+/* Where there is little room: the name in front of the words. */
+.slate-line:is([data-look='tight'], [data-look='cut']):last-child { display: block; line-height: 1.2; }
+.slate-line[data-look='cut']:last-child { display: -webkit-box; }
+/* Not inline-block: with its overflow clipped Safari stands that on the line by its foot, and the line gets higher than its letters. */
+.slate-line:is([data-look='tight'], [data-look='cut']):last-child > .slate-name { display: inline-flex; max-width: 45%; overflow: clip; font: 12px/1.2 'Share Tech Mono', monospace; }
+.slate-line:is([data-look='tight'], [data-look='cut']):last-child > .slate-name::after { content: ':'; }
+.slate-line:is([data-look='tight'], [data-look='cut']):last-child > .slate-words { display: inline; }
+.slate-line[data-look='bare']:last-child { line-height: 1.2; }
+.slate-line[data-look='bare']:last-child > .slate-name { display: none; }
+/* The player's own words before the server has them. */
+.slate-line.is-on-its-way > .slate-words { opacity: .65; }
+.slate-note { flex: none; padding-top: 2px; font: 12px/1.25 'Share Tech Mono', monospace; color: var(--text-dim); }
+
+/* ── The wide board: the whole height of the column ─────────────────────────────────────────── */
+
+/* The column over the zone is empty there. The tab has a strip of its own at the column's left, so that the zone keeps the
+   width of its three landscapes. What stands over the zone has one height, whatever is in it, so that the zone keeps its
+   own: the tab with its name, or the gold button and Undo; two gold buttons side by side, over the tab's strip as well. */
+.has-slate.wide { --slate-head: 37px; }
+@media (pointer: coarse) { .has-slate.wide { --slate-head: 44px; } }
+.has-slate.wide .player-area .side-grid { grid-template-columns: var(--ancient-w) minmax(0, 1fr) calc(var(--slate-tab) + var(--ritual-w)); }
+/* On a very large screen the column begins lower, by what a blocker in a long row reaches into the player's side: it
+   covers a quarter of its attacker (board/blockers.ts, COVER) and hangs down from there. */
+.has-slate.wide .ritual-col { padding: max(0px, .76 * var(--being-h) - var(--between)) 0 0 var(--slate-tab); }
+.has-slate.wide .ritual-top { flex: none; align-items: flex-end; min-height: var(--slate-head); }
+.has-slate.wide .ritual-top > .zone-label { align-self: flex-end; }
+.has-slate.wide .ritual-top:has(.btn-gold + .btn-gold) { flex-wrap: nowrap; align-items: stretch; gap: 4px; margin-left: calc(-1 * var(--slate-tab) - 14px); }
+.has-slate.wide .ritual-top:has(.btn-gold + .btn-gold) button { padding: 0 1px; font-size: 12px; line-height: 12px; border-width: 2px; }
+.has-slate.wide .ritual-top:has(.btn-gold + .btn-gold) #btn-zone-draw { order: 0; flex-basis: 0; }
+.has-slate.wide .ritual-top:has(.btn-gold + .btn-gold) .btn-gold > .ico { display: none; }
+.has-slate.wide .ritual-top:has(.btn-gold + .btn-gold) #btn-zone-undo { min-width: 28px; }
+/* The words above; at the foot the cards, side by side as before, and under them what they are on the way to: beside a
+   single card, which leaves the room for it. */
+.has-slate.wide .ritual-zone { position: relative; flex: 1 1 0; display: grid; grid-template: 'words' minmax(0, 1fr) 'cards' auto 'way' auto / minmax(0, 1fr); justify-content: stretch; align-items: center; gap: 4px; height: auto; }
+.has-slate.wide .slate { grid-area: words; }
+.has-slate.wide .ritual-hint { grid-area: cards; position: relative; }
+.has-slate .ritual-row { grid-area: cards; position: relative; z-index: 1; display: flex; flex: none; justify-content: center; gap: 6px; min-width: 0; }
+/* Each ritual has a line of its own there, without the dots between them. */
+.has-slate.wide .ritual-way { grid-area: way; position: relative; display: flex; flex-direction: column; margin: 0; font-size: 0; text-align: center; }
+.has-slate.wide .way-entry { font-size: 12px; line-height: 1.2; }
+.has-slate.wide .ritual-way :is(.way-lead, .way-next) { display: none !important; } /* the words need the room */
+.has-slate.wide .ritual-zone:has(.ritual-way):not(:has(.ritual-card-slot + .ritual-card-slot)) { grid-template: 'words words' minmax(0, 1fr) 'cards way' auto / auto minmax(0, 1fr); column-gap: 8px; }
+.has-slate.wide .ritual-zone:not(:has(.ritual-card-slot + .ritual-card-slot)) > .ritual-way { text-align: left; }
+
+/* A low window: smaller cards, so that a line of words has room over two of them and what they are on the way to. */
+@media (max-height: 699px) {
+  .has-slate.wide { --slate-head: 40px; }
+  .has-slate.wide .ritual-zone { --land-h: 45px; --land-w: 32px; padding: 4px 6px; gap: 2px; }
+  .has-slate.wide .way-entry { line-height: 1.1; }
+}
+
+/* ── The small board: a tablet held upright ─────────────────────────────────────────────────── */
+
+/* The zone takes the height of the player's side, over their two piles, and is as wide as two cards of it. Over it a strip
+   of one height, whatever is in the zone, so that the board doesn't grow with a ritual: the zone's name; or what its cards
+   are on the way to, and Undo; or the gold buttons and Undo. The tab begins under the strip, which has its width too. */
+.has-slate:not(.wide, .phone) { --slate-w: clamp(124px, 20.5vw, 184px); }
+.has-slate:not(.wide, .phone) .player-side-col { align-self: stretch; align-items: stretch; width: calc(var(--slate-tab) + var(--slate-w)); }
+.has-slate:not(.wide, .phone) .player-side-col > .piles { justify-content: center; margin-left: var(--slate-tab); }
+.has-slate:not(.wide, .phone) .ritual-col { flex: 1 1 auto; display: grid; grid-template: 44px minmax(170px, 1fr) / minmax(0, 1fr) auto; gap: 4px 6px; align-items: center; }
+.has-slate:not(.wide, .phone) .ritual-col > .zone-label { grid-area: 1 / 1 / 2 / -1; align-self: end; margin-left: var(--slate-tab); text-align: center; }
+.has-slate:not(.wide, .phone) .ritual-col:has(.ritual-card-slot) > .zone-label, .has-slate:not(.wide, .phone) .ritual-col:has(.btn-gold) > .ritual-hint-active, .has-slate:not(.wide, .phone) .ritual-count { display: none; }
+.has-slate:not(.wide, .phone) .ritual-hint-active { grid-area: 1 / 1; max-width: none; max-height: 42px; padding: 0; overflow: hidden; font: 12px/14px 'Share Tech Mono', monospace; text-align: right; }
+.has-slate:not(.wide, .phone) .ritual-hint-active > .ico { width: 12px; height: 12px; vertical-align: top; }
+.has-slate:not(.wide, .phone) .ritual-head { grid-area: 1 / 2; flex-direction: row; max-width: none; }
+.has-slate:not(.wide, .phone) .ritual-head:has(.btn-gold) { grid-column: 1 / -1; }
+.has-slate:not(.wide, .phone) .ritual-head button { min-width: 44px; height: 44px; padding: 0 2px; font-size: 12px; line-height: 12px; border-width: 2px; }
+.has-slate:not(.wide, .phone) .ritual-head .btn-gold { flex: 1 1 0; min-width: 0; }
+.has-slate:not(.wide, .phone) .ritual-head :is(.btn-gold > .ico, .undo-word) { display: none; }
+.has-slate:not(.wide, .phone) .ritual-zone { grid-area: 2 / 1 / 3 / -1; align-self: stretch; width: var(--slate-w); min-width: 0; min-height: 0; max-height: none; margin-left: var(--slate-tab); padding: 6px 8px; overflow: visible; border: 2px solid #000; box-shadow: var(--bevel-small), 3px 3px 0 #000; }
+.has-slate:not(.wide, .phone) .ritual-row { gap: 4px; }
+.has-slate:not(.wide, .phone) .ritual-card-slot { display: block; flex: 0 1 56px; min-width: 0; }
+.has-slate:not(.wide, .phone) .ritual-card-slot:last-child { flex: none; width: 56px; }
+.has-slate:not(.wide, .phone) .ritual-zone .card { width: 56px; height: 78px; margin: 0; }
+.has-slate:not(.wide, .phone) .ritual-pos { position: absolute; top: -3px; left: -3px; z-index: 3; padding: 1px 3px; font: 12px/1.2 'Share Tech Mono', monospace; color: var(--gold); background: var(--bg); border: 1px solid #000; pointer-events: none; }
+/* The tab lies over whatever the table shows here (the whole table is one layer), so a card's hint stays in the zone. */
+.has-slate:not(.wide, .phone) .ritual-zone .tooltip { width: calc(13vw + 36px); }
+.has-slate:not(.wide, .phone) .ritual-card-slot:first-child:not(:last-child) .tooltip { left: 0; transform: none; }
+.has-slate:not(.wide, .phone) .ritual-card-slot:last-child:not(:first-child) .tooltip { left: auto; right: 0; transform: none; }
+
+/* A window that is wide enough for it, and so low that the stack would lie over the zone and its tab: there it stands beside
+   them, as on the wide board, and a message leaves it free (dialogs.css). */
+@media (min-width: 760px) and (max-height: 900px) {
+  .has-slate:not(.wide, .phone) .stack-popup { right: calc(var(--slate-tab) + var(--slate-w) + 14px); }
+  .has-slate:not(.wide, .phone):has(.stack-popup) .overlay.is-aside > .dialog { width: min(460px, calc(100vw - 246px - var(--slate-tab) - var(--slate-w))); }
+}
+
+/* ── A phone ────────────────────────────────────────────────────────────────────────────────── */
+
+.has-slate.phone .ritual-zone { box-shadow: var(--key-dark); }
+.has-slate.phone .ritual-card-slot { flex: 0 1 var(--small-w); min-width: 0; margin: 0 !important; }
+.has-slate.phone .ritual-card-slot:last-child { flex: none; width: var(--small-w); }
+
+/* Held upright: a row of its own. The one that the zone takes today once a card lies in it is there from the start, so the
+   beings don't change their size for a ritual either. In it the tab, the ritual's sign or its cards, and beside them the
+   words. The small square leaves the row of the landscapes, and the chat's button the bar at the top. */
+@media (min-height: 620px) {
+  #app:has(.phone.has-slate) { --rituals: 1; }
+  .has-slate.phone { --slate-sign: 0; }
+  .has-slate.phone .ritual-row { gap: 4px; }
+  .has-slate.phone .player-area { grid-template: 'front' minmax(0, 1fr) 'ritual' auto 'back' auto / minmax(0, 1fr); }
+  .has-slate.phone .ritual-col { padding-left: var(--slate-tab); }
+  .has-slate.phone .ritual-zone { flex: 1 1 0; justify-content: flex-start; gap: 8px; padding-right: 8px; border: 1px solid #000; border-left: 0; }
+  .has-slate.phone .ritual-zone > .ico { width: 24px; height: 24px; margin-left: 10px; }
+  .has-slate.phone .slate { order: 1; }
+  /* What the cards make up, in a narrow button of three lines at most, and narrower where there are two of them: the words
+     keep some room beside the cards. But two cards are always in view, and where that leaves no room, no word is. */
+  .has-slate.phone .ritual-head { gap: 4px; }
+  .has-slate.phone .ritual-head .btn-gold { max-width: 82px; padding: 2px; line-height: 1.1; }
+  .has-slate.phone .ritual-head:has(.btn-gold + .btn-gold) .btn-gold { width: 62px; padding: 0; }
+  .has-slate.phone .ritual-head .undo-word { display: none; }
+  .has-slate.phone .ritual-row { flex: none; max-width: max(100% - 72px, min(100%, 1.7 * var(--small-w))); }
+}
+
+/* Held sideways, and upright where it is low, as a small phone's browser leaves it: there is no height for such a row. The
+   zone stands beside the beings, as high as they, with the words over its cards. From the third card on it grows a little,
+   so that a finger finds each of them. */
+@media (max-height: 619px) {
+  .has-slate.phone { --slate-w: clamp(76px, 12vw, 108px); --slate-sign: 48px; }
+  .has-slate.phone .ritual-col { align-self: stretch; padding: 2px 0 2px var(--slate-tab); }
+  .has-slate.phone .ritual-zone { flex-direction: column; justify-content: flex-end; align-items: stretch; gap: 2px; width: min-content; min-width: var(--slate-w); height: 100%; padding: 3px 5px; border: 1px solid #000; }
+  .has-slate.phone .ritual-row { gap: 2px; }
+  .has-slate.phone .ritual-card-slot:not(:last-child) { min-width: 14px; contain: inline-size; }
+  .has-slate.phone .ritual-zone > .ico { position: absolute; width: 1px; height: 1px; clip-path: inset(50%); } /* the sign behind the words says it to the eye */
+}
+/* On a small one the landscapes give the beings some of what the tab takes from them. */
+@media (orientation: landscape) and (max-width: 720px) {
+  .has-slate.phone .player-area, .has-slate.phone .player-area:has(.ritual-card-slot) { grid-template-columns: auto calc(var(--back-w) - 90px) minmax(0, 1fr) auto; }
+}
+/* Upright it stands over the player's two piles and is as wide, as on a tablet. What its cards make up, and Undo, have the
+   row that comes with the first card today, between the beings and the landscapes. */
+@media (orientation: portrait) and (max-height: 619px) {
+  .has-slate.phone { --slate-w: calc(2 * var(--small-w) + 4px); }
+  .has-slate.phone .player-area { grid-template: 'front ritual' minmax(0, 1fr) 'back back' auto / minmax(0, 1fr) auto; }
+  .has-slate.phone .player-area:has(.ritual-head) { grid-template: 'front ritual' minmax(0, 1fr) 'head head' auto 'back back' auto / minmax(0, 1fr) auto; }
+  .has-slate.phone .ritual-col { display: contents; }
+  .has-slate.phone .ritual-zone { grid-area: ritual; margin-left: var(--slate-tab); padding-block: 1px; } /* so an iPhone SE has a line of words over its cards, in Safari with both its bars */
+  .has-slate.phone .ritual-head { grid-area: head; justify-content: flex-end; }
+}
+
+/* ── The tab and the panel ──────────────────────────────────────────────────────────────────── */
+
+/* The strip beside the zone from the top of the player's side to the zone's foot: the tab stands in it beside the zone,
+   and the panel comes out of it to the left. Out of sight until the board has said where the zone is. */
+/* Over the cards, and under what the board opens over itself: a phone's list and its raised hand, the Rules panel. */
+#online-match:has(> .has-slate) > .match-chrome-side { z-index: 10 !important; }
+/* A card's hint lies over the tab: the hand, or the half of the board that the pointer is on, stands at 2 or more (board.css). */
+#online-match:has(> .has-slate.wide .card:hover) > .match-chrome-side { z-index: 1 !important; }
+/* What the player has opened lies over the match's other parts: over the Rules panel too, and on the small board over the
+   stack and a message, which stand where it comes out. On a phone only the messages do. */
+#online-match:has(> .has-slate.wide) > .match-chrome-side:has(.matchchat-panel:not([hidden])),
+#online-match:has(> .has-slate) > .match-chrome-side:has(.matchchat-panel[data-face='talk']:not([hidden])) { z-index: 601 !important; }
+#online-match:has(> .has-slate:not(.wide, .phone)) > .match-chrome-side:has(.matchchat-panel:not([hidden])) { z-index: 651 !important; }
+.matchchat-place.is-side { display: contents; }
+.is-side .matchchat { position: fixed; top: var(--zone-side, 0px); left: calc(var(--zone-x, -999px) - var(--slate-tab)); width: var(--slate-tab); height: calc(var(--zone-foot, 0px) - var(--zone-side, 0px)); }
+.is-side :is(.matchchat-bar, .matchchat-talk, .matchchat-quick) { display: contents; }
+
+/* The tab: a key on its end like RULES and CHATS (rules.css), but it hangs at the left side of its box. */
+.is-side .matchchat .matchchat-toggle {
+  position: absolute; top: calc(var(--zone-y) - var(--zone-side)); right: 0;
+  display: flex; flex-direction: column; align-items: center; gap: 8px;
+  width: var(--slate-tab); min-width: 0; min-height: 0; max-height: calc(var(--zone-foot) - var(--zone-y)); padding: 12px 0;
+  font: 12px/1 'Press Start 2P', monospace; letter-spacing: 1px; text-transform: uppercase;
+  color: var(--text); background: var(--panel-2); border: 2px solid #000; border-right-width: 0; box-shadow: var(--key-dark), 0 3px 0 #000;
+  border-top-right-radius: 0; border-bottom-right-radius: 0;
+}
+.is-side .matchchat .matchchat-toggle:hover { background: var(--bevel); outline-offset: -2px; }
+.is-side .matchchat .matchchat-toggle:focus-visible { outline-offset: -4px; }
+.is-side .matchchat .matchchat-toggle[aria-expanded='true'] { color: #fff; background: var(--lav-d); border-color: #000; box-shadow: inset 0 0 0 2px var(--neon-cyan), 0 3px 0 #000; }
+.is-side .matchchat-toggle-words { writing-mode: vertical-rl; transform: rotate(180deg); }
+.is-side .matchchat-count { margin: 0; min-width: 20px; padding: 1px 4px; font: 12px/1.4 'Share Tech Mono', monospace; letter-spacing: 0; text-align: center; color: var(--ink); background: var(--neon-pink); border: 1px solid #000; }
+.is-side .matchchat-toggle.is-new { animation: chats-light 1.2s steps(6) 1; }
+#online-match:has(> .is-still) .matchchat-toggle.is-new { animation: none; }
+@media (prefers-reduced-motion: reduce) { .is-side .matchchat-toggle.is-new { animation: none; } }
+/* What the other player says is written in the zone. Here a screen reader hears it, once. */
+.is-side .matchchat-bubble { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); }
+
+/* The panel comes out to the left of the tab, its foot level with the zone's, and never higher than the player's side. In
+   it the emotes, or the messages (data-face); under them the line to type in, or what stands there for a player who can't;
+   and in its last row the way to its other half, and Mute. */
+.is-side .matchchat .matchchat-panel:not([hidden]) {
+  position: absolute; top: auto; right: 100%; bottom: 0; left: auto;
+  display: grid; grid-template-columns: 1fr 1fr; align-content: end; gap: 6px;
+  width: 288px; max-height: 100% !important; padding: 8px;
+  animation: slate-out .16s cubic-bezier(.2, .8, .3, 1);
+}
+@keyframes slate-out { from { clip-path: inset(0 0 0 100%); transform: translateX(24px); } to { clip-path: inset(0 0 0 0); transform: none; } }
+#online-match:has(> .is-still) .is-side .matchchat .matchchat-panel { animation: none; }
+@media (prefers-reduced-motion: reduce) { .is-side .matchchat .matchchat-panel:not([hidden]) { animation: none; } }
+.is-side .matchchat-panel > * > :not(.matchchat-turn, .matchchat-mute) { grid-column: 1 / -1; }
+.is-side .matchchat-panel button { border-width: 2px; box-shadow: var(--key-dark); }
+.is-side .matchchat-emotes { order: -1; gap: 4px; }
+.is-side .matchchat .matchchat-emotes button { min-width: 0; min-height: 30px; padding: 2px 0; font-size: 13px; line-height: 1.1; }
+.is-side .matchchat .matchchat-emotes button:hover { color: var(--ink); background: var(--gold); }
+.is-side .matchchat-panel[data-face='quick'] .chatlog, .is-side .matchchat-panel[data-face='talk'] .matchchat-emotes { display: none; }
+.is-side .matchchat .matchchat-panel[data-face='talk']:not([hidden]) { height: var(--talk-h, 100%); max-height: var(--talk-h, 100%) !important; grid-template-rows: minmax(0, 1fr); align-content: stretch; }
+/* Who has said what is told in the colours of the slate. */
+.is-side .matchchat-panel .chatlog { min-height: 0; }
+.is-side .matchchat-panel .chatlog-name { color: var(--salmon-l); }
+.is-side .matchchat-panel .is-mine .chatlog-name { color: var(--sage-l); }
+.is-side .matchchat-panel .chatline .chatline-box { min-height: 34px; padding: 4px 8px; font-size: 14px; }
+.is-side .matchchat-panel .chatline button { min-height: 34px; padding: 4px 10px; text-transform: none; }
+.is-side .matchchat .matchchat-turn, .is-side .matchchat .matchchat-mute { align-self: stretch; min-width: 0; min-height: 28px; padding: 2px 10px; font-size: 12px; letter-spacing: 0; text-align: center; text-transform: none; color: var(--text); background: var(--panel-2); }
+/* The lock is one line here. What premium is takes the place of the messages. */
+.is-side .matchchat-lock-text { display: none; }
+.matchchat-lock-short { display: flex; align-items: center; gap: 8px; font-size: 12px; line-height: 1.3; }
+.is-side .matchchat-lock:not([hidden]) { display: flex; flex-flow: row wrap; align-items: center; justify-content: space-between; gap: 6px 8px; padding: 3px 4px 3px 8px; }
+.is-side .matchchat-lock > .matchchat-premium { flex-basis: 100%; }
+.is-side .matchchat .matchchat-premium-button { align-self: auto; min-height: 28px; }
+.is-side .matchchat .matchchat-panel[data-face='talk']:has(.matchchat-premium:not([hidden])) { width: 400px; height: auto; grid-template-rows: none; align-content: start; }
+.is-side .matchchat-panel:has(.matchchat-premium:not([hidden])) .chatlog { display: none; }
+/* On a phone and in a low window all twelve emotes, the way to the messages and Mute stand in two rows of seven, and the
+   line to type in under them. */
+@media (max-width: 600px), (max-height: 699px) {
+  .is-side .matchchat .matchchat-panel:not([hidden]) { width: 400px; }
+  .is-side .matchchat .matchchat-panel[data-face='quick']:not([hidden]) { grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 3px; padding: 4px; }
+  .is-side .matchchat-panel[data-face='quick'] .matchchat-emotes { display: contents; }
+  .is-side .matchchat-panel[data-face='quick'] :is(.matchchat-emotes > *, .matchchat-turn, .matchchat-mute) { order: -1; }
+  .is-side .matchchat .matchchat-panel[data-face='quick'] :is(.matchchat-emotes > *, .matchchat-turn, .matchchat-mute) { min-width: 0; padding: 0 1px; font-size: 12px; line-height: 1.1; overflow-wrap: normal; }
+}
+@media (pointer: fine) and (max-width: 600px), (pointer: fine) and (max-height: 699px) {
+  .is-side .matchchat .matchchat-panel[data-face='quick'] :is(.matchchat-emotes > *, .matchchat-turn, .matchchat-mute) { min-height: 36px; }
+}
+/* A finger: keys of 44 px. The line to type in, or its lock, is on the other half, and that one stands at the top of the
+   screen, over the other player's side: a tablet's own keyboard would lie over the zone. */
+@media (pointer: coarse) {
+  .is-side .matchchat .matchchat-panel button { min-height: 44px; }
+  .is-side .matchchat .matchchat-panel:not([hidden]) { width: 300px; }
+  .is-side .matchchat-panel[data-face='quick'] :is(.chatline, .matchchat-lock, .matchchat-hint) { display: none; }
+  .is-side .matchchat .matchchat-panel[data-face='talk']:not([hidden]) { --talk-h: 40vh; position: fixed; top: calc(88px + env(safe-area-inset-top)); right: 12px; bottom: auto; left: 12px; width: auto; }
+  .is-side .matchchat-panel .chatline .chatline-box { min-height: 44px; font-size: 16px; }
+  #online-match:has(> .wide) .is-side .matchchat .matchchat-panel[data-face='talk'] { --talk-h: calc(var(--half) - 8px); top: calc(var(--top) + 8px); right: calc(var(--edge) + var(--stack-w) + 12px); left: auto; width: min(460px, 50vw); }
+}
+@media (pointer: coarse) and (min-height: 700px) and (max-height: 799px) {
+  .is-side .matchchat .matchchat-panel:not([hidden]) { width: 372px; }
+  .is-side .matchchat-emotes { grid-template-columns: repeat(4, 1fr); }
+}
+
+/* A phone: the tab is as high as the zone. Upright the emotes come out over the row, sideways beside it as on the other
+   boards. The raised hand lies over the row. */
+#online-match:has(> .phone) .is-side .matchchat .matchchat-toggle { height: calc(var(--zone-foot) - var(--zone-y)); justify-content: center; padding: 0; }
+#online-match:has(> .phone) .is-side .matchchat .matchchat-panel[data-face='quick']:not([hidden]) { width: min(400px, calc(100vw - 2 * var(--edge) - env(safe-area-inset-left) - env(safe-area-inset-right))); }
+#online-match:has(> .phone) .is-side .matchchat .matchchat-panel[data-face='talk']:not([hidden]) { --talk-h: max(46vh, 300px); position: fixed; top: calc(env(safe-area-inset-top) + var(--bar) + 4px); right: calc(env(safe-area-inset-right) + var(--edge)); bottom: auto; left: calc(env(safe-area-inset-left) + var(--edge)); width: auto; }
+#online-match:has(> .phone.hand-up) .is-side .matchchat { display: none; }
+@media (orientation: portrait) {
+  #online-match:has(> .phone) .is-side .matchchat .matchchat-toggle { font: 13px/1 'Share Tech Mono', monospace; letter-spacing: 0; text-transform: none; gap: 5px; }
+  #online-match:has(> .phone) .is-side .matchchat-toggle-words { writing-mode: horizontal-tb; transform: none; }
+  #online-match:has(> .phone) .is-side .matchchat .matchchat-panel[data-face='quick']:not([hidden]) { right: auto; bottom: calc(100% - var(--zone-y) + var(--zone-side) + 4px); left: 0; animation-name: slate-up; }
+}
+@keyframes slate-up { from { clip-path: inset(100% 0 0 0); transform: translateY(16px); } to { clip-path: inset(0 0 0 0); transform: none; } }
+/* Where the zone stands beside the beings, the emotes come up over the landscapes and the foot of the beings, and leave
+   the upper half of the tab free, or the most of it that there is room for (MatchChat.ts, SECOND_TAP_MS). */
+@media (orientation: portrait) and (max-height: 619px) {
+  #online-match:has(> .phone) .is-side .matchchat .matchchat-panel[data-face='quick']:not([hidden]) { bottom: calc(-1 * var(--small-h) - 8px); left: calc(env(safe-area-inset-left) + var(--edge) + var(--slate-tab) - var(--zone-x)); max-height: none !important; padding: 2px; gap: 2px; }
+  /* Over the row with Undo, which comes with the first card, as well: else a second tap on the tab would be on an emote. */
+  #online-match:has(> .phone .ritual-head) .is-side .matchchat .matchchat-panel[data-face='quick']:not([hidden]) { bottom: calc(-1 * var(--small-h) - 56px); }
+}
+/* The smallest phones have just room for seven keys side by side, from one edge of the screen to the other. */
+@media (orientation: portrait) and (max-width: 350px) {
+  #online-match:has(> .phone) .is-side .matchchat .matchchat-panel[data-face='quick']:not([hidden]) { left: calc(var(--slate-tab) - var(--zone-x)); width: 100vw; padding: 0; gap: 1px; border-width: 2px 0; }
+}
+@media (orientation: landscape) {
+  #online-match:has(> .phone) .is-side .matchchat .matchchat-panel[data-face='quick']:not([hidden]) { width: min(400px, calc(var(--zone-x) - var(--slate-tab) - env(safe-area-inset-left) - 4px)); max-height: none !important; padding: 2px; gap: 2px; }
+  /* It leaves the column at the right alone, and the time to decide goes on: every button there is still in reach. */
+  #online-match:has(> .phone) .is-side .matchchat .matchchat-panel[data-face='talk']:not([hidden]) { --talk-h: calc(var(--screen-h) - var(--peek) - 8px); top: calc(env(safe-area-inset-top) + 4px); right: calc(env(safe-area-inset-right) + var(--side-w)); }
+}
+
+/* Beside the zone Mute says whom only to a screen reader. Elsewhere both halves are there at once. */
+.is-side .matchchat-mute-whom { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.is-result .matchchat-turn, .is-result .matchchat-lock-short { display: none; }

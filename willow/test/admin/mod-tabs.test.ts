@@ -527,7 +527,7 @@ describe('Switches', () => {
   it('shows each switch as it is, says beside chatRead what it is for, and sets one after asking', async () => {
     const boss = tabCtx(staffPage('boss1', 'admins'), 'admin');
     await mount(switchesTab, boss);
-    expect([...document.querySelectorAll('.mod-switch h3')].map((h) => h.textContent)).toEqual(['Ranked matches', 'Lobby chat: posting', 'Lobby chat: who may read it', 'Private messages']);
+    expect([...document.querySelectorAll('.mod-switch h3')].map((h) => h.textContent)).toEqual(['Ranked matches', 'Lobby chat: posting', 'Lobby chat: who may read it', 'Private messages', 'Challenges to friends']);
     expect(seen('#mod-switch-chatRead .mod-switch-now')).toBe('Now: Everybody');
     expect(seen('#mod-switch-chatRead .mod-switch-note')).toBe(SWITCHES_TEXT.quota);
     expect(find('#btn-mod-switch-chatRead-all').getAttribute('aria-pressed')).toBe('true');

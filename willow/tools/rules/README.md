@@ -37,6 +37,7 @@ The generator is plain Node 24 with no dependencies. It imports the two contract
 | `lib/config.mjs` | `config`, `admins`, `mods` |
 | `lib/accounts.mjs` | `usernames`, `profiles`, `em` |
 | `lib/lobby.mjs` | `presence`, `mm/q` with its stamp `rate/{uid}/q`, `active`; the form of such a stamp, also for the cup's sign-ups |
+| `lib/challenge.mjs` | `chal`, and who may be in no queue and no challenge meanwhile |
 | `lib/matches.mjs` | `matches` |
 | `lib/ranked.mjs` | `mm/r`, `ratings`, `history`, `lb`, `wallet`, `rk` |
 | `lib/achievements.mjs` | `ach` |
@@ -50,7 +51,7 @@ The generator is plain Node 24 with no dependencies. It imports the two contract
 | `lib/mod.mjs` | `mod/s`, `mod/rb`, `mod/reports`, `mod/log` |
 | `lib/premium.mjs` | `premium` |
 
-- **A module** exports one function per name, `xxxRules(p)`, which returns that node's rules as a plain object. It reads no files and knows no other module, with five exceptions: `ranked.mjs` takes from `lobby.mjs` what both queues and both locks have in common, `social.mjs` takes the stamps of the casual queue and of the cup's sign-ups from `lobby.mjs`, `matches.mjs` takes `capOk` from `ranked.mjs`, `accounts.mjs` and `matches.mjs` take the check of a card back from `skins.mjs`, and `past.mjs` takes FINAL, when a claim is final, from `matches.mjs`.
+- **A module** exports one function per name, `xxxRules(p)`, which returns that node's rules as a plain object. It reads no files and knows no other module, with six exceptions: `ranked.mjs` takes from `lobby.mjs` what both queues and both locks have in common, `lobby.mjs`, `ranked.mjs` and `matches.mjs` take from `challenge.mjs` what keeps challenges and queues apart, `social.mjs` takes the stamps of the casual queue and of the cup's sign-ups from `lobby.mjs`, `matches.mjs` takes `capOk` from `ranked.mjs`, `accounts.mjs` and `matches.mjs` take the check of a card back from `skins.mjs`, and `past.mjs` takes FINAL, when a claim is final, from `matches.mjs`.
 - **`rules.mjs`** calls them in the order of `TOP_LEVEL_NAMES` (`contract.ts`). A name without a module stops the build, and so does a module without a name. It puts `mm` and `mod` together from two modules each, and adds the delete of a lock that is already gone to `active`.
 - **`p`** has the limits, the ring sizes, formats (`p.re`), word lists (`p.vocab`), query caps and lengths. Some words have a rule of their own, such as each claim reason. When the contract adds or drops one of those, `params.mjs` stops the build and names the module that needs a new branch.
 - **`buildRules({limits, rings})`** uses the production values by default. Tests pass `TEST_LIMITS` and `TEST_RINGS`.

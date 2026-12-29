@@ -1,6 +1,7 @@
 // The Ancients: chosen before the game, chosen anew after a Grow or for a Cancel, and used.
 import type { GameState } from '../../types';
-import { exileCancel, getPlayerState, mayUseFifthImagination, recycle, selectAncient, setPlayerState, useAncient } from '../engine';
+import { CARD_DEFS } from '../constants';
+import { addLog, exileCancel, getPlayerState, mayUseFifthImagination, recycle, selectAncient, setPlayerState, useAncient } from '../engine';
 import { NO_DAMAGE_TARGET, castError, isDamageTarget } from './plays';
 import { illegal, type ActionHandler, type HandlerTable, type Target, type Uid } from './types';
 
@@ -17,11 +18,12 @@ const selectAncientHandler: ActionHandler<'selectAncient'> = (state, actor, { de
   return selectAncient(state, actor, defId);
 };
 
-/** The new one after a Grow or for a Cancel, at any time: it takes the place of the old one. */
+/** The new one after a Grow or for a Cancel, before anything else happens (pending.ts, owedChoice): it takes the place of the old one. */
 const reselectAncientHandler: ActionHandler<'reselectAncient'> = (state, actor, { defId }) => {
   if (!getPlayerState(state, actor).needsNewAncient) return illegal('you have no new Ancient to choose');
   const picked = selectAncient(state, actor, defId);
-  return setPlayerState(picked, actor, { ...getPlayerState(picked, actor), needsNewAncient: false });
+  const next = setPlayerState(picked, actor, { ...getPlayerState(picked, actor), needsNewAncient: false });
+  return addLog(next, `${actor} chose a new Ancient: ${CARD_DEFS[defId].name}.`);
 };
 
 /** Smoldering Volcano hits what damage can be aimed at; the other Ancients take no target. */

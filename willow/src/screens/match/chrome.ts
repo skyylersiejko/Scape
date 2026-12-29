@@ -113,8 +113,8 @@ export class ItemGroup {
  * - top: centred at the top edge, for banners. Over the board and its turn popup, under its
  *   dialogs (settings, the result).
  * - corner: a row of small controls at the top right, below the settings button.
- * - side: a column at the top left, below the opponent's name. On a desktop a row
- *   (`--match-side-flow` in style.css), so that it stays above the opponent's Ancient.
+ * - side: a column at the top left, below the opponent's name; the chat, in it while the match is being
+ *   played, stands at the ritual zone instead (slate.css).
  * - result: centred at the top, over the Victory, Defeat and No Contest dialogs.
  * The boxes let clicks through to the board except on the items themselves. None has a
  * transform, so an item can cover the screen with position: fixed.
@@ -127,9 +127,19 @@ const SLOT_STYLE: Readonly<Record<ChromeSlot, string>> = {
   corner: 'top:calc(88px + env(safe-area-inset-top));right:calc(12px + env(safe-area-inset-right));'
     + 'align-items:flex-start;justify-content:flex-end;z-index:600',
   side: 'top:calc(88px + env(safe-area-inset-top));left:calc(12px + env(safe-area-inset-left));'
-    + 'flex-direction:var(--match-side-flow,column);align-items:flex-start;z-index:600',
+    + 'flex-direction:column;align-items:flex-start;z-index:600',
   result: 'top:calc(10px + env(safe-area-inset-top));left:0;right:0;flex-direction:column;align-items:center;z-index:1100',
 };
+
+/** What an item may have on the board itself, which is drawn anew at every move. */
+export interface MatchBoard {
+  /**
+   * `slate` lies in the player's ritual zone, behind its cards, from now on and through every drawing; null: nothing
+   * does. It must take no click, no tap and no drop: those are the zone's. `moved` is called whenever the zone may
+   * stand somewhere else on the screen, or have another size.
+   */
+  layInRitualZone(slate: HTMLElement | null, moved?: () => void): void;
+}
 
 /** What an item gets: the match, and the page's online context (client, uid, navigate, ...). */
 export interface MatchChromeContext extends OnlineContext {
@@ -143,6 +153,8 @@ export interface MatchChromeContext extends OnlineContext {
   readonly resilience: Resilience | null;
   /** The player this client plays as. */
   readonly viewerUid: Uid;
+  /** The board under the items; left out where there is none. */
+  readonly board?: MatchBoard;
 }
 
 /** One feature on the match screen, listed in chrome-items.ts. */

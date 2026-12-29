@@ -151,6 +151,10 @@ vi.mock('../../src/net/matchmaking', async (importOriginal) => {
     createMatchmaker: () => (state.mm = new FakeMatchmaker()),
   };
 });
+vi.mock('../../src/net/challenge', async (importOriginal) => {
+  const { FakeChallenges } = await import('../ui/challenge-fakes');
+  return { ...(await importOriginal<typeof import('../../src/net/challenge')>()), createChallenges: () => new FakeChallenges() };
+});
 vi.mock('../../src/match/online/rejoin', () => ({
   resumeActiveMatch: async () => null,
   watchActiveMatch: () => () => {},

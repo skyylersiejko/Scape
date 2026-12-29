@@ -49,7 +49,7 @@ export function phoneBoard(v: View): string {
         <button id="btn-settings" class="btn-settings" title="Settings">${icon('gear', { label: 'Settings' })}</button>
       </div>
 
-      <div class="game-area">
+      <div class="game-area" data-drop="table">
         ${ground(gs.phase)}
         <div class="opponent-area ${myPriority ? '' : 'priority-active'}"${v.attackZone ? ' data-drop="attack"' : ''}>
           <div class="back-row">
@@ -84,7 +84,7 @@ export function phoneBoard(v: View): string {
         </div>
 
         <div class="side-col">
-          ${table.over ? '' : `${stackPopup(gs, seat)}${nextSteps(v)}`}
+          ${table.over ? '' : `${stackPopup(gs, seat, table.early?.name, table.lastUse)}${nextSteps(v)}`}
         </div>
       </div>
 

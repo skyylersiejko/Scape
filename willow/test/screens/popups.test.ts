@@ -91,7 +91,7 @@ describe('the windows over the board', () => {
     ];
     const s = { ...genesis(), priorityPlayer: HUMAN, stack } as GameState;
     const price = 'It costs 3 WP and leaves the game. The new one takes the place of Misty Isle.';
-    const column = draw(stackColumn(s, willow, { exile: { cost: 3, all: false, price } }));
+    const column = draw(stackColumn(s, willow, { held: false, exile: { cost: 3, all: false, price } }));
     expect(words(column, '.stack-title')).toEqual(['[cancel] Cancel which one?']);
     // From the top down, mine too; every one in a place of its own (deeper than a pile shows otherwise), a little less
     // askew than in the pile: two Cancels, one on the other, never look like one card (the owner, 24 Dec 2026).
@@ -104,17 +104,20 @@ describe('the windows over the board', () => {
     expect([...column.querySelectorAll<HTMLElement>('.stack-entry')].map(place)).toEqual([['0', '0deg', '0'], ['1', '-4.2deg', '-0.6'], ['2', '3.6deg', '0.6']]);
     // Past the sixth card the slants come round again: no two cards next to each other lie alike.
     const seven = { ...s, stack: Array.from({ length: 7 }, (_, i) => ({ id: `t${i}`, cardDefId: 'ignite', playerId: WILLOW, target: 'opponent' })) } as GameState;
-    expect([...draw(stackColumn(seven, willow, { exile: null })).querySelectorAll<HTMLElement>('.stack-entry')].map(e => e.style.getPropertyValue('--r')))
+    expect([...draw(stackColumn(seven, willow, { held: false, exile: null })).querySelectorAll<HTMLElement>('.stack-entry')].map(e => e.style.getPropertyValue('--r')))
       .toEqual(['0deg', '-4.2deg', '3.6deg', '-3deg', '2.4deg', '-3.6deg', '-4.2deg']);
     expect((column.querySelector('.stack-col') as HTMLElement).style.getPropertyValue('--deep')).toBe('2');
+    // A Cancel can be let go on any part of a card, not only on its button; in the pile as it lies too, and on a phone's list.
+    const lets = (page: HTMLElement) => [...page.querySelectorAll<HTMLElement>('.stack-entry')].map((e) => e.dataset.cancelAt);
+    expect([lets(column), lets(draw(stackColumn(s, willow))), lets(draw(stackPopup(s, willow)))]).toEqual(Array(3).fill(['s3', 's2', 's1']));
     const exile = column.querySelector<HTMLElement>('#btn-exile-for-ancient')!;
     expect([seen(exile), exile.title]).toEqual(['[ancient] Exile it for a new Ancient: 3 WP', price]);
     expect(column.querySelector('.stack-top-line')).toBeNull();
     // With the last WP it says so; when the rules do not allow it now, there is no button.
-    expect(words(draw(stackColumn(s, willow, { exile: { cost: 3, all: true, price } })), '#btn-exile-for-ancient')).toEqual(['[ancient] Exile it for a new Ancient: 3 WP, all you have']);
-    expect(draw(stackColumn(s, willow, { exile: null })).querySelector('#btn-exile-for-ancient')).toBeNull();
+    expect(words(draw(stackColumn(s, willow, { held: false, exile: { cost: 3, all: true, price } })), '#btn-exile-for-ancient')).toEqual(['[ancient] Exile it for a new Ancient: 3 WP, all you have']);
+    expect(draw(stackColumn(s, willow, { held: false, exile: null })).querySelector('#btn-exile-for-ancient')).toBeNull();
     // A name is text.
-    const theirs = draw(stackColumn(s, hostile, { exile: null }));
+    const theirs = draw(stackColumn(s, hostile, { held: false, exile: null }));
     expect(theirs.querySelector('img[src="x"]')).toBeNull();
     expect(theirs.querySelector('.stack-pick')!.getAttribute('aria-label')).toBe(`Cancel 3 · ${HOSTILE}'s Cancel → your Cancel (2)`);
   });
@@ -172,7 +175,7 @@ describe('the windows over the board', () => {
     const s = combat();
     const windows = [
       yardPopup(s, willow, 'mine'), yardPopup(s, willow, 'opp'), stackResultPopup(s, s, willow, [], []), theirAncientPopup(s, willow, WILLOW, 'misty_isle'),
-      resultPopup({ ...s, winner: HUMAN, endReason: 'life' }, willow), noContestPopup('No contest'), newAncientPopup(s.p1State), damageChoicePopup(s),
+      resultPopup({ ...s, winner: HUMAN, endReason: 'life' }, willow), noContestPopup('No contest'), newAncientPopup(s, willow), damageChoicePopup(s),
       ritualTargetPopup({ ...s, pendingRitualTarget: { ritualName: 'Flock Control', uid: HUMAN } }, willow, []), finalBlowPopup(s, willow),
       theirFinalBlowPopup(s, willow), ritualsPopup(() => true), settingsPopup(false, false), autoPassPopup(), pausePopup(), stopPopup(null), stoppedPopup('combat'),
     ].map((html) => draw(html));
@@ -190,7 +193,7 @@ describe('the windows over the board', () => {
     const all = draw([
       turnPopup(false, hostile), resultPopup(over, hostile), yardPopup(over, hostile, 'opp'), noContestPopup(HOSTILE),
       stackPopup({ ...over, stack: [{ id: 's1', cardDefId: 'ignite', playerId: WILLOW, target: WILLOW }] as GameState['stack'] }, hostile),
-      finalBlowPopup(over, hostile), theirFinalBlowPopup(over, hostile), newAncientPopup({ ...over.p1State, ancient }),
+      finalBlowPopup(over, hostile), theirFinalBlowPopup(over, hostile), newAncientPopup({ ...over, p1State: { ...over.p1State, ancient }, stack: [{ id: 's1', cardDefId: 'ignite', playerId: WILLOW, target: WILLOW }] as GameState['stack'] }, hostile),
     ].join(''));
     expect(all.querySelectorAll('img[src="x"]')).toHaveLength(0);
     expect(all.textContent).toContain(HOSTILE);

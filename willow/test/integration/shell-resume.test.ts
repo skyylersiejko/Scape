@@ -111,6 +111,10 @@ vi.mock('../../src/net/matchmaking', async (importOriginal) => {
     createMatchmaker: () => new FakeMatchmaker({ phase: 'idle' }),
   };
 });
+vi.mock('../../src/net/challenge', async (importOriginal) => {
+  const { FakeChallenges } = await import('../ui/challenge-fakes');
+  return { ...(await importOriginal<typeof import('../../src/net/challenge')>()), createChallenges: () => new FakeChallenges() };
+});
 vi.mock('../../src/match/online/rejoin', () => ({
   resumeActiveMatch: async (ctx: { client: unknown; uid: string }) => {
     fakes.steps.push('look for the running match');
@@ -157,7 +161,7 @@ afterAll(() => {
 describe('rejoin', () => {
   it('the lobby mount that signs the guest in goes to the unfinished match instead', async () => {
     await import('../../src/main');
-    await vi.waitFor(() => expect($('#online-match')).not.toBeNull());
+    await vi.waitFor(() => expect($('#online-match')).not.toBeNull(), { timeout: 4_000 }); // the online part loads first
     expect(location.hash).toBe(`#/match/${MID}`);
     expect(fakes.matchScreens).toEqual([MID]);
     expect(fakes.resumes).toEqual([{ client: {}, uid: 'me1' }]);

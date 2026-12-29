@@ -1,7 +1,7 @@
 // What limits a player (SOCIAL.md §4.1, §6.1 and §6.2): the player's own rate rows, how long until
 // the next act of a kind, whether today's are used up, and limitedAct(), which makes one act of a
 // limited kind from start to end. Lobby posts, messages in a match, private messages, friend
-// requests, reports and blocks go through here.
+// requests, reports, blocks and challenges go through here.
 //
 // The rules decide. This keeps the page from asking for what they would refuse, and finds out what
 // happened when they refuse all the same. Every time is server time.
@@ -51,7 +51,7 @@ export function allowanceOf(row: RateRow | null | undefined, limits: RateLimits,
 
 const NOUNS: Readonly<Record<RateKind, string>> = {
   chat: 'lobby messages', mchat: 'match messages', dm: 'private messages', dmn: 'new chats', fr: 'friend requests',
-  rep: 'reports', blk: 'blocks', disp: 'match records',
+  rep: 'reports', blk: 'blocks', disp: 'match records', chal: 'challenges',
 };
 
 /** "You've used up today's lobby messages (200). More from 16:00": for a kind with none left. */

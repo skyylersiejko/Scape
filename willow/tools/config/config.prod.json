@@ -1,6 +1,6 @@
 {
   "version": {
-    "engine": 9
+    "engine": 10
   },
   "season": {
     "k": "S1",
@@ -11,7 +11,8 @@
     "ranked": true,
     "chat": true,
     "dm": true,
-    "chatRead": "all"
+    "chatRead": "all",
+    "challenge": true
   },
   "elo": {
     "start": 1200,
@@ -215,7 +216,10 @@
     "blkMs": 1000,
     "blkDay": 30,
     "dispMs": 600000,
-    "dispDay": 20
+    "dispDay": 20,
+    "chalMs": 5000,
+    "chalDay": 100,
+    "chalAgainMs": 30000
   },
   "titles": {
     "t0": {

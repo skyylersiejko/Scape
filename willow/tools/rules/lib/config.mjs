@@ -15,6 +15,7 @@ export function configRules(p) {
       chat: flag('newData.isBoolean()'),
       dm: flag('newData.isBoolean()'),
       chatRead: flag(enumCheck(p.vocab.chatReadModes)),
+      challenge: flag('newData.isBoolean()'),
     },
     // The banner's news: five slots of plain text with a start and an end, each write with its log entry.
     news: {

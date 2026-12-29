@@ -17,11 +17,13 @@ import type { Rings } from '../net/social-contract';
 import type { KeyValueStore } from '../net/store';
 import type { LobbyPanel, LobbyPanelContext } from '../screens/lobby/panels';
 import type { MountedItem } from '../screens/match/chrome';
+import { challengeKey, showChallengeKey, watchOwnSide } from './ChallengeKey';
 import { mountDmThread, type MountedThread } from './DmThread';
 import { el, setText } from './dom';
 import { showNotice } from './friend-actions';
 import { gateLine } from './gate';
 import { displayText } from './sanitize';
+import { syncList } from './syncList';
 
 export const friendsPanel: LobbyPanel = {
   id: 'friends',
@@ -121,8 +123,10 @@ export function mountFriendsPanel(ctx: LobbyPanelContext, options: FriendsPanelO
     setText(requestsMore, more > 0 ? `${more} more on the friends page` : null);
 
     const rows = open ? sortByActivity(view.friends, statuses) : [];
-    syncList(list, rows, ({ uid }) => uid, (friend) => friendRow(friend, () => openThread(friend)), (row, friend) => {
-      fillFriendRow(row, friend, statuses.statusOf(friend.uid), heads.unread(friend.uid), now);
+    syncList(list, rows, ({ uid }) => uid, (friend) => friendRow(friend, () => openThread(friend), keysOf(challengeKey(ctx, friend))), (row, friend) => {
+      const status = statuses.statusOf(friend.uid);
+      fillFriendRow(row, friend, status, heads.unread(friend.uid), now);
+      showChallengeKey(row, status.activity);
     });
     empty.hidden = !open || rows.length > 0 || view.missing !== null;
     const others = heads.chats().map(({ uid, n }) => ({ uid, name: n, since: 0 }));
@@ -139,7 +143,7 @@ export function mountFriendsPanel(ctx: LobbyPanelContext, options: FriendsPanelO
     thread?.update();
   }
 
-  const offs = [friends.subscribe(render), statuses.subscribe(render), heads.subscribe(render)];
+  const offs = [friends.subscribe(render), statuses.subscribe(render), heads.subscribe(render), watchOwnSide(ctx, render)];
   const ticking = setInterval(render, 30_000); // "Offline since …" and the like
   return {
     el: root,
@@ -192,28 +196,8 @@ export function unreadText(n: number): string {
   return n > 9 ? '9+' : String(n);
 }
 
-/**
- * Keeps `list`'s children in the order of `items`, one element per key: an element that is there
- * stays (and with it the keyboard), a new one is made, one that has gone is taken out.
- */
-export function syncList<T>(list: HTMLElement, items: readonly T[], key: (item: T) => string, make: (item: T) => HTMLElement, fill: (row: HTMLElement, item: T) => void): void {
-  const old = new Map<string, HTMLElement>();
-  for (const child of [...list.children] as HTMLElement[]) if (child.dataset.key !== undefined) old.set(child.dataset.key, child);
-  let before: Element | null = list.firstElementChild;
-  for (const item of items) {
-    const id = key(item);
-    let row = old.get(id);
-    old.delete(id);
-    if (!row) {
-      row = make(item);
-      row.dataset.key = id;
-    }
-    fill(row, item);
-    if (row !== before) list.insertBefore(row, before);
-    else before = before.nextElementSibling;
-  }
-  for (const row of old.values()) row.remove();
-}
+/** The keys of a row, where there may be none. */
+export const keysOf = (...keys: ReadonlyArray<HTMLElement | null>): HTMLElement[] => keys.filter((key) => key !== null);
 
 /** A friend's row: the dot, the name, the status and the unread mark, all in one button. */
 export function friendRow(friend: Friend, open: () => void, extra: readonly HTMLElement[] = []): HTMLElement {

@@ -693,21 +693,12 @@ button.btn-target.is-player:hover { background:var(--salmon-l); }
 @media (any-hover: none) {
   #btn-settings-ritual-tips { display: none; }
 }
-/* An online match's own buttons float over the board at fixed places (screens/match/chrome.ts):
-   the chat's (slot side, 12 px from the left, 88 px down) and auto-pass's (slot corner, at the
-   right, 52 px down on these screens). The opponent's side leaves the chat button its room. A phone's
-   board has a place of its own for them (phone.css). */
+/* An online match's own buttons float over the board at fixed places (screens/match/chrome.ts): a ranked
+   match's stakes (slot side, 12 px from the left, 88 px down) and auto-pass's (slot corner, at the
+   right, 52 px down on these screens). The opponent's side leaves the stakes their room. A phone's
+   board has a place of its own for them (phone.css), and the chat is at the ritual zone (slate.css). */
 @media (pointer: coarse) {
-  #online-match > :where(:not(.phone)) .opponent-area { padding-left: 64px; }
-}
-/* A desktop's board keeps its layout; the slot side becomes a row there, the chat button first.
-   In a ranked match the stakes line then stands beside the button, not above it, so neither comes
-   down over the opponent's Ancient (about 120 px down). The opponent's words float beside the
-   button, over the stakes line, rather than pushing it along. */
-@media (pointer: fine) and (min-width: 901px) and (min-height: 600px) {
-  .match-chrome-side { --match-side-flow: row; }
-  .match-chrome-side .matchchat-place { order: -1; }
-  .match-chrome-side .matchchat-bubble { position: absolute; top: 0; left: calc(100% + 8px); width: max-content; }
+  #online-match:has(.match-stakes:not([hidden])) > :where(:not(.phone)) .opponent-area { padding-left: 64px; }
 }
 /* What the narrower blocks above shrink below 11 px. */
 @media (pointer: coarse) and (max-width: 900px) {

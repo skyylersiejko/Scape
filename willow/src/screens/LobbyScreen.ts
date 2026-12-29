@@ -25,6 +25,10 @@
 // While the player has an unfinished match (active/{me}, from the router's watchActiveMatch) that
 // line offers the way back, and Quick play waits: the queue refuses a player with an active match.
 //
+// A challenge to a friend (N35, net/challenge.ts) has that line too: whom it waits for and how long still, Take it back, and
+// what came of it. Quick play and Ranked wait meanwhile. The challenge is the page's, not the lobby's: it goes on when the
+// player leaves for another page. A friend's challenge to this player is a popup over every page (ui/ChallengePopup.ts).
+//
 // The queue belongs to mm. Another tab of the lobby leaves a search alone. Leaving the lobby while
 // queued leaves the queue, whichever way the player goes (Back, browser Back or Forward, an edited
 // URL): destroy() cancels a search, except "Play Willow while you wait", which marks mm willow
@@ -39,16 +43,17 @@
 // cheapest way: the rows come once, then only what changes (docs/multiplayer/OPERATIONS.md has what it costs).
 // A count of its own in the database could not be proven when a connection drops (CONTRACT.md §4.1). The list
 // itself is drawn only while it is on screen. Each row with a username has the friends' "Add friend" button
-// (ui/friend-actions.ts), disposed with its row.
+// (ui/friend-actions.ts), disposed with its row, and a friend's row the key that challenges them (ui/ChallengeKey.ts).
 
 import '../styles/lobby.css';
 import type { AppScreen, OnlineContext } from '../main';
 import type { Account } from '../net/account';
 import { willowLine } from '../net/achievementRecord';
 import { achievementsOfPage } from '../net/achievements';
+import { isUnderWay, type Challenges, type ChallengeState } from '../net/challenge';
 import { isUsername, type NewsPlace } from '../net/contract';
 import type { FirebaseClient } from '../net/firebase';
-import { activityOf } from '../net/friends';
+import { activityOf, friendsOf, type Activity } from '../net/friends';
 import { isSearching, type Matchmaker, type MatchmakingState } from '../net/matchmaking';
 import {
   LOBBY_LIST_LIMIT,
@@ -59,12 +64,16 @@ import {
   type PresenceStatus,
   type SubscribeOnlineOptions,
 } from '../net/presence';
+import { challengeKey, showChallengeKey, takeBackButton } from '../ui/ChallengeKey';
+import { DIDNT_WORK, endedText, nameOfFriend } from '../ui/challengeText';
 import { clockText } from '../ui/clockText';
+import { countdown } from '../ui/countdown';
 import { el } from '../ui/dom';
 import type { LobbyPlacement, PlacementGame } from '../net/willowPlacement';
 import { iconEl, type IconName } from '../ui/icons';
-import { askFirst, mountFriendButton } from '../ui/friend-actions';
+import { askFirst, mountFriendButton, showNotice } from '../ui/friend-actions';
 import { picture, pictureOf, portrait } from '../ui/portrait';
+import { syncList } from '../ui/syncList';
 import { TabBar } from '../ui/TabBar';
 import { updateBar } from '../ui/UpdateBar';
 import { playCard } from './lobby/boxes';
@@ -116,6 +125,8 @@ export interface LobbyScreenOptions {
    * lobby opens, and the way into one. Default: none, then no offer (the router passes net/willowPlacement.ts).
    */
   readonly placement?: LobbyPlacement;
+  /** Challenges between friends, the page's one. Default: none, then no keys for them (the router passes net/challenge.ts's). */
+  readonly challenges?: Challenges;
 }
 
 /** How long "Opponent found: <name>" shows in the lobby before the match opens. */
@@ -156,7 +167,7 @@ const STATUS_TEXT: Readonly<Record<PresenceStatus, string>> = {
   willow: 'playing Willow',
 };
 
-type PlayView = 'idle' | 'joining' | 'searching' | 'paired' | 'error' | 'active';
+type PlayView = 'idle' | 'joining' | 'searching' | 'paired' | 'error' | 'active' | 'challenge' | 'starting';
 type Connection = 'connecting' | 'connected' | 'unreachable';
 
 const isTab = (section: LobbySection | NewsPlace): section is LobbyTab => (LOBBY_TABS as readonly string[]).includes(section);
@@ -228,6 +239,11 @@ export class LobbyScreen implements AppScreen {
   private listShown = false;
   /** The "Add friend" buttons of the list's rows, by uid. */
   private readonly friendButtons = new Map<string, ReturnType<typeof mountFriendButton>>();
+  /** The keys that challenge the friends in those rows, by uid, with what each friend was last seen doing. */
+  private readonly challengeKeys = new Map<string, { readonly el: HTMLElement; activity: Activity }>();
+  private readonly challenges: Challenges | null;
+  /** Who is a friend, for those keys: followed from the first one on. */
+  private offFriends: (() => void) | null = null;
   private readonly pairedDelayMs: number;
   private readonly cleanups: Array<() => void> = [];
   private destroyed = false;
@@ -266,6 +282,7 @@ export class LobbyScreen implements AppScreen {
   ) {
     this.pairedDelayMs = options.pairedDelayMs ?? PAIRED_DELAY_MS;
     this.placement = options.placement ?? null;
+    this.challenges = options.challenges ?? null;
     this.signUps = options.signUps ?? null;
     const media = options.matchMedia ?? windowMatchMedia;
 
@@ -307,7 +324,7 @@ export class LobbyScreen implements AppScreen {
 
     // The panels hear what is on screen before they are mounted: one that is not must not start reading.
     const listed = options.panels ?? [];
-    this.panels = new LobbyPanels(listed, { ...ctx, mm }, (tab) => {
+    this.panels = new LobbyPanels(listed, { ...ctx, mm, challenges: options.challenges }, (tab) => {
       this.showTab(tab);
       this.tabs.focus(); // what was pressed is off screen now
     });
@@ -374,6 +391,9 @@ export class LobbyScreen implements AppScreen {
     this.cleanups.push(() => this.updateBar?.dispose());
     this.render();
     this.cleanups.push(mm.subscribe((state) => this.onState(state)));
+    if (this.challenges) {
+      this.cleanups.push(this.challenges.subscribe(() => this.render()), () => this.offFriends?.());
+    }
     if (options.watchActiveMatch) {
       this.cleanups.push(options.watchActiveMatch((mid) => {
         if (this.destroyed) return;
@@ -501,7 +521,10 @@ export class LobbyScreen implements AppScreen {
     this.state = state;
     if (state.phase !== 'idle') this.joinError = null;
     if (state.phase !== 'searching') this.cancelError = null;
-    if (state.phase === 'joining') this.placementError = this.placementCounted = null; // a new search
+    if (state.phase === 'joining') {
+      this.placementError = this.placementCounted = null; // a new search
+      if (this.challenges?.state().phase === 'ended') this.challenges.reset();
+    }
     if (!this.rankedSearch()) this.placementAsk?.abort(); // what it asked about is over
     this.render();
   }
@@ -619,6 +642,8 @@ export class LobbyScreen implements AppScreen {
 
   private back(): void {
     if (isSearching(this.mm.state()) || this.joinInFlight) this.leaveQueue();
+    // The start page is offline: a friend who accepted would find nobody.
+    if (this.challenges?.state().phase === 'waiting') void this.challenges.takeBack().catch(() => {});
     this.ctx.navigate({ name: 'start' }, { replace: true });
   }
 
@@ -683,17 +708,23 @@ export class LobbyScreen implements AppScreen {
     this.busy = view !== 'idle' && view !== 'error';
     this.playButton.disabled = this.busy;
     this.updateBar?.check();
-    this.playButton.textContent = view === 'joining' && !ranked ? 'Joining…' : view === 'searching' && !ranked ? 'Searching…' : 'Play Online';
+    this.playButton.textContent = view === 'joining' && !ranked ? 'Joining…' : view === 'searching' && !ranked ? 'Searching…'
+      : view === 'challenge' ? 'Waiting…' : view === 'starting' ? 'Starting…' : 'Play Online';
     this.willowButton.disabled = view === 'joining' || view === 'paired' || this.cancelling;
     this.banner.update();
+    this.drawChallengeKeys();
   }
 
   /** What the line over the columns says: nothing while idle. */
   private buildSearch(): [PlayView, HTMLElement | null] {
     const state = this.state;
-    if ((state.phase === 'idle' || state.phase === 'error') && this.joinInFlight) return ['joining', this.joiningLine()];
-    if ((state.phase === 'idle' || state.phase === 'error') && this.activeMid !== null) {
-      return ['active', this.activeLine(this.activeMid)];
+    if (state.phase === 'idle' || state.phase === 'error') {
+      if (this.joinInFlight) return ['joining', this.joiningLine()];
+      const challenge = this.challenges?.state() ?? { phase: 'idle' };
+      // Before the running match: once both have accepted there is one, and it opens by itself (ui/ChallengePopup.ts).
+      if (this.activeMid !== null && !isUnderWay(challenge)) return ['active', this.activeLine(this.activeMid)];
+      const line = this.challengeLine(challenge);
+      if (line) return line;
     }
     switch (state.phase) {
       case 'idle':
@@ -725,6 +756,35 @@ export class LobbyScreen implements AppScreen {
         attrs: { id: 'btn-lobby-return', type: 'button' },
         on: { click: () => this.ctx.navigate({ name: 'match', mid }) },
       }, 'Return to match'));
+  }
+
+  /** The player's own challenge, told as a search is; null while there is none. */
+  private challengeLine(state: ChallengeState): [PlayView, HTMLElement | null] | null {
+    const name = (friend: Parameters<typeof nameOfFriend>[0]) => el('bdi', { class: 'lobby-opponent-name' }, nameOfFriend(friend));
+    const status = (...words: Array<HTMLElement | string>) => el('span', { attrs: { id: 'lobby-challenge' } }, words);
+    switch (state.phase) {
+      case 'idle':
+        return null;
+      case 'sending':
+      case 'waiting': // as tall as each other: the page under the line stays where it is
+        return ['challenge', this.line(
+          state.phase === 'sending' ? [this.sword(), status('Asking ', name(state.to), '…')]
+            : [this.sword(), status('Waiting for ', name(state.to)), countdown(state.until, this.ctx.serverNow, 'lobby-search-elapsed')],
+          el('p', null, "The match begins when they accept. Until then you can't search for another one."),
+          takeBackButton(this.challenges!, 'btn-lobby-challenge-back', 'btn-danger'))];
+      case 'accepting':
+        return ['starting', null]; // the two marks over the page say it (ui/ChallengePopup.ts)
+      case 'starting':
+        return ['starting', this.line(status('You and ', name(state.with), ' have accepted'), el('p', null, 'Starting the match…'))];
+      case 'ended': {
+        const { with: friend, why, mine } = state;
+        if (mine && why === 'takenBack') return null; // they know
+        const again = mine && (why === 'expired' || why === 'failed');
+        return ['idle', this.line(status(endedText(state)), null,
+          ...(again ? [el('button', { attrs: { id: 'btn-lobby-challenge-again', type: 'button' }, on: { click: () => void this.challenges?.challenge(friend).catch(() => showNotice(DIDNT_WORK)) } }, 'Challenge again')] : []),
+          el('button', { attrs: { id: 'btn-lobby-challenge-ok', type: 'button' }, on: { click: () => this.challenges?.reset() } }, 'OK'))];
+      }
+    }
   }
 
   private joiningLine(): HTMLElement {
@@ -935,7 +995,10 @@ export class LobbyScreen implements AppScreen {
     const others = users.filter((user) => user.uid !== this.ctx.uid);
     const shown = (me ? [me, ...others] : others).slice(0, LOBBY_LIST_LIMIT);
     this.dropFriendButtons(new Set(shown.map((user) => user.uid)));
-    this.listEl.replaceChildren(...shown.map((user) => this.playerRow(user, user === me)), ...(this.listShown && others.length === 0 ? [this.noOthers(me !== undefined)] : []));
+    for (const uid of this.challengeKeys.keys()) if (!shown.some((user) => user.uid === uid)) this.challengeKeys.delete(uid);
+    this.listEl.querySelector('.lobby-empty')?.remove();
+    syncList(this.listEl, shown, ({ uid }) => uid, (user) => el('div', { class: ['lobby-player-row', user === me && 'is-me'], attrs: { 'data-uid': user.uid } }), (row, user) => this.fillRow(row, user, user === me));
+    if (this.listShown && others.length === 0) this.listEl.append(this.noOthers(me !== undefined));
     this.cappedEl.hidden = users.length <= LOBBY_LIST_LIMIT;
   }
 
@@ -946,9 +1009,13 @@ export class LobbyScreen implements AppScreen {
     return el('div', { class: 'lobby-empty', attrs: { id: 'lobby-players-empty' } }, meListed ? 'No one else is online right now.' : 'No players online.');
   }
 
-  private playerRow(user: OnlineUser, isMe: boolean): HTMLElement {
+  /** Draws a player's row anew, but for its keys: one that is taken out loses the press that is on it, and the keyboard. */
+  private fillRow(row: HTMLElement, user: OnlineUser, isMe: boolean): void {
     const status = user.st;
-    return el('div', { class: ['lobby-player-row', isMe && 'is-me'], attrs: { 'data-uid': user.uid } },
+    const keys = isMe || !isUsername(user.name) ? [] : [this.challengeKey(user), this.friendButton(user)].filter((key) => key !== null);
+    for (const part of [...row.children]) if (!keys.some((key) => key === part)) part.remove();
+    if (row.childElementCount < keys.length) row.append(...keys);
+    row.prepend(
       picture(pictureOf(user.uid, user.picture), ROW_PICTURE_SIZE),
       el('div', { class: 'lobby-player-info' },
         el('div', { class: 'lobby-player-name' },
@@ -957,8 +1024,28 @@ export class LobbyScreen implements AppScreen {
         el('div', { class: 'lobby-player-status' },
           el('span', { class: `activity-dot is-${activityOf(status)}`, attrs: { 'aria-hidden': 'true' } }), status ? STATUS_TEXT[status] : 'online'),
       ),
-      isMe || !isUsername(user.name) ? null : this.friendButton(user),
     );
+  }
+
+  /** The row's key to challenge a friend, kept while the player is in the list. */
+  private challengeKey(user: OnlineUser): HTMLElement | null {
+    if (!this.challenges) return null;
+    let key = this.challengeKeys.get(user.uid);
+    if (!key) {
+      const made = challengeKey({ ...this.ctx, challenges: this.challenges, mm: this.mm }, { uid: user.uid, name: user.name });
+      if (!made) return null;
+      this.offFriends ??= friendsOf(this.ctx).subscribe(() => this.drawChallengeKeys());
+      key = { el: made, activity: 'offline' };
+      this.challengeKeys.set(user.uid, key);
+    }
+    key.activity = activityOf(user.st);
+    showChallengeKey(key.el, key.activity);
+    return key.el;
+  }
+
+  /** The friends, the search or the player's own challenge have changed. */
+  private drawChallengeKeys(): void {
+    for (const { el: key, activity } of this.challengeKeys.values()) showChallengeKey(key, activity);
   }
 
   /** The row's "Add friend" (friends' change 4), kept while the player is in the list. */

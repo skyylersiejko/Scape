@@ -46,8 +46,10 @@ describe.each(SEATS)('a quiet window of %s', (_, me) => {
       expect(stops({ ...here, ...spec })).toEqual(['ability']);
     });
 
-    it('stops for a choice that is still owed', () => {
-      expect(stops({ ...here, me: { needsNewAncient: true } })).toEqual(['decision']);
+    it("stops for a ritual's target that is still to choose; a new Ancient that is owed is no window at all", () => {
+      expect(stops({ ...here, ritualOf: 'me', opp: { field: [...LANDS, 'pondus'] } })).toEqual(['decision']);
+      const owed = position(changed(BOTH, { ...here, me: { needsNewAncient: true } }), me);
+      expect([isQuiet(owed, me), stopReasons(owed, me, ONLINE)]).toEqual([false, ['decision']]);
     });
 
     // In my own turn my play phase comes before anything of theirs, but for its last step.

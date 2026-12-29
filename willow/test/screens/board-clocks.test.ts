@@ -141,6 +141,17 @@ describe('on the three boards', () => {
     for (const sel of ['#rope', '#priority-timer', '.game-clock[data-clock="mine"]', '.game-clock[data-clock="theirs"]']) expect(el.querySelectorAll(sel), sel).toHaveLength(1);
   });
 
+  it('the window for a new Ancient says it too, since it covers the countdown on a phone', async () => {
+    windowSize(PHONE);
+    const gs = begun(ANN, BO, ANN);
+    const owes = { ...gs, p1State: { ...gs.p1State, needsNewAncient: true } };
+    const el = open(new FakeOnlineController(timed(owes, T, { [ANN]: { turn: 15, game: 583 }, [BO]: PLENTY }), ANN));
+    const line = () => el.querySelector<HTMLElement>('#ancient-choice-overlay .dialog-time')!;
+    expect([line().hidden, seen(line()), line().classList.contains('is-urgent')]).toEqual([false, '[timer]15 s left', false]);
+    await vi.advanceTimersByTimeAsync(12_000);
+    expect([seen(line()), line().classList.contains('is-urgent')]).toEqual(['[timer]5 s left', true]);
+  });
+
   it.each([['wide', DESKTOP], ['small', TABLET], ['phone', PHONE]] as const)('against Willow the %s one has the countdown alone', (_, size) => {
     windowSize(size);
     const el = open(new LocalController(begun(HUMAN, WILLOW, HUMAN), HUMAN, { now: () => Date.now() }));

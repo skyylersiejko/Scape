@@ -3,14 +3,14 @@
 // (stakesOf()) and with the cap at the rating floor (termsOf()). It goes once the match has a
 // result: the result's own line (ResultStatus) says what changed. A casual match shows nothing.
 //
-// A desktop (a mouse) shows the line beside the chat button all match long. On a touch screen the
-// line would lie on the board the whole match (e2e bug E2E-1), and in a window as small as a phone on
-// auto-pass's switch: there it shows while the Ancients are picked and for the first seconds of play,
-// then folds into a chip ("±16", "+13" over "−19", "±0" for a placement game). A tablet's board keeps
-// a strip free for it and the chat button at the left (style.css: 64 px), a phone's has a place for
-// each (phone.css). While the Ancients are picked, a phone has them and their words where the line would
-// be: there the chip shows from the start (picker.css). A tap on the chip shows the line again for a few
-// seconds. The chip keeps its place while the line shows over it, so the chat button never moves.
+// A desktop (a mouse) shows the line all match long. On a touch screen the line would lie on the
+// board the whole match (e2e bug E2E-1), and in a window as small as a phone on auto-pass's switch:
+// there it shows while the Ancients are picked and for the first seconds of play, then folds into a
+// chip ("±16", "+13" over "−19", "±0" for a placement game). A tablet's board keeps a strip free for
+// it at the left (style.css: 64 px), a phone's has a place for it (phone.css). While the Ancients are
+// picked, a phone has them and their words where the line would be: there the chip shows from the
+// start (picker.css). A tap on the chip shows the line again for a few seconds. The chip keeps its
+// place while the line shows over it.
 import type { Uid } from '../../game/actions/types';
 import type { OnlineMatchSession } from '../../match/online/session';
 import { configOf, type ConfigWatch } from '../../net/config';

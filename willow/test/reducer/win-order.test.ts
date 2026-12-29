@@ -29,7 +29,7 @@ import { prepareMove, stateDigest, toActOf } from '../../src/match/online/moves'
 import { replay } from '../../src/match/online/replay';
 import type { MoveWrite, ResultClaim } from '../../src/net/contract';
 import { headOfLog, seatOf } from '../lib/log';
-import { resolveAll, resolveTop } from '../lib/stack';
+import { chooseNew, resolveAll, resolveTop } from '../lib/stack';
 import { P1, P2, T0, card, cid, deepFreeze, local, online, other, patchPlayer, turnState } from './fixtures';
 
 const MODES = [['online', online], ['local', local]] as const;
@@ -360,7 +360,7 @@ describe.each(MODES)('C3, %s: a tenth landscape that lands between two cards whi
     ['Last Breath', () => ({ t: 'lastBreath' })],
   ];
 
-  /** The opponent's last WP went into an Ignite at `me`; `me`'s Grow over it, for its last 3, has landed the tenth landscape. */
+  /** The opponent's last WP went into an Ignite at `me`; `me`'s Grow over it, for its last 3, has landed the tenth landscape, and `me` has chosen the new Ancient. */
   function landed(me: string, turn: string): GameState {
     const opp = other(me);
     let s = patchPlayer(midStackStart(me, turn), me, { willPower: 3 });
@@ -374,7 +374,8 @@ describe.each(MODES)('C3, %s: a tenth landscape that lands between two cards whi
     for (const [by, action] of moves) s = step(s, by, action, ctx()).state;
     s = resolveTop(s, ctx()).state;
     expect([landsOf(s, me), getPlayerState(s, me).willPower, getPlayerState(s, opp).willPower]).toEqual([10, 0, 0]);
-    return s;
+    expect([outcome(s, me), getPending(s)]).toEqual([{ winner: 'none', why: undefined }, { kind: 'newAncient', actors: [me] }]);
+    return chooseNew(s, ctx()).state;
   }
 
   /** From there the opponent goes back to 1 WP, once it holds priority. */
@@ -493,7 +494,8 @@ describe.each(MODES)("the end of a turn, %s: its wins wait for the other player'
     const saved = (me: string): GameState => {
       const s = answered(landlessOpponent(me), me, { t: 'playCard', cardId: id(other(me), 50) });
       expect([s.phase, s.priorityPlayer, landsOf(s, other(me))]).toEqual(['end', me, 1]);
-      const next = passed(step(s, me, PASS, ctx()).state, me);
+      expect(getPending(s)).toEqual({ kind: 'newAncient', actors: [other(me)] });
+      const next = passed(step(chooseNew(s, ctx()).state, me, PASS, ctx()).state, me);
       expect(next.currentTurn).toBe(other(me));
       return next;
     };

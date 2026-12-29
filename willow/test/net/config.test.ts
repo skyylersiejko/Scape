@@ -81,8 +81,8 @@ describe('readConfig', () => {
 
   it('a switch is on only when it is exactly true, and an unknown chatRead lets nobody read', () => {
     for (const value of [undefined, null, false, 'true', 1, {}]) {
-      const { flags } = readConfig(rawConfig((c) => { c.flags = { ranked: value, chat: value, dm: value, chatRead: value }; }));
-      expect(flags, String(value)).toEqual({ ranked: false, chat: false, dm: false, chatRead: 'none' });
+      const { flags } = readConfig(rawConfig((c) => { c.flags = { ranked: value, chat: value, dm: value, chatRead: value, challenge: value }; }));
+      expect(flags, String(value)).toEqual({ ranked: false, chat: false, dm: false, chatRead: 'none', challenge: false });
     }
     for (const mode of ['all', 'accounts', 'none'] as const) {
       expect(readConfig(rawConfig((c) => { c.flags.chatRead = mode; })).flags.chatRead).toBe(mode);

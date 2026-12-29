@@ -117,7 +117,7 @@ describe('CONTRACT.md stays in step with contract.ts, clock.ts and tools/config'
 
   it('added time table: what each move and step adds to the turn clocks, and all of it', () => {
     const seconds = (cell: string) => [...cell.matchAll(/\+(\d+)( `\*`)?/g)].map(([, n, capped]) => (capped ? `${n}*` : Number(n)));
-    const { act, attack, attacker, blocks, damage, theirAct, theirCombat, theirDamage, block, blocker, second, blow } = ADDED;
+    const { act, attack, attacker, blocks, damage, theirAct, theirCombat, theirDamage, block, blocker, second, blow, ancient } = ADDED;
     const table = [
       [[act], []],
       [[], [`${theirAct}*`]],
@@ -128,9 +128,10 @@ describe('CONTRACT.md stays in step with contract.ts, clock.ts and tools/config'
       [[damage], [`${theirDamage}*`]],
       [[], [second]],
       [[blow], [blow]],
+      [[ancient], [ancient]],
     ];
     expect(tableRows('contract-added-time').map(([, turn, other]) => [seconds(turn), seconds(other)])).toEqual(table);
-    expect(Object.keys(ADDED).sort()).toEqual(['act', 'attack', 'attacker', 'block', 'blocker', 'blocks', 'blow', 'damage', 'second', 'theirAct', 'theirCombat', 'theirDamage']);
+    expect(Object.keys(ADDED).sort()).toEqual(['act', 'ancient', 'attack', 'attacker', 'block', 'blocker', 'blocks', 'blow', 'damage', 'second', 'theirAct', 'theirCombat', 'theirDamage']);
   });
 
   it('mentions every exported function but the path builders and format checks', () => {

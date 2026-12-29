@@ -20,6 +20,8 @@ export const PREMIUM_TEXT = {
   reading: 'One moment…',
   /** Beside the emotes, where a player without premium would type. */
   lock: 'Premium members can write to their opponent. Everyone can send these emotes.',
+  /** The same where there is room for a line only. */
+  lockShort: 'Your own words:',
   button: 'Premium',
 } as const;
 

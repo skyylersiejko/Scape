@@ -619,8 +619,8 @@ describe('the card action sheet', () => {
     const { s, hand: [, pondus] } = holding('merfolk', 'pondus', 'spike');
     const { el } = openLocal(s);
     hold(el, q(el, `#hand-cards .card[data-id="${pondus.id}"]`));
-    // Nothing else to do with a being of the hand here: what it says is open at once.
-    expect(items(el)).toEqual(['[discard] Discard 3, draw 1']);
+    // Nothing else to do with a being of the hand here but play it: what it says is open at once.
+    expect(items(el)).toEqual(['[play] Play it', '[discard] Discard 3, draw 1']);
     expect(q(el, '.card-sheet-desc')).not.toBeNull();
     choose(el, 'discard-three');
     expect(q(el, '#card-sheet')).toBeNull();

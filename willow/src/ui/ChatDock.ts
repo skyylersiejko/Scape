@@ -6,6 +6,9 @@
 // closes. At the list's foot, "All friends" leads to #/friends, where requests are sent by username
 // and blocks are undone: a wide lobby has no friends panel of its own.
 //
+// Beside that bar stands "Challenge" (N35): it opens the friends who are online, each with a key that challenges them to a
+// match (ChallengePanel.ts), in the list's place: one of the two is open at a time. The list's friends have the same key.
+//
 // It hides against Willow, on the start page, and on a phone, whose lobby has the threads in People.
 // In a match it is the Chats tab instead (matchTab()): its handle under the board's Rules tab, with the
 // unread count and the bell, and the same list and windows in a panel over the left of the board, one
@@ -20,19 +23,24 @@ import '../styles/chats.css';
 import type { Uid } from '../game/actions/types';
 import type { Route, ShellContext } from '../main';
 import { watchMissing, type Missing } from '../net/account';
+import type { Challenges } from '../net/challenge';
 import { isUsername } from '../net/contract';
 import { findPlayer, holdDmHeads, type DmHeads } from '../net/dm';
 import { FriendStatuses, activityOf, friendsOf, statusText, type FriendStatus, type PageFriends } from '../net/friends';
 import { ENDS_SEARCH, isSearching } from '../net/matchmaking';
 import { LOBBY_ONLINE_LIMIT, subscribeOnline, type OnlineSnapshot } from '../net/presence';
 import type { Rings } from '../net/social-contract';
+import { challengeKey, ownObstacle, showChallengeKey, watchOwnSide } from './ChallengeKey';
+import { challengePanel } from './ChallengePanel';
+import { countdown } from './countdown';
 import { mountDmThread, type MountedThread } from './DmThread';
 import { byFinger, el, setText } from './dom';
 import { iconEl } from './icons';
-import { fillFriendRow, friendRow, requestRow, syncList, unreadText } from './FriendsPanel';
+import { fillFriendRow, friendRow, keysOf, requestRow, unreadText } from './FriendsPanel';
 import { gateLine } from './gate';
 import type { SideTab } from './RulesTab';
 import { displayText } from './sanitize';
+import { syncList } from './syncList';
 
 /** So many windows are open at once; more wait beside the bar. Fewer in a smaller window (DOCK_ROOM). */
 export const DOCK_WINDOWS = 3;
@@ -48,6 +56,7 @@ const UNKNOWN: FriendStatus = { activity: null, since: null };
 
 export const DOCK_TEXT = {
   bar: 'Chats',
+  challenge: 'Challenge',
   find: 'Find a player…',
   requests: 'Friend requests',
   friends: 'Friends',
@@ -126,10 +135,12 @@ export function mountChatDock(ctx: ShellContext, deps: ChatDockDeps): ChatDock {
   const follow = deps.subscribeOnline ?? subscribeOnline;
   let live: Live | null = null;
   let listOpen = false;
+  /** The friends to challenge are open, in the list's place. */
+  let challengeOpen = false;
   let windows: DockWindow[] = [];
   /** Windows beyond DOCK_WINDOWS, newest first: buttons beside the bar. */
   let waiting: Who[] = [];
-  /** While the list is open: who is online, and what the friends do. */
+  /** While one of the two is open: who is online, and what the friends do. */
   let snapshot: OnlineSnapshot | null = null;
   let offOnline: (() => void) | null = null;
   let statuses: FriendStatuses | null = null;
@@ -181,7 +192,16 @@ export function mountChatDock(ctx: ShellContext, deps: ChatDockDeps): ChatDock {
     findForm, gate.el, requests.el, friendRows.el, chatRows.el, onlineRows.el, empty, foot);
   const more = el('div', { class: 'dock-more', attrs: { id: 'chat-dock-more' } });
   const windowsEl = el('div', { class: 'dock-windows', attrs: { id: 'chat-dock-windows' } });
-  const side = el('div', { class: 'dock-side' }, list, bar);
+  const { challenges } = ctx;
+  const friendsToChallenge = challenges ? challengePanel(ctx, challenges, () => setChallenge(false, false)) : null;
+  const challengeBar = friendsToChallenge && el('button', {
+    class: 'dock-bar dock-challenge',
+    attrs: { id: 'btn-chat-dock-challenge', type: 'button', 'aria-expanded': 'false', 'aria-controls': 'challenge-panel' },
+    on: { click: (event) => setChallenge(!challengeOpen, event.detail === 0) },
+  }, el('span', { class: 'dock-bar-text' }));
+  /** The challenge that the key's words were written for: its own word, or while the player's challenge is out, the time that is left. */
+  let challengeSays: number | 'word' | null = null;
+  const side = el('div', { class: 'dock-side' }, list, friendsToChallenge?.el, el('div', { class: 'dock-bars' }, challengeBar, bar));
   const element = el('div', { class: 'chat-dock', attrs: { id: 'chat-dock', hidden: true } }, more, windowsEl, side);
 
   // ── On screen, or not ──
@@ -190,6 +210,7 @@ export function mountChatDock(ctx: ShellContext, deps: ChatDockDeps): ChatDock {
     if (destroyed) return;
     const atFoot = DOCK_ROUTES.has(deps.currentRoute().name) && !phone?.matches;
     element.hidden = !atFoot;
+    if (!atFoot && challengeOpen) setChallenge(false, false); // a match has begun: nobody is challenged there
     // A match keeps it reading from the lobby on, so that its tab takes over the windows that are open.
     const wanted = atFoot || tab !== null || deps.currentRoute().name === 'match';
     if (wanted && !live) start();
@@ -212,11 +233,13 @@ export function mountChatDock(ctx: ShellContext, deps: ChatDockDeps): ChatDock {
       ctx.mm.subscribe(() => {
         if (listOpen) render();
       }),
+      watchOwnSide(ctx, render),
     );
     render();
   }
 
   function stop(): void {
+    challengeOpen = false;
     setList(false);
     for (const win of [...windows]) close(win.uid);
     waiting = [];
@@ -230,8 +253,27 @@ export function mountChatDock(ctx: ShellContext, deps: ChatDockDeps): ChatDock {
   function setList(open: boolean, focus = true): void {
     if (open && !live) return;
     listOpen = open;
-    list.hidden = !open;
-    bar.setAttribute('aria-expanded', String(open));
+    if (open) challengeOpen = false;
+    showOpen();
+    if (open && focus) findInput.focus();
+  }
+
+  /** Opens or closes the friends to challenge. From the keyboard they take it. */
+  function setChallenge(open: boolean, focus: boolean): void {
+    if (open && !live) return;
+    challengeOpen = open;
+    if (open) listOpen = false;
+    showOpen();
+    if (open && focus) friendsToChallenge?.el.focus();
+  }
+
+  /** Shows what is open, and reads who is online for as long as something is. */
+  function showOpen(): void {
+    const open = listOpen || challengeOpen;
+    list.hidden = !listOpen;
+    bar.setAttribute('aria-expanded', String(listOpen));
+    if (friendsToChallenge) friendsToChallenge.el.hidden = !challengeOpen;
+    challengeBar?.setAttribute('aria-expanded', String(challengeOpen));
     if (open && live && !offOnline) {
       statuses = new FriendStatuses(ctx, live.friends, 'list');
       statuses.subscribe(render);
@@ -248,7 +290,6 @@ export function mountChatDock(ctx: ShellContext, deps: ChatDockDeps): ChatDock {
       statuses = null;
     }
     render();
-    if (open && focus) findInput.focus();
   }
 
   async function find(): Promise<void> {
@@ -270,6 +311,21 @@ export function mountChatDock(ctx: ShellContext, deps: ChatDockDeps): ChatDock {
     return status && status.activity !== null ? status : lastSeen.get(uid) ?? UNKNOWN;
   }
 
+  /** The key beside the bar: dimmed while the player can't challenge anybody, gold with the time that is left while they wait for an answer. */
+  function renderChallengeBar(key: HTMLElement, all: Challenges): void {
+    key.hidden = !all.isOpen();
+    if (key.hidden && challengeOpen) setChallenge(false, false);
+    const state = all.state();
+    const out = state.phase === 'sending' || state.phase === 'waiting';
+    key.classList.toggle('is-idle', !out && ownObstacle(ctx) !== null);
+    key.classList.toggle('is-out', out);
+    const says = state.phase === 'waiting' ? state.until : 'word';
+    if (says === challengeSays) return;
+    challengeSays = says;
+    key.firstElementChild!.replaceChildren(iconEl('attack'), ' ',
+      ...(says === 'word' ? [DOCK_TEXT.challenge] : ['Waiting ', countdown(says, ctx.serverNow, 'dock-challenge-clock')]));
+  }
+
   function render(): void {
     if (destroyed) return;
     const heads = live?.heads;
@@ -278,23 +334,30 @@ export function mountChatDock(ctx: ShellContext, deps: ChatDockDeps): ChatDock {
     bar.title = total > 0 ? DOCK_TEXT.unread(total) : '';
     tab?.show(total, heads?.newestUnreadAt() ?? 0);
     renderWindows();
-    if (!listOpen || !live || !heads) return;
+    if (challengeBar && challenges) renderChallengeBar(challengeBar, challenges);
+    if ((!listOpen && !challengeOpen) || !live || !heads) return;
 
     const { friends } = live;
     const view = friends.view;
     const now = ctx.serverNow();
-    gate.show(missing);
     const read = view.reading === 'open';
+    const mates = read ? [...view.friends].sort((x, y) => rank(statusOf(x.uid)) - rank(statusOf(y.uid))) : [];
+    if (challengeOpen) {
+      friendsToChallenge!.show({ friends: mates, statusOf, missing, read, elsewhere: deps.currentRoute().name !== 'friends' });
+      return;
+    }
+    gate.show(missing);
     const incoming = read ? view.incoming : [];
     requests.el.hidden = incoming.length === 0;
     syncList(requests.list, incoming, ({ uid }) => uid, (request) => requestRow('chat-dock', friends, request), (row, request) => {
       setText(row.querySelector<HTMLElement>('.friends-name')!, displayText(request.name));
     });
 
-    const mates = read ? [...view.friends].sort((x, y) => rank(statusOf(x.uid)) - rank(statusOf(y.uid))) : [];
     friendRows.el.hidden = mates.length === 0;
-    syncList(friendRows.list, mates, ({ uid }) => uid, (friend) => friendRow(friend, () => open(friend)), (row, friend) => {
-      fillFriendRow(row, friend, statusOf(friend.uid), heads.unread(friend.uid), now);
+    syncList(friendRows.list, mates, ({ uid }) => uid, (friend) => friendRow(friend, () => open(friend), keysOf(challengeKey(ctx, friend, 'swords'))), (row, friend) => {
+      const status = statusOf(friend.uid);
+      fillFriendRow(row, friend, status, heads.unread(friend.uid), now);
+      showChallengeKey(row, tab ? null : status.activity); // in a match nobody is challenged
     });
 
     const chats = heads.chats().map(({ uid, n }) => ({ uid, name: n }));
@@ -552,6 +615,9 @@ export function mountChatDock(ctx: ShellContext, deps: ChatDockDeps): ChatDock {
     if (event.key === 'Escape' && listOpen && list.contains(document.activeElement)) {
       setList(false);
       bar.focus();
+    } else if (event.key === 'Escape' && challengeOpen && side.contains(document.activeElement)) {
+      setChallenge(false, false);
+      challengeBar?.focus();
     }
   };
   element.addEventListener('keydown', onKey);

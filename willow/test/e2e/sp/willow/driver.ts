@@ -289,6 +289,7 @@ export async function runWillowGame(opts: WillowRunOptions): Promise<WillowRunRe
       const action = decide(g, mem, DEFAULT_POLICY_OPTIONS).find((a) => !tried.has(a.key));
       if (action) {
         tried.add(action.key);
+        if (action.selector.includes('.btn-ancient-choice')) await tick(600); // that window takes no press in its first half second
         await perform(p, action);
         action.remember?.(mem);
         current?.actions.push(action.label);

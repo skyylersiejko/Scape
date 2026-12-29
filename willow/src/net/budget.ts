@@ -11,7 +11,8 @@
 // can do about it: another tab is online, this page is too old (version.ts), the connection was
 // given back, or there is none. Over a running match the match screen says it itself
 // (ui/match/ConnectionBanner.ts). The start screen and a game against Willow need no connection
-// and are never covered.
+// and are never covered. A game that was begun in the lobby keeps one all the same, so that friends
+// can challenge the player there (holdBeside(), N35), and gives it back after the same times.
 
 import type { Navigate } from '../main';
 import '../styles/match-status.css';
@@ -78,6 +79,12 @@ export interface SignedIn {
 export interface OnlinePage {
   /** An online route has opened. Call the returned function when it closes. */
   hold(): () => void;
+  /**
+   * Stays online beside a screen that needs no connection: a game against Willow. It gives the
+   * connection back after the same times as an online route and takes it again with the next press,
+   * but nothing covers that screen, and nothing loads the page again under it.
+   */
+  holdBeside(): () => void;
   /** Resolves when the page may use its connection: no other tab has it, or the player has chosen this one. */
   admitted(): Promise<void>;
   /**
@@ -104,6 +111,8 @@ export function createOnlinePage(options: OnlinePageOptions): OnlinePage {
   let guard: TabGuard | null = null;
   /** Online routes that are open. While the router changes between two of them there are both. */
   let routes = 0;
+  /** Those of them that need no connection (holdBeside()). */
+  let beside = 0;
   /** This page's own hold on the connection (firebase.ts). Searches and matches have theirs. */
   let release: (() => void) | null = null;
   let waiting: Array<() => void> = [];
@@ -147,7 +156,7 @@ export function createOnlinePage(options: OnlinePageOptions): OnlinePage {
   /** Takes the connection for the open route, once no other tab has it. */
   async function take(): Promise<void> {
     if (session && playerChanged(session.client)) {
-      endPlayer(session.client); // somebody else has signed in: everything here is the player before's
+      if (routes > beside) endPlayer(session.client); // somebody else has signed in: everything here is the player before's
       return;
     }
     askedAt = Date.now();
@@ -239,7 +248,7 @@ export function createOnlinePage(options: OnlinePageOptions): OnlinePage {
   }
 
   function draw(now: number): void {
-    const kind = routes === 0 ? null : kindAt(now);
+    const kind = routes > beside ? kindAt(now) : null;
     if (kind === 'outdated' && cover.kind !== kind) {
       void session?.cancelSearch(); // it must not open a match under this
       appUpdates()?.look();
@@ -304,35 +313,44 @@ export function createOnlinePage(options: OnlinePageOptions): OnlinePage {
     return made;
   }
 
-  return {
-    hold() {
-      guard ??= firstGuard();
-      routes += 1;
-      if (guard.state === 'left') afresh(); // a page that another tab has taken over from starts afresh
-      if (routes === 1) {
-        lastPress = missingSince = Date.now();
-        hiddenSince = document.hidden ? Date.now() : null;
-        resting = false;
-        follow(true);
+  /** `needed`: the route can do nothing without the connection. */
+  function openRoute(needed: boolean): () => void {
+    guard ??= firstGuard();
+    if (routes === 0) follow(true);
+    if (routes === 0 || (needed && routes === beside)) {
+      lastPress = missingSince = Date.now();
+      hiddenSince = document.hidden ? Date.now() : null;
+      resting = false;
+    }
+    routes += 1;
+    if (!needed) beside += 1;
+    else if (guard.state === 'left') afresh(); // a page that another tab has taken over from starts afresh
+    void take();
+    look();
+    let open = true;
+    return () => {
+      if (!open) return;
+      open = false;
+      routes -= 1;
+      if (!needed) beside -= 1;
+      if (routes > 0) {
+        look(); // what covers the page may be another matter now
+        return;
       }
-      void take();
+      leftRouteAt = Date.now();
+      wokenAt = null;
+      follow(false);
+      if (guard!.state !== 'left') {
+        release?.();
+        release = null;
+      }
       look();
-      let open = true;
-      return () => {
-        if (!open) return;
-        open = false;
-        routes -= 1;
-        if (routes > 0) return;
-        leftRouteAt = Date.now();
-        wokenAt = null;
-        follow(false);
-        if (guard!.state !== 'left') {
-          release?.();
-          release = null;
-        }
-        look();
-      };
-    },
+    };
+  }
+
+  return {
+    hold: () => openRoute(true),
+    holdBeside: () => openRoute(false),
     admitted() {
       if (release && guard?.state === 'here') return Promise.resolve();
       return new Promise((resolve) => waiting.push(resolve));
@@ -349,7 +367,10 @@ export function createOnlinePage(options: OnlinePageOptions): OnlinePage {
       });
       configOf(client).subscribe((config) => {
         engine = config.engine;
-        if (isOutdated(engine)) appUpdates()?.look(); // during a match too: it is fetched meanwhile
+        if (isOutdated(engine)) {
+          appUpdates()?.look(); // during a match too: it is fetched meanwhile
+          if (routes <= beside) void session?.cancelSearch(); // at Willow, where nothing is covered: the lobby says it afterwards
+        }
         look();
       });
       // A takeover ends the search here at once (tabLock.ts lost()), and the tab that took over

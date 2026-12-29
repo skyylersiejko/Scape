@@ -18,6 +18,7 @@ import type { Uid } from '../game/actions/types';
 import type { OnlineContext } from '../main';
 import { LOADING, accountOf, watchMissing, type Missing, type PageAccount } from './account';
 import { isPermissionDenied } from './answers';
+import { ownChallenges } from './challenge';
 import { isPlayerName, isUid, isUsername, presencePath, profilePath, usernameKey, usernamePath, type PresenceStatus } from './contract';
 import { Listeners } from './listeners';
 import { isPresenceStatus, type OnlineSnapshot } from './presence';
@@ -553,7 +554,9 @@ export function createFriends(ctx: OnlineContext, options: FriendsOptions = {}):
 
   async function remove(friend: Uid): Promise<FriendsResult> {
     const name = said(nameOf(friend), true);
-    return written(await write(removeUpdate(me, friend)), 'remove the friend', `${name} is no longer your friend`);
+    const result = await write(removeUpdate(me, friend));
+    if (result === 'ok') ownChallenges(ctx.client)?.partWith(friend);
+    return written(result, 'remove the friend', `${name} is no longer your friend`);
   }
 
   async function block(player: { readonly uid: Uid; readonly name?: string | null }): Promise<FriendsResult> {
@@ -571,6 +574,7 @@ export function createFriends(ctx: OnlineContext, options: FriendsOptions = {}):
       build: ({ rates, day }, ts) => blockUpdate({ by: me, rates, day, uid }, ts),
     });
     if (!result.ok) return failure(result.why === 'cancelled' ? 'error' : result.why, result.text);
+    ownChallenges(ctx.client)?.partWith(uid);
     if (uid in memory.sent) {
       delete memory.sent[uid];
       saveMemory();

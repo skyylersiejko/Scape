@@ -30,7 +30,7 @@
   /* Each button at the foot where Pass Priority stands, and the log's line under them. */
   --pass-h: max(48px, 5vh);
   --log-h: 30px;
-  /* The stack's column at the right, which no row reaches. An online match has its chat and auto-pass over it. */
+  /* The stack's column at the right, which no row reaches. An online match has auto-pass over it. */
   --stack-w: clamp(176px, 15vw, 400px);
   --chip-h: 30px;
   /* A zone's box, drawn as the buttons are: their light and dark bevel inside, the hard black shadow outside. */
@@ -504,22 +504,14 @@
    their name is known (--name-w); a long name after the clock is cut. */
 #online-match > .wide .game-info-bar { grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); }
 
-/* The chat's button at the top of the stack's column, also over the result, where the chat moves into another slot. */
-#online-match:has(> .wide) :is(.match-chrome-side, .matchchat-place.is-result) { top: calc(var(--top) + 8px) !important; left: auto !important; right: var(--edge) !important; }
-#online-match:has(> .wide) .matchchat-toggle { font-size: 13px; }
-/* Open, it lies beside the result's box (380 px with its shadow), under the button. */
+/* The chat's button over the result: at the top of the stack's column, its panel beside the result's box (380 px with its
+   shadow), under the button. While the match is being played the chat is at the ritual zone (slate.css). */
+#online-match:has(> .wide) .matchchat-place.is-result { top: calc(var(--top) + 8px) !important; left: auto !important; right: var(--edge) !important; }
+#online-match:has(> .wide) .is-result .matchchat-toggle { font-size: 13px; }
 #online-match:has(> .wide) .is-result .matchchat-panel { left: auto; right: 0; top: calc(100% + 6px); width: min(340px, calc(50vw - 210px - var(--edge))); }
-/* During play it lies over the other player's side, left of the button, and keeps to it. */
-#online-match:has(> .wide) .match-chrome-side .matchchat-panel { top: 0; left: auto; right: calc(100% + 8px); flex-direction: row; width: min(560px, 56vw); max-height: calc(var(--half) - 8px) !important; }
-#online-match:has(> .wide) .match-chrome-side :is(.matchchat-talk, .matchchat-quick) { display: flex; flex: 1 1 0; flex-direction: column; gap: 8px; min-width: 0; }
-#online-match:has(> .wide) .match-chrome-side .matchchat-panel .chatlog { flex-basis: 60px; }
-#online-match:has(> .wide) .match-chrome-side .matchchat-emotes button { min-height: 30px; }
-@media (pointer: fine) {
-  #online-match:has(> .wide) .match-chrome-side .matchchat-panel input { font-size: 13px; }
-}
-/* What the other player says, for its few seconds where their name is: it begins with the name. */
-#online-match:has(> .wide) .matchchat-bubble { position: fixed; top: 3px; left: var(--edge); width: max-content; max-width: min(520px, var(--name-w)); max-height: calc(var(--top) - 6px); margin: 0; z-index: 1; line-height: 1.3; -webkit-line-clamp: 2; line-clamp: 2; }
-#online-match:has(> .wide) .matchchat-bubble:not(:empty) { padding: 2px 10px; }
+/* What the other player says then, for its few seconds where their name is: it begins with the name. */
+#online-match:has(> .wide) .is-result .matchchat-bubble { position: fixed; top: 3px; left: var(--edge); width: max-content; max-width: min(520px, var(--name-w)); max-height: calc(var(--top) - 6px); margin: 0; z-index: 1; line-height: 1.3; -webkit-line-clamp: 2; line-clamp: 2; }
+#online-match:has(> .wide) .is-result .matchchat-bubble:not(:empty) { padding: 2px 10px; }
 
 /* A ranked match's stakes: a second line under the name. On a touch screen too, so the chip that
    folds them away on a phone isn't needed. */
@@ -530,11 +522,11 @@
 /* Their game clock at the end of that line: the name needs the room of its own. */
 #online-match:has(> .wide):has(.match-stakes:not([hidden])) .wide .player-stats > .game-clock { position: absolute; top: calc((var(--top) - 41px) / 2 + 24px); right: 0; }
 
-/* Auto-pass under the chat's button. What it says, and its explanation, under it in the column, one at a time. */
-#online-match:has(> .wide) > .match-chrome-corner { top: calc(var(--top) + 8px + var(--chip-h) + 6px) !important; right: var(--edge) !important; }
+/* Auto-pass at the top of the stack's column. What it says, and its explanation, under it, one at a time. */
+#online-match:has(> .wide) > .match-chrome-corner { top: calc(var(--top) + 8px) !important; right: var(--edge) !important; }
 #online-match:has(> .wide) .auto-pass { margin-top: 0; }
 #online-match:has(> .wide) .auto-pass-chip { font-size: 12px; }
-#online-match:has(> .wide) .auto-pass-beside { position: fixed; top: calc(var(--top) + 8px + 2 * (var(--chip-h) + 6px)); right: var(--edge); width: var(--stack-w); max-width: var(--stack-w); white-space: normal; transform: none; }
+#online-match:has(> .wide) .auto-pass-beside { position: fixed; top: calc(var(--top) + 8px + var(--chip-h) + 6px); right: var(--edge); width: var(--stack-w); max-width: var(--stack-w); white-space: normal; transform: none; }
 #online-match:has(> .wide) .auto-pass-hint { padding: 6px 8px; }
 #online-match:has(> .wide) .auto-pass-hint button { height: 24px; padding: 0 12px; font-size: 12px; }
 #online-match:has(> .wide) .auto-pass-notice:not(:empty) { padding: 2px 8px; }

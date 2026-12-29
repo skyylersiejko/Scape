@@ -79,7 +79,7 @@ function blocks(state: GameState, uid: Uid): Moves[] {
 /** What she could do instead, where looking ahead is for: her plays, answers, attacks and blocks. The rest she does by her rules. */
 function options(state: GameState, uid: Uid): Moves[] {
   const me = getPlayerState(state, uid);
-  if (finalBlowStriker(state) !== null || me.needsNewAncient || state.pendingRitualTarget) return [];
+  if (finalBlowStriker(state) !== null || state.pendingRitualTarget) return [];
   const kind = getPending(state)?.kind;
   switch (kind) {
     case 'blocks': return blocks(state, uid);

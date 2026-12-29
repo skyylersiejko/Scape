@@ -189,7 +189,7 @@ export class OnlineMatchScreen implements AppScreen {
     }
     this.message = null;
     this.connecting = false;
-    this.chrome = new MatchChrome(this.chromeItems, { ...this.ctx, session, controller, resilience: () => this.resilience });
+    this.chrome = new MatchChrome(this.chromeItems, { ...this.ctx, session, controller, board: this.game, resilience: () => this.resilience });
     this.root.replaceChildren(this.game.getElement(), ...this.chrome.mount());
   }
 

@@ -115,6 +115,29 @@ const ROWS: Record<ResponseReason, Row[]> = {
       ],
     },
     {
+      when: 'my Grow on the stack brings a new Ancient, and the Nest of Swarm that I have is gone by then: its Insects have to come now',
+      spec: { ...MY_TURN, stack: [['me', 'grow']], me: { ancient: 'nest_of_swarm' } },
+      stop: ['ability'],
+      but: [
+        ['a Smoldering Volcano, which would do damage', { me: { ancient: 'smoldering_volcano' } }, ['ability']],
+        ['a Misty Isle with no damage about', { me: { ancient: 'misty_isle' } }, []],
+        ['no Ancient', { me: { ancient: undefined } }, []],
+        ["the Grow is the opponent's", { stack: [['opp', 'grow']] }, []],
+        ['their Cancel lies over it', { stack: [['me', 'grow'], ['opp', 'cancel']] }, []],
+        ['the Grow lies under another card', { stack: [['me', 'grow'], ['me', 'pondus']] }, ['ability']],
+        ['a Grow of each: an Ancient Stasis, and I keep the Nest', { stack: [['me', 'grow'], ['opp', 'grow']] }, []],
+      ],
+    },
+    {
+      when: "a Grow in the yard over the opponent's Grow: an Ancient Stasis, and they choose no new one",
+      spec: { stack: [['opp', 'grow']], me: { wp: 10, yard: ['grow'], field: times(3, 'landscape') } },
+      stop: ['ability'],
+      but: [
+        ['they still have one: they keep it, which is one as well', { opp: { ancient: 'misty_isle' } }, []],
+        ["the Grow under it is mine", { turn: 'me', stack: [['me', 'grow']] }, []],
+      ],
+    },
+    {
       when: 'a Cancel in the hand, for a new Ancient: a Misty Isle before damage',
       spec: { ...ATTACKED, at: 'pre-damage', me: { hand: ['cancel'] } },
       stop: ['ability'],
@@ -358,7 +381,7 @@ const ROWS: Record<ResponseReason, Row[]> = {
         ['one WP more', { me: { wp: 4 } }, []],
         ['it is used', { opp: { ancient: undefined } }, []],
         ['it is another Ancient', { opp: { ancient: 'misty_isle' } }, []],
-        ['another one, but a new one to choose', { opp: { ancient: 'misty_isle', needsNewAncient: true } }, ['danger']],
+        ['another one, and a Grow of theirs on the stack, which brings a new one', { opp: { ancient: 'misty_isle' }, stack: [['opp', 'grow']] }, ['danger']],
         ['none, but a card that could be a Cancel for a new one', { opp: { ancient: undefined, hand: ['insect'] } }, ['danger']],
         ['that card, and too little WP for a Cancel', { opp: { ancient: undefined, hand: ['insect'], wp: 3 } }, []],
         ['nothing to give up', { me: { field: [] } }, []],
@@ -410,7 +433,7 @@ const ROWS: Record<ResponseReason, Row[]> = {
       when: 'a new Ancient to choose, after Grow',
       spec: { ...QUIET, me: { needsNewAncient: true } },
       stop: ['decision'],
-      but: [["the opponent's to choose", { me: { needsNewAncient: false }, opp: { needsNewAncient: true } }, []]],
+      but: [["the opponent's to choose: the game waits for them", { me: { needsNewAncient: false }, opp: { needsNewAncient: true } }, ['decision']]],
     },
     {
       when: "a ritual's target to choose",

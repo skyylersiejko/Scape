@@ -3,19 +3,21 @@
 // sign-in, presence, the matchmaker and the match screen: one online session per page whose ONE
 // Matchmaker outlives the lobby screen (two for one uid would fight over mm/q/{uid}), the
 // match-found banner mounted once, presence 'lobby' set before the lobby screen, the match route's
-// OnlineMatchScreen built on the session, and the matchmaker disposed only when the page really
-// goes away. OnlineMatchScreen itself: test/screens/online-match.test.ts; resuming an active match
+// OnlineMatchScreen built on the session, a challenge that both accepted opened wherever the player
+// is, and the matchmaker and the challenges disposed only when the page really goes away. OnlineMatchScreen itself: test/screens/online-match.test.ts; resuming an active match
 // after sign-in and Return to match: shell-resume.test.ts.
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { FakeMatchmaker, FakePresence } from '../screens/lobby-fakes';
-import { MID, paired, searching } from '../screens/lobby-fakes';
+import type { FakeChallenges } from '../ui/challenge-fakes';
+import { MID, OTHER_MID, paired, searching } from '../screens/lobby-fakes';
 
 const fakes = vi.hoisted(() => ({
-  /** Presence status writes ('presence:<st>') and matchmaker calls, in order. */
+  /** Presence status writes ('presence:<st>') and the calls of the matchmaker and the challenges, in order. */
   log: [] as string[],
   created: 0,
   holds: 0,
   mm: null as FakeMatchmaker | null,
+  challenges: null as FakeChallenges | null,
   presence: null as FakePresence | null,
   /** What each OnlineMatchScreen was built with. */
   matchScreens: [] as Array<{ uid: string; mid: string }>,
@@ -31,7 +33,8 @@ vi.mock('../../src/net/firebase', async (importOriginal) => ({
   onlineAvailable: () => true,
   resolveOnlineConfig: () => ({ ok: true }),
   fetchSdk: async () => {},
-  getFirebase: async () => ({}),
+  // Only what the challenges' popup reads a friend's picture with.
+  getFirebase: async () => ({ db: {}, sdk: { database: { ref: () => ({}), get: async () => ({ val: () => null }) } } }),
   retainOnline: () => {
     fakes.holds += 1;
     let released = false;
@@ -124,6 +127,14 @@ vi.mock('../../src/net/matchmaking', async (importOriginal) => {
   };
 });
 
+vi.mock('../../src/net/challenge', async (importOriginal) => {
+  const { FakeChallenges } = await import('../ui/challenge-fakes');
+  return {
+    ...(await importOriginal<typeof import('../../src/net/challenge')>()),
+    createChallenges: () => (fakes.challenges = new FakeChallenges(Date.now, null, fakes.log)),
+  };
+});
+
 function $(selector: string): HTMLElement | null {
   return document.querySelector<HTMLElement>(selector);
 }
@@ -151,7 +162,7 @@ afterAll(() => {
 describe('the online session', () => {
   it('#/lobby opens one session: LobbyScreen on the matchmaker, the banner on the body', async () => {
     setHash('#/lobby');
-    await vi.waitFor(() => expect($('#lobby-screen')).not.toBeNull());
+    await vi.waitFor(() => expect($('#lobby-screen')).not.toBeNull(), { timeout: 4_000 }); // the online part loads first
     expect(fakes.created).toBe(1);
     expect(banners()).toBe(1);
     expect(fakes.presence?.getStatus()).toBe('lobby');
@@ -164,7 +175,7 @@ describe('the online session', () => {
     $('#btn-lobby-willow-wait')!.click();
     expect(location.hash).toBe('#/willow');
     expect($('#lobby-screen')).toBeNull();
-    await fakes.presence!.setStatus('willow'); // what mm does on setWillow(true)
+    await fakes.presence!.setStatus('queue'); // what mm does for as long as it searches
     expect(fakes.log).not.toContain('dispose');
 
     fakes.log.length = 0;
@@ -197,12 +208,30 @@ describe('the online session', () => {
     expect(fakes.created).toBe(1);
   });
 
-  it('disposes the matchmaker and removes the banner only when the page goes away', () => {
+  it('a challenge that both have accepted opens the match from another page, and only then', async () => {
+    setHash('#/willow');
+    const challenges = fakes.challenges!;
+    const friend = { uid: 'friend1', name: 'Fern' };
+    challenges.set({ phase: 'waiting', to: friend, until: Date.now() + 60_000 });
+    challenges.set({ phase: 'ended', with: friend, why: 'declined', mine: true });
+    expect(location.hash).toBe('#/willow');
+    fakes.log.length = 0;
+    challenges.set({ phase: 'starting', with: friend, mid: OTHER_MID });
+    expect(location.hash).toBe('#/willow'); // first the two marks (ui/ChallengePopup.ts)
+    expect(document.querySelectorAll('#challenge-both .is-in')).toHaveLength(2);
+    await vi.waitFor(() => expect(location.hash).toBe(`#/match/${OTHER_MID}`), { timeout: 3_000 });
+    expect(fakes.log).toEqual(['challenges:reset']);
+    await vi.waitFor(() => expect(fakes.matchScreens.at(-1)).toEqual({ uid: 'me1', mid: OTHER_MID }));
+  });
+
+  it('disposes the matchmaker and the challenges and removes the banner only when the page goes away', () => {
     pagehide(true); // into the back/forward cache: the page may come back
     expect(fakes.log).not.toContain('dispose');
+    expect(fakes.log).not.toContain('challenges:dispose');
     expect(banners()).toBe(1);
     pagehide(false);
     expect(fakes.log).toContain('dispose');
+    expect(fakes.log).toContain('challenges:dispose');
     expect(banners()).toBe(0);
   });
 });

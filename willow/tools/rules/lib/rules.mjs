@@ -5,6 +5,7 @@
 // it names changes the list too.
 import { emRules, profilesRules, usernamesRules } from './accounts.mjs';
 import { achievementRules } from './achievements.mjs';
+import { challengeRules } from './challenge.mjs';
 import { chatRules, dmListRules, dmRules, mchatRules } from './chat.mjs';
 import { checkRules } from './checks.mjs';
 import { adminsRules, configRules, modsRules } from './config.mjs';
@@ -36,6 +37,7 @@ const MODULES = {
   mm: (p) => ({ ...queueRules(p), r: rankedQueueRules(p) }),
   matches: matchesRules,
   active: lockRules,
+  chal: challengeRules,
   usernames: usernamesRules,
   profiles: profilesRules,
   em: emRules,

@@ -82,8 +82,8 @@ const COMPLETES_NOTHING: ReadonlySet<string> = new Set<GameAction['t']>([
   'concede', 'claimTimeout', 'claimAbandon',
 ]);
 
-/** Whose clock gets the time: the turn player's, the other one's, or the other one's up to answerClockMs left. */
-type Side = 'turn' | 'other' | 'other, up to 45 s';
+/** Whose clock gets the time: the turn player's or the other one's; the other one's up to answerClockMs left; and of a choice, up to its own seconds left. */
+type Side = 'turn' | 'other' | 'other, up to 45 s' | 'turn, for the choice' | 'other, for the choice';
 
 /** What a move adds, moment by moment, in seconds (§6.8, the table of the added time). */
 function addedTime(prev: GameState, by: Uid, action: GameAction, next: GameState): Array<[moment: string, side: Side, seconds: number]> {
@@ -119,6 +119,8 @@ function addedTime(prev: GameState, by: Uid, action: GameAction, next: GameState
   if (began('play2')) out.push(['the second play phase', 'other', 15]);
   if (began('end') && stepOf(prev) !== 'play2') out.push(['past the second play phase', 'other', 15]);
   if (next.finalBlow && !prev.finalBlow) out.push(['a final blow', next.finalBlow.uid === turn ? 'turn' : 'other', 20]);
+  const chooses = (s: GameState, uid: Uid) => (uid === s.player1 ? s.p1State : s.p2State).needsNewAncient === true;
+  for (const uid of [turn, foe]) if (chooses(next, uid) && !chooses(prev, uid)) out.push(['a new Ancient', uid === turn ? 'turn, for the choice' : 'other, for the choice', 15]);
   return out;
 }
 
@@ -253,10 +255,11 @@ export class ClockWatch {
       }
     } else {
       for (const [moment, side, seconds] of addedTime(prev, by, action, next)) {
-        const uid = side === 'turn' ? next.currentTurn : other(next, next.currentTurn);
+        const uid = side.startsWith('turn') ? next.currentTurn : other(next, next.currentTurn);
         const c = clocks[uid];
-        const room = side === 'other, up to 45 s' ? Math.max(0, L.answerClockMs - (c.length - c.used)) : Infinity;
         const ms = seconds * L.addedSecondMs;
+        const most = side === 'other, up to 45 s' ? L.answerClockMs : side.endsWith('for the choice') ? ms : Infinity;
+        const room = Math.max(0, most - (c.length - c.used));
         clocks[uid] = { ...c, length: c.length + Math.min(ms, room) };
         this.stats.added[moment] = (this.stats.added[moment] ?? 0) + 1;
         if (ms > room) this.stats.capped += 1;

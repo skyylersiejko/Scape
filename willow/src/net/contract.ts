@@ -23,7 +23,7 @@ import type { GameConfig } from '../types';
  * shapes, action encoding, rules, or anything that changes how a log replays
  * (engine rules, RNG consumption order, id scheme, digest).
  */
-export const PROTOCOL_VERSION = 9;
+export const PROTOCOL_VERSION = 10;
 
 // ---------------------------------------------------------------------------
 // Limits: the protocol's timings and bounds. They are built-in constants, never
@@ -74,6 +74,8 @@ export interface Limits {
    * (presence rows need no connection, so an owner may only claim to be online).
    */
   readonly queueMaxAgeMs: number;
+  /** So long a friend may accept a challenge (chal/{uid}, §4.20). */
+  readonly challengeMs: number;
   /** A match this old with no claim may be voided ('stale'). */
   readonly staleMatchMs: number;
   /** Highest action seq; a match at maxSeq may be voided ('maxseq'). */
@@ -108,6 +110,7 @@ export const LIMITS: Limits = Object.freeze({
   disputeWindowMs: 180_000,
   queueStaleMs: 120_000,
   queueMaxAgeMs: 600_000,
+  challengeMs: 60_000,
   staleMatchMs: 86_400_000,
   maxSeq: 3_000,
   actionMaxLen: 512,
@@ -138,6 +141,7 @@ export const TEST_LIMITS: Limits = Object.freeze({
   disputeWindowMs: 2_000,
   queueStaleMs: 3_000,
   queueMaxAgeMs: 10_000,
+  challengeMs: 3_000,
   staleMatchMs: 10_000,
   maxSeq: 60,
   actionMaxLen: 512,
@@ -186,6 +190,8 @@ export const LOBBY_QUERY_MAX = 200;
 export const QUEUE_QUERY_MAX = 100;
 /** The ranked matchmaking query on mm/r: orderByChild('at').limitToFirst(n). */
 export const RANKED_QUEUE_QUERY_MAX = 100;
+/** The challenges to one player, on chal: orderByChild('to').equalTo(me).limitToFirst(n). */
+export const CHALLENGES_QUERY_MAX = 20;
 /** The leaderboard query on lb/{season}: orderByChild('r').limitToLast(n). */
 export const LB_QUERY_MAX = 100;
 /** A player's games, on history/{uid}: orderByChild('at').limitToLast(n). */
@@ -549,6 +555,23 @@ export interface QueueClaim {
   m: MatchId;
 }
 
+/**
+ * chal/{uid}: this player challenges a friend to a casual match, one friend at a time. Writing it is
+ * the challenger's yes. The friend answers once, in `r`: with the match that the same update creates,
+ * or with CHALLENGE_NO.
+ */
+export interface ChallengeRow {
+  /** The friend. */
+  to: Uid;
+  /** The challenger's username, so that the friend's page can name them without another read. */
+  n: string;
+  at: number;
+  v: number;
+  r?: MatchId | typeof CHALLENGE_NO;
+}
+/** The answer "no" to a challenge. It is no match id. */
+export const CHALLENGE_NO = '-';
+
 /** matches/{mid}/meta: written once, by `a` (the player who created the match). */
 export interface MatchMeta {
   a: Uid;
@@ -888,9 +911,11 @@ export interface ConfigFlags {
   chat: boolean;
   dm: boolean;
   chatRead: ChatReadMode;
+  /** Friends may challenge each other. */
+  challenge: boolean;
 }
 export type ConfigFlag = keyof ConfigFlags;
-export const CONFIG_FLAGS = ['ranked', 'chat', 'dm', 'chatRead'] as const satisfies readonly ConfigFlag[];
+export const CONFIG_FLAGS = ['ranked', 'chat', 'dm', 'chatRead', 'challenge'] as const satisfies readonly ConfigFlag[];
 /** One row of the Elo table: for lo <= winner's rating - loser's rating < hi, the winner gains g. */
 export interface EloRow {
   lo: number;
@@ -946,6 +971,10 @@ export interface ConfigLimits {
   blkDay: number;
   dispMs: number;
   dispDay: number;
+  /** Challenges to friends, and how long until the same friend may be challenged again. */
+  chalMs: number;
+  chalDay: number;
+  chalAgainMs: number;
 }
 export interface ConfigSeason {
   k: string;
@@ -1181,6 +1210,7 @@ export const PRESENCE_ROOT = 'presence';
 export const QUEUE_ROOT = 'mm/q';
 export const RANKED_QUEUE_ROOT = 'mm/r';
 export const ACTIVE_ROOT = 'active';
+export const CHALLENGE_ROOT = 'chal';
 export const MATCHES_ROOT = 'matches';
 export const USERNAMES_ROOT = 'usernames';
 export const PROFILES_ROOT = 'profiles';
@@ -1207,6 +1237,7 @@ export const TOP_LEVEL_NAMES = [
   'mm',
   'matches',
   'active',
+  'chal',
   'usernames',
   'profiles',
   'em',
@@ -1287,6 +1318,14 @@ export function queueClaimPath(uid: Uid): string {
 }
 export function activePath(uid: Uid): string {
   return `${ACTIVE_ROOT}/${uidSeg(uid)}`;
+}
+/** The one challenge that a player has out. */
+export function challengePath(from: Uid): string {
+  return `${CHALLENGE_ROOT}/${uidSeg(from)}`;
+}
+/** The friend's answer to it. */
+export function challengeAnswerPath(from: Uid): string {
+  return `${challengePath(from)}/r`;
 }
 export function matchPath(mid: MatchId): string {
   return `${MATCHES_ROOT}/${midSeg(mid)}`;
@@ -1511,6 +1550,14 @@ const LOG_ID_RE = /^[-0-9A-Za-fh-z_][-0-9A-Za-z_]{19}$/;
 function disputeRatePath(uid: Uid): string {
   return `rate/${uidSeg(uid)}/disp`;
 }
+/** The stamp that limits challenges. */
+function challengeRatePath(uid: Uid): string {
+  return `rate/${uidSeg(uid)}/chal`;
+}
+/** What the next act of a limited kind counts as on its UTC day; `row` is the kind's row as just read. */
+function countOfDay(row: { readonly d: number; readonly n: number } | null, day: number): number {
+  return row && row.d === day ? row.n + 1 : 1;
+}
 
 // ---------------------------------------------------------------------------
 // Multi-path updates. Pass the result to update(ref(db), ...) as ONE update;
@@ -1531,6 +1578,56 @@ export function pairUpdate(mid: MatchId, a: Uid, b: Uid, ts: ServerStamp): Recor
     [activePath(a)]: mid,
     [activePath(b)]: mid,
   };
+}
+
+export interface ChallengeInput {
+  /** The challenger, and its username exactly as in profiles/{from}/n. */
+  from: Uid;
+  n: string;
+  /** The friend. */
+  to: Uid;
+  /** utcDay(serverNow()). */
+  day: number;
+  /** rate/{from}/chal as just read, null when there is none. */
+  rate: { readonly d: number; readonly n: number } | null;
+}
+
+/**
+ * A challenge to a friend, in place of the one before it, with the stamp that limits them. Whoever
+ * challenges waits in no queue: an entry left there goes in the same update.
+ */
+export function challengeUpdate(c: ChallengeInput, ts: ServerStamp): Record<string, unknown> {
+  if (c.from === c.to) throw new Error('contract: nobody can challenge themselves');
+  const row: Stamped<ChallengeRow> = { to: uidSeg(c.to), n: c.n, at: ts, v: PROTOCOL_VERSION };
+  return {
+    [challengePath(c.from)]: row,
+    [challengeRatePath(c.from)]: { at: ts, d: c.day, n: countOfDay(c.rate, c.day), x: c.to },
+    [queueEntryPath(c.from)]: null,
+    [rankedQueueEntryPath(c.from)]: null,
+  };
+}
+
+/**
+ * `me` accepts the challenge of `from`: the casual match of the two, both locks and the answer, which
+ * uses the challenge up. A challenge of their own and a place in a queue go in the same update.
+ */
+export function acceptChallengeUpdate(mid: MatchId, me: Uid, from: Uid, ts: ServerStamp): Record<string, unknown> {
+  if (me === from) throw new Error('contract: a player cannot be paired with themselves');
+  const meta: Stamped<MatchMeta> = { a: me, b: from, mode: 'casual', v: PROTOCOL_VERSION, at: ts };
+  return {
+    [metaPath(mid)]: meta,
+    [challengeAnswerPath(from)]: mid,
+    [activePath(me)]: mid,
+    [activePath(from)]: mid,
+    [challengePath(me)]: null,
+    [queueEntryPath(me)]: null,
+    [rankedQueueEntryPath(me)]: null,
+  };
+}
+
+/** The friend says no. The challenger reads that in its row, and takes the row away. */
+export function declineChallengeUpdate(from: Uid): Record<string, unknown> {
+  return { [challengeAnswerPath(from)]: CHALLENGE_NO };
 }
 
 /** An Ancient pick. The second pick usually carries startUpdate() in the same update. */
@@ -2077,10 +2174,9 @@ export interface DisputeRecordInput {
  * involved (the rules refuse a record of two guests).
  */
 export function disputeRecordUpdate(d: DisputeRecordInput, ts: ServerStamp): Record<string, unknown> {
-  const n = d.rate && d.rate.d === d.day ? d.rate.n + 1 : 1;
   return {
     [disputeRecordPath(d.mid, d.by)]: disputeRecord(d, 'casual', ts),
-    [disputeRatePath(d.by)]: { at: ts, d: d.day, n, x: d.mid },
+    [disputeRatePath(d.by)]: { at: ts, d: d.day, n: countOfDay(d.rate, d.day), x: d.mid },
   };
 }
 

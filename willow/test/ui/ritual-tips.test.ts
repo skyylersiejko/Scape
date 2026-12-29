@@ -22,7 +22,7 @@ const MESSAGES: ReadonlyArray<readonly [message: string, ritual: string]> = [
   ['⭐ POWER SUMMON: p1 gets a 2/2 Merfolk.', 'Power Summon'],
   ['🔥 FLAME WAVE: p2 loses a landscape.', 'Flame Wave'],
   ['⚡ STORM FLYER: p1 gets a 3/1 flyer.', 'Storm Flyer'],
-  ['🌀 ANCIENT STASIS: a Grow from each player, so neither chooses a new Ancient.', 'Ancient Stasis'],
+  ['🌀 ANCIENT STASIS: a Grow from each player, so neither of the two brings a new Ancient.', 'Ancient Stasis'],
   ['📖 KNOWLEDGE DRAW: each player draws a card.', 'Knowledge Draw'],
   ['🌱 CULTIVATE: p1 gets Merfolk back from the yard, exhausted.', 'Cultivate'],
   ['📚 STUDY: p1 takes 2 damage for casting Ignite from the yard. The card leaves the game afterwards.', 'Study'],

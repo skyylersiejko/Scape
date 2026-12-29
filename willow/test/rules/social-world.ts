@@ -33,6 +33,7 @@ export async function outcome(p: Promise<unknown>): Promise<Outcome> {
 export const NO_LIMITS: Record<string, number> = {
   chatMs: 0, chatDay: 1e6, lobbyGapMs: 0, lobbySoftDay: 1e6, lobbySlowGapMs: 0, mchatMs: 0, mchatDay: 1e6, mchatOpenMs: 3_600_000, dmMs: 0, dmDay: 1e6,
   dmnMs: 0, dmnDay: 1e6, frMs: 0, frDay: 1e6, repMs: 0, repDay: 1e6, blkMs: 0, blkDay: 1e6, dispMs: 0, dispDay: 1e6,
+  chalMs: 0, chalDay: 1e6, chalAgainMs: 0,
 };
 
 /** Keeps a test that counts days clear of 00:00 UTC. */

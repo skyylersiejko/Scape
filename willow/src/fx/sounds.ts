@@ -25,10 +25,20 @@ const tune = (notes: ReadonlyArray<readonly [hz: number, at: number, long: numbe
   { wave: 'triangle', hz: hz / 2, at, for: long, loud: 0.5 } as const,
 ]);
 
+/** A call on a horn: a saw as rough as brass, a square under it that fills it, and a triangle an octave lower. */
+const horn = (notes: ReadonlyArray<readonly [hz: number, at: number, long: number]>): Voice[] => notes.flatMap(([hz, at, long]) => [
+  { wave: 'sawtooth', hz, at, for: long, loud: 0.42 } as const,
+  { wave: 'square', hz, at, for: long, loud: 0.16 } as const,
+  { wave: 'triangle', hz: hz / 2, at, for: long, loud: 0.6 } as const,
+]);
+
 export const SOUNDS = {
   // The starting jingle, while the Ancients are shown (the owner's choice, 28 Dec 2026): la, so, do. A small step down,
   // then a hop up, long, short, long, as a nursery rhyme skips.
   opening: tune([[880, 0, 0.26], [784, 0.26, 0.15], [1046.5, 0.39, 0.6]]),
+  // A friend's challenge (N35): a herald's horn, three short and one long, the same note three times and then a leap up a
+  // fifth. Low, rough and in step, where the jingle is a high music box that skips.
+  challenge: horn([[392, 0, 0.1], [392, 0.12, 0.1], [392, 0.24, 0.1], [587.3, 0.36, 0.55]]),
   // Cards
   cast: [{ wave: 'square', hz: [330, 660], for: 0.12, loud: 0.35 }],
   landscape: [{ wave: 'triangle', hz: [196, 147], for: 0.14, loud: 0.8 }, { wave: 'noise', hz: 900, for: 0.07, loud: 0.25 }],

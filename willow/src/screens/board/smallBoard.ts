@@ -20,7 +20,7 @@ export function smallBoard(v: View): string {
   const myPiles = piles(v, 'mine');
   return `
       ${infoBar(v)}
-      <div class="game-area">
+      <div class="game-area" data-drop="table">
         ${ground(gs.phase)}
         <div class="opponent-area ${myPriority ? '' : 'priority-active'}">
           ${myPriority ? '' : `<div class="priority-field-label priority-field-theirs">${icon('bolt')} ${them} has priority</div>`}

@@ -32,8 +32,8 @@ const QUEUE = 'mm/q';
 const OFFSET = 7_000;
 const ENTRY_VALUE = { at: SERVER_TS, v: PROTOCOL_VERSION };
 const STAMP = 'rate/u1/q';
-/** A casual join: the entry and its stamp in one root update. */
-const JOIN = ['update', '', { [ENTRY]: ENTRY_VALUE, [STAMP]: { at: SERVER_TS } }];
+/** A casual join: the entry and its stamp in one root update, which takes back a challenge to a friend. */
+const JOIN = ['update', '', { [ENTRY]: ENTRY_VALUE, [STAMP]: { at: SERVER_TS }, 'chal/u1': null }];
 /** A little more than the matchmaker waits between two joins. */
 const GAP = QUEUE_JOIN_GAP_MS + 200;
 const THEIRS = '-NmmMatch00000000777';

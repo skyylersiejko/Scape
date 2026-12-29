@@ -24,9 +24,9 @@ describe('/config', () => {
   it('production has the approved values (PLAN Appendix B)', () => {
     const { rows, ...elo } = prod.elo;
     expect({ ...prod, elo }).toEqual({
-      version: { engine: 9 },
+      version: { engine: 10 },
       season: { k: 'S1', name: 'Season 1', start: 0 },
-      flags: { ranked: true, chat: true, dm: true, chatRead: 'all' },
+      flags: { ranked: true, chat: true, dm: true, chatRead: 'all', challenge: true },
       elo: { start: 1200, floor: 100, place: 10, K: 32 },
       limits: {
         maxGap: 400, rankedPerDay: 20, pairPerDay: 3, pairingsPerDay: 6, maxOpenDisputes: 3,
@@ -35,7 +35,7 @@ describe('/config', () => {
         dmMs: 2000, dmDay: 300, dmMaxLen: 280, dmnMs: 0, dmnDay: 20,
         mchatMs: 1000, mchatDay: 500, mchatMaxLen: 140, mchatOpenMs: 21600000,
         frMs: 10000, frDay: 20, repMs: 30000, repDay: 20, blkMs: 1000, blkDay: 30,
-        dispMs: 600000, dispDay: 20,
+        dispMs: 600000, dispDay: 20, chalMs: 5000, chalDay: 100, chalAgainMs: 30000,
       },
       titles: {
         t0: { min: 0, name: 'Novice' }, t1: { min: 1100, name: 'Apprentice' }, t2: { min: 1250, name: 'Adept' },
@@ -62,6 +62,7 @@ describe('/config', () => {
       'limits/mchatMs': 300, 'limits/mchatDay': 4, 'limits/mchatOpenMs': 5000,
       'limits/frMs': 300, 'limits/frDay': 3, 'limits/repMs': 300, 'limits/repDay': 3,
       'limits/blkMs': 300, 'limits/blkDay': 3, 'limits/dispMs': 300, 'limits/dispDay': 3,
+      'limits/chalMs': 300, 'limits/chalDay': 5, 'limits/chalAgainMs': 1000,
     });
   });
 
@@ -73,7 +74,7 @@ describe('/config', () => {
       // 0 switches a minimum age off, and new chats need no gap of their own: each is a DM, with the DMs' gap.
       for (const [key, value] of Object.entries(config.limits)) expect(value, key).toBeGreaterThanOrEqual(key === 'chatMinAgeMs' || key === 'dmnMs' ? 0 : 1);
       expect(Object.keys(config.flags).sort()).toEqual([...CONFIG_FLAGS].sort());
-      for (const flag of ['ranked', 'chat', 'dm'] as const) expect(typeof config.flags[flag], flag).toBe('boolean');
+      for (const flag of ['ranked', 'chat', 'dm', 'challenge'] as const) expect(typeof config.flags[flag], flag).toBe('boolean');
       expect(CHAT_READ_MODES).toContain(config.flags.chatRead);
       // Fewer games than pairings with one opponent: a no-show doesn't use up the games.
       expect(config.limits.pairPerDay).toBeLessThan(config.limits.pairingsPerDay);

@@ -46,6 +46,8 @@ export const ADDED = {
   second: 15,
   /** Either player: they are asked for a final blow. Arena has no such window, and without time it would be lost unseen. */
   blow: 20,
+  /** Either player: they are asked for a new Ancient. It fills their clock up to so much left, never above: with nothing left the choice would be over unseen. */
+  ancient: 15,
 } as const;
 
 /**
@@ -180,6 +182,10 @@ export function withClocks(prev: GameState, next: GameState, actor: Uid, t: Acti
       [turn]: give(clocks[turn], added.turn * cfg.addedMs),
       [other]: give(give(clocks[other], added.otherUpTo * cfg.addedMs, cfg.answerMs), added.other * cfg.addedMs),
     };
+    const least = ADDED.ancient * cfg.addedMs;
+    for (const uid of [turn, other]) {
+      if (getPlayerState(next, uid).needsNewAncient && !getPlayerState(prev, uid).needsNewAncient) clocks[uid] = give(clocks[uid], least, least);
+    }
   }
   // The clock of a player whom the game goes on asking runs on. A new turn, or the other player, begins with the delay.
   const begun = { ...next, clocks, deadline: newTurn ? null : wait };

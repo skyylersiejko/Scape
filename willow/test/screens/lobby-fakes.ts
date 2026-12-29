@@ -1,4 +1,4 @@
-// Stand-ins for the lobby and banner tests: a Matchmaker the test drives, an online feed,
+// Stand-ins for the lobby and banner tests: a Matchmaker and Challenges the test drives, an online feed,
 // a presence handle, a page without a Saturday Cup and an OnlineContext. Calls are recorded in order, in one shared log
 // when the test passes one, so a test can check e.g. that cancel() came before navigate().
 

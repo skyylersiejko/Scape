@@ -110,7 +110,7 @@ describe('paths', () => {
     expect(disputeDiagnosticsPath(M, 'alice')).toBe(`mod/disputes/${M}_alice/x`);
     expect(disputeReviewPath(M, 'alice')).toBe(`mod/disputes/${M}_alice/rv`);
     expect(configPath()).toBe('config');
-    expect(CONFIG_FLAGS.map(configFlagPath)).toEqual(['config/flags/ranked', 'config/flags/chat', 'config/flags/dm', 'config/flags/chatRead']);
+    expect(CONFIG_FLAGS.map(configFlagPath)).toEqual(['config/flags/ranked', 'config/flags/chat', 'config/flags/dm', 'config/flags/chatRead', 'config/flags/challenge']);
   });
 
   it('throws on malformed segments instead of addressing another node', () => {

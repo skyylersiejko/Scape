@@ -171,6 +171,7 @@ export const AREAS = Object.freeze([
   ['ranked', /^(ratings|history|lb|wallet|rk|ach|shop)(\/|$)/],
   ['cup', /^cup(\/|$)/],
   ['friends', /^(friends|freq|dm|blocks|prefs)(\/|$)/],
+  ['challenges', /^chal(\/|$)/],
   ['rate', /^rate(\/|$)/],
   ['staff', /^(mod|admins|mods)(\/|$)/],
 ]);

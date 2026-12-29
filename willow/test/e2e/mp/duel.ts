@@ -5,12 +5,13 @@
 // Differences from the Willow driver (sp/willow/driver.ts): real time instead of a paused
 // clock (the server stamps every move, and the clocks run on its time), two pages, and
 // the moves come back from the database, so after each input the driver waits for that
-// page's screen to change before deciding again. The policy is used as it is, plus two
+// page's screen to change before deciding again. The policy is used as it is, plus three
 // online rules (decideOnline): a priority window on the opponent's turn waits on this page
-// (locally Willow's own driver answered it), so the player passes; and the final-blow
-// popup (#final-blow-overlay, the owner's 0 WP rules), shown only to a player at zero who
-// may still strike, is answered with its strike (#final-blow-strike), or with Accept
-// defeat (#final-blow-decline) when it offers none. After a strike the striker holds
+// (locally Willow's own driver answered it), so the player passes; the final-blow popup
+// (#final-blow-overlay, the owner's 0 WP rules), shown only to a player at zero who may
+// still strike, is answered with its strike (#final-blow-strike), or with Accept defeat
+// (#final-blow-decline) when it offers none; and the message of what happened, which stands
+// aside, is read once no window lies over it. After a strike the striker holds
 // priority over its blow and passes as on any stack (the policy's stack rule).
 import type { Page } from 'playwright-core';
 import { clickInBox, clickVisible } from '../lib/input.ts';
@@ -75,16 +76,16 @@ const isFinalBlowAnswer = (a: Action): boolean => a.key === STRIKE.key || a.key 
  * no stack decision, no overlay) is passed, as Willow's local driver did for the player.
  */
 export function decideOnline(v: GameView, mem: TurnMemory): Action[] {
-  const actions = decide(v, mem, DEFAULT_POLICY_OPTIONS);
-  // A window that waits for its OK lies over the final blow's popup too: read first.
-  if (v.overlays.told && !v.overlays.win) return actions;
-  if (!v.overlays.win && finalBlowShown(v)) return [...finalBlowAnswer(v), ...(v.overlays.turnPopup ? actions : [])];
-  if (actions.length > 0) return actions;
   const o = v.overlays;
-  const overlay = o.turnPopup || o.win || o.damageChoice || o.target || o.ancientChoice || o.waspPayment
-    || o.waspDiscard || o.ritualTarget || o.told || o.other.length > 0;
+  const window = Boolean(o.turnPopup || o.win || o.damageChoice || o.target || o.ancientChoice || o.waspPayment
+    || o.waspDiscard || o.ritualTarget || o.other.length > 0) || finalBlowShown(v);
+  // The message of what happened stands aside online, under every other window (`aside` in board/popups.ts).
+  const told = o.told !== null && !window;
+  const actions = decide(told ? v : { ...v, overlays: { ...o, told: null } }, mem, DEFAULT_POLICY_OPTIONS);
+  if (!o.win && finalBlowShown(v)) return [...finalBlowAnswer(v), ...(o.turnPopup ? actions : [])];
+  if (actions.length > 0) return actions;
   const pass = v.buttons['btn-pass-priority'];
-  if (!overlay && v.turn !== 'you' && v.priority === 'you' && pass && !pass.disabled) return [PASS];
+  if (!window && v.turn !== 'you' && v.priority === 'you' && pass && !pass.disabled) return [PASS];
   return [];
 }
 
@@ -124,6 +125,7 @@ export function newSeat(name: string, page: () => Page): Seat {
 export const CLICK_MS = 300;
 
 async function perform(page: Page, action: Action): Promise<boolean> {
+  if (action.selector.includes('.btn-ancient-choice')) await sleep(600); // that window takes no press in its first half second
   try {
     await page.mouse.move(0, 0);
     await clickVisible(page.locator(action.selector), {

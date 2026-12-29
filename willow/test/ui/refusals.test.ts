@@ -14,7 +14,7 @@ import { MATCH_MOVED_ON } from '../../src/match/online/OnlineMatchController';
 import { SENTENCES, refusalText, whyNotPlay } from '../../src/ui/refusals';
 import { NOW, playGame } from '../legal/games';
 import { SEATS, position, times, type Spec } from '../legal/positions';
-import { P1 } from '../reducer/fixtures';
+import { P1, other } from '../reducer/fixtures';
 
 const root = fileURLToPath(new URL('../../src/', import.meta.url));
 /** The code that gives reasons: the rules of the game and of its moves, the online match, and the screen's own. */
@@ -46,6 +46,7 @@ describe('the reasons in plain words', () => {
 
   it('who has priority is told by name; a reason without a sentence is still told', () => {
     expect(refusalText('you do not hold priority', 'Bo')).toBe('Not yet: Bo has priority.');
+    expect(refusalText('the other player chooses a new Ancient first', 'Bo')).toBe('Not yet: Bo chooses a new Ancient.');
     expect(refusalText('network down', 'Bo')).toBe('That did not work: network down.');
     expect(refusalText('the server said no. ', 'Bo')).toBe('That did not work: the server said no.');
     expect(refusalText('constructor', 'Bo')).toBe('That did not work: constructor.');
@@ -78,6 +79,11 @@ describe.each(SEATS)('a card in the hand of %s', (_, me) => {
     ['Nobody casts anything while the cards stand up again.', { turn: 'me', at: 'replenish', me: { hand: ['ignite'] } }],
     ['First the attacker chooses how the damage counts.', { turn: 'me', at: 'pre-damage', me: { hand: ['ignite'] }, over: { pendingDamageChoice: true } }],
     [null, { turn: 'me', at: 'pre-damage', me: { hand: ['ignite'] } }],
+    // A new Ancient comes before everything else, but a card for my own turn waits for that all the same.
+    ['First choose your new Ancient.', { stack: [['opp', 'ignite']], me: { hand: ['ignite'], needsNewAncient: true } }],
+    ['First choose your new Ancient.', { turn: 'me', me: { hand: ['landscape'], needsNewAncient: true } }],
+    ['Not yet: Bo chooses a new Ancient.', { turn: 'me', me: { hand: ['landscape'] }, opp: { needsNewAncient: true } }],
+    ["On Bo's turn you can only cast spells.", { me: { hand: ['landscape'], needsNewAncient: true } }],
     ['You can play 1 landscape this turn, and you have.', { turn: 'me', me: { hand: ['landscape'] }, over: { ...turns(1), ...played(1) } }],
     ['You can play 3 landscapes this turn, and you have.', { turn: 'me', me: { hand: ['landscape'] }, over: { ...turns(3), ...played(3) } }],
     [null, { turn: 'me', me: { hand: ['landscape'] }, over: { ...turns(3), ...played(2) } }],
@@ -91,6 +97,9 @@ describe.each(SEATS)('a card in the hand of %s', (_, me) => {
     // With nothing to cancel it can still leave the game for a new Ancient: its window says both.
     [null, { me: { hand: ['cancel'] } }],
     [null, { me: { hand: ['cancel'] }, stack: [['opp', 'spike']] }],
+    // In a final blow nothing else is cast, whatever it costs.
+    ['During a final blow only an Ignite or a Spike from the hand can be cast.', { me: { hand: ['cancel'], wp: 2 }, stack: [['opp', 'ignite']], over: { finalBlow: { uid: other(me), both: false } } }],
+    [null, { me: { hand: ['ignite'] }, stack: [['opp', 'ignite']], over: { finalBlow: { uid: other(me), both: false } } }],
   ])('%s', (text, spec) => {
     expect(why(spec, me)).toBe(text);
   });

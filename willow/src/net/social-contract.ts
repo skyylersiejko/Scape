@@ -132,10 +132,10 @@ export const TEXT_RE = new RegExp(`^[^${classOf(TEXT_NEVER_RANGES)}]*[^${classOf
 /**
  * What rate/{uid}/{kind} counts: lobby posts, in-match messages, direct
  * messages, new chats with players who aren't friends, friend requests,
- * reports, blocks and casual dispute records (disputeRecordUpdate of
- * contract.ts writes `disp`).
+ * reports, blocks, casual dispute records and challenges to friends
+ * (disputeRecordUpdate and challengeUpdate of contract.ts write `disp` and `chal`).
  */
-export const RATE_KINDS = ['chat', 'mchat', 'dm', 'dmn', 'fr', 'rep', 'blk', 'disp'] as const;
+export const RATE_KINDS = ['chat', 'mchat', 'dm', 'dmn', 'fr', 'rep', 'blk', 'disp', 'chal'] as const;
 export type RateKind = (typeof RATE_KINDS)[number];
 
 /** The preset in-match messages. Stored as ':gg:' (emoteText); guests and muted players may send only these. */
@@ -203,6 +203,7 @@ export const FEATURE_LIMITS = Object.freeze({
   rep: ['repMs', 'repDay'],
   blk: ['blkMs', 'blkDay'],
   disp: ['dispMs', 'dispDay'],
+  chal: ['chalMs', 'chalDay', 'chalAgainMs'],
 } as const satisfies Record<RateKind | 'ranked', readonly (keyof ConfigLimits)[]>);
 
 // ---------------------------------------------------------------------------
@@ -216,7 +217,7 @@ export interface RateRow {
   d: number;
   /** Acts of this kind on day d, the last one included. */
   n: number;
-  /** The act's one target: the partner (dm, dmn), match (mchat, disp), recipient (fr), report id (rep) or blocked player (blk). */
+  /** The act's one target: the partner (dm, dmn), match (mchat, disp), recipient (fr), report id (rep), blocked player (blk) or challenged friend (chal). */
   x?: string;
 }
 /** rate/{uid} as a whole: one row per kind used so far. */

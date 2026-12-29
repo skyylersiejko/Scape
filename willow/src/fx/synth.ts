@@ -33,7 +33,8 @@ export class Synth {
   private voices: Array<{ readonly from: number; readonly to: number; readonly stop: () => void }> = [];
   private rest: ReturnType<typeof setTimeout> | null = null;
 
-  constructor(private readonly open: () => Context | null = newContext) {}
+  /** `whileHidden`: it sounds in a page in the background too (call.ts). */
+  constructor(private readonly open: () => Context | null = newContext, private readonly whileHidden = false) {}
 
   /** From a press of the player's: from now on it can be heard. */
   wake(): void {
@@ -44,7 +45,7 @@ export class Synth {
   /** Play one, `delay` ms from now. Before the first press, or while the page is hidden, nothing. */
   play(name: SoundName, volume: Volume, delay = 0): void {
     const { ctx } = this;
-    if (!ctx || document.hidden) return;
+    if (!ctx || (document.hidden && !this.whileHidden)) return;
     this.resume();
     const start = ctx.currentTime + delay / 1000;
     this.voices = this.voices.filter(v => v.to > ctx.currentTime);

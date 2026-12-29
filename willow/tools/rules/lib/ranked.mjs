@@ -5,6 +5,7 @@
 // result/applied and moves both ratings. Everything here that belongs to it asks
 // for exactly that: applied is missing on root and there on NR.
 import { ADMIN, AUTH, CFG, CFGN, DAY, IS_NOW, IS_NUMBER, IS_STRING, LOGGED, MID, NAME, NEW, NOOP_DELETE, NR, OLD, OTHER_FALSE, POSTER, RBAN, and, or, queryFirst, queryLast, tern } from './expr.mjs';
+import { noChallenge } from './challenge.mjs';
 import { claimSlot, leave, lockSet, stale, tooOld } from './lobby.mjs';
 
 /** One field of match m before this update, and after it. m is an expression for a match id. */
@@ -52,6 +53,7 @@ export function rankedQueueRules(p) {
           `${CFG('flags/ranked')} === true`,
           "!root.child('active/' + $uid).exists()",
           "!root.child('rk/pend/' + $uid).exists()",
+          noChallenge(3, '$uid'),
           "root.child('ratings/' + $uid + '/r').isNumber()",
           `${NEW('r')} === root.child('ratings/' + $uid + '/r').val()`,
           `${NEW('at')} === now`,

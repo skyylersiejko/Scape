@@ -135,6 +135,7 @@ describe('hand-made frames', () => {
     expect(area('shop/u1')).toBe('ranked');
     expect(area('cup/2026-12-26/s', true)).toBe('cup');
     expect(area('dm/a/b/h')).toBe('friends');
+    expect(area('chal', true)).toBe('challenges');
     expect(area('profiles/u1/n')).toBe('accounts');
     expect(area('mod/s/u1')).toBe('staff');
     expect(area('config')).toBe('config');

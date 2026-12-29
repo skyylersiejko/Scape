@@ -378,12 +378,18 @@ export async function pick(one: Player, two: Player, picks: [string, string]): P
   return x.turn === one.uid ? { first: one, second: two } : { first: two, second: one };
 }
 
-/** Settings, Concede, and yes to the game's question (the turn popup closed first: it covers the board). */
+/** Settings, Concede, and yes to the game's question. What covers the board is closed or answered first: the scripted players may have stopped in the middle of a move. */
 export async function concede(player: Player): Promise<void> {
   const { page } = player;
   await atRest(page);
   if (await page.$('#btn-turn-popup-okay')) await pressAs(player, '#btn-turn-popup-okay').catch(() => {});
   await page.waitForSelector('#turn-popup-overlay', { state: 'detached', timeout: 10_000 });
+  if (await page.$('#ancient-choice-overlay')) {
+    await sleep(600); // that window takes no press in its first half second
+    await pressAs(player, '#ancient-choice-overlay .btn-ancient-choice >> nth=0');
+    await page.waitForSelector('#ancient-choice-overlay', { state: 'detached', timeout: 10_000 });
+  }
+  await page.keyboard.press('Escape'); // a card's box, or its targets
   await pressAs(player, '#btn-settings');
   await pressAs(player, '#btn-settings-concede');
   await pressAs(player, '#btn-question-confirm');
@@ -411,7 +417,7 @@ export const blocksIn = (moves: ReturnType<typeof movesOf>) =>
 export interface CoverNote {
   /** ms since the board was first seen. */
   readonly at: number;
-  /** 'hint' (auto-pass's explanation), 'bubble' (the opponent's words), or what lay on a press's spot. */
+  /** 'hint' (auto-pass's explanation), or what lay on a press's spot. */
   readonly by: string;
   /** The player's own cards it covered (their middles), or the press it took. */
   readonly what: string;
@@ -429,13 +435,10 @@ export interface Person {
   readonly covers: CoverNote[];
   /** When the auto-pass explanation was first seen and when its OK was pressed (ms since the board), or null. */
   hint: { seen: number; ok: number | null } | null;
-  /** How long the opponent's words were up, in all (ms), and how often they covered own cards. */
-  bubble: { shownMs: number; coveringMs: number };
 }
 
 export const person = (player: Player, opts: { touch?: boolean; decide?: Person['decide'] } = {}): Person => ({
   player, touch: opts.touch ?? false, decide: opts.decide ?? decideOnline, result: null, inputs: 0, covers: [], hint: null,
-  bubble: { shownMs: 0, coveringMs: 0 },
 });
 
 /** A press is given up after this long, and the board is looked at again (see mp/duel.ts). */
@@ -508,7 +511,6 @@ async function playOne(p: Person, opts: PlayOptions, over: () => boolean): Promi
   let since = 0;
   let changed = Date.now();
   let tried = new Set<string>();
-  let looked = Date.now();
   let tapped = 0;
   while (!over()) {
     const g = await look(page);
@@ -517,8 +519,7 @@ async function playOne(p: Person, opts: PlayOptions, over: () => boolean): Promi
       p.result = g.overlays.win.result;
       return;
     }
-    await notice(p, now - began, now - looked);
-    looked = now;
+    await notice(p, now - began);
     if (g && g.overlays.other.length > 0) {
       // A card's action sheet that a tap opened by itself (a card without a tap action): closed again.
       if (p.touch && g.overlays.other.every((o) => o.id === 'card-sheet')) {
@@ -545,6 +546,7 @@ async function playOne(p: Person, opts: PlayOptions, over: () => boolean): Promi
       continue;
     }
     tried.add(action.key);
+    if (action.selector.includes('.btn-ancient-choice')) await sleep(600); // that window takes no press in its first half second
     const done = p.touch ? await tapAction(p, action, now - began) : await clickAction(page, action);
     tapped = Date.now();
     if (!done) {
@@ -652,10 +654,10 @@ async function tapAction(p: Person, action: Action, at: number): Promise<boolean
 }
 
 /**
- * What lies over the player's own cards now: auto-pass's explanation (pressed OK by the player
- * after reading it for 2 s) and the opponent's words. Each sample is written down for the report.
+ * What auto-pass's explanation lies over of the player's own cards now (pressed OK by the player
+ * after reading it for 2 s). Each sample is written down for the report.
  */
-async function notice(p: Person, at: number, sinceLast: number): Promise<void> {
+async function notice(p: Person, at: number): Promise<void> {
   const { page } = p.player;
   const seen = await page.evaluate(() => {
     const shown = (el: HTMLElement | null) => !!el && !el.hidden && getComputedStyle(el).display !== 'none'
@@ -668,25 +670,14 @@ async function notice(p: Person, at: number, sinceLast: number): Promise<void> {
       return hit !== null && cover.contains(hit);
     }).map((card) => card.dataset.def ?? card.className.split(' ')[0]);
     const hint = document.getElementById('auto-pass-hint');
-    const bubble = document.getElementById('match-chat-bubble');
-    return {
-      hint: shown(hint) ? over(hint!) : null,
-      bubble: shown(bubble) ? over(bubble!) : null,
-    };
-  }).catch(() => ({ hint: null, bubble: null }));
+    return { hint: shown(hint) ? over(hint!) : null };
+  }).catch(() => ({ hint: null }));
   if (seen.hint) {
     p.hint ??= { seen: at, ok: null };
     if (seen.hint.length > 0) p.covers.push({ at, by: 'hint', what: seen.hint.join(', ') });
     if (at - p.hint.seen > 2_000 && p.hint.ok === null) {
       const done = p.touch ? await tapAt(page, '#btn-auto-pass-ok') : await page.click('#btn-auto-pass-ok', { timeout: 1_000 }).then(() => true, () => false);
       if (done) p.hint.ok = at;
-    }
-  }
-  if (seen.bubble) {
-    p.bubble.shownMs += sinceLast;
-    if (seen.bubble.length > 0) {
-      p.bubble.coveringMs += sinceLast;
-      p.covers.push({ at, by: 'bubble', what: seen.bubble.join(', ') });
     }
   }
 }

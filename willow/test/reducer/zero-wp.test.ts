@@ -1222,8 +1222,11 @@ describe.each(MODES)('Settled 7 (%s): both below 1, the window goes to the playe
     s = step(step(s, opp, PASS, mk()), me, PASS, mk());
     // Both are below 1 with the Ignite still to come, and nobody was hit: nothing is decided yet.
     expect([lastLog(s), wp(s, me), wp(s, opp), s.stack.length, s.winner, s.finalBlow]).toEqual(['Grow resolved.', 0, 0, 1, undefined, undefined]);
+    // The Grow's player chooses the new Ancient, at 0 WP too: what they paid is judged when the stack is empty.
+    s = step(s, opp, { t: 'reselectAncient', defId: 'misty_isle' }, mk());
+    expect([wp(s, me), wp(s, opp), s.stack.length, s.winner, s.finalBlow]).toEqual([0, 0, 1, undefined, undefined]);
     s = step(step(s, turn, PASS, mk()), other(turn), PASS, mk());
-    expect(s.log.slice(-3)).toEqual(['Grow resolved.', 'Ignite resolved.', windowLine(me)]);
+    expect(s.log.slice(-4)).toEqual(['Grow resolved.', `${opp} chose a new Ancient: Misty Isle.`, 'Ignite resolved.', windowLine(me)]);
     expectWindow(s, me, true);
     const end = step(s, me, PASS, mk());
     expect([end.winner, end.endReason, lastLog(end)]).toEqual([opp, 'finalBlow', lastCardLine(opp)]);

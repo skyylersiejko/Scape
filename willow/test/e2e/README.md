@@ -17,7 +17,7 @@ test/e2e/
   seam/online.e2e.test.ts   online mode on a loopback pair of controllers (no Firebase)
   lobby/                    visual check of the lobby in eight window sizes, with its banner, tabs and columns, and of the match-found banner (fake Matchmaker)
   fb/fb.e2e.ts              Firebase client and app shell checks (a Node script, not a vitest suite)
-  mp/                       online, two browsers: natural-end, cheat, abandon, afk, stale-lock
+  mp/                       online, two browsers: natural-end, cheat, stack, abandon, afk, stale-lock
   mp/harness.ts             their shared plumbing; duel.ts plays both sides, replay.ts rebuilds a match
   integrate/                online, two browsers: lobby to match through the app, with the card back that one of them made
   accounts/                 accounts in real browsers, with a second tab
@@ -25,6 +25,7 @@ test/e2e/
   clock/                    online, two browsers: a player who stalls, one who has gone, and the time that both pages show
   social/chat/              online, two browsers: the lobby chat and the chat in a match
   social/friends/          online, two browsers: friends, requests, private messages and a block; what 20 friends cost to download
+  social/challenge/         online, two browsers: a challenge to a friend up to the match it starts, and what ends one without a match
   social/mod/               online, two browsers and a staff one: E8 (a guest reports, a moderator mutes), staff in the lobby chat, the staff tabs
   ranked-queue/             ranked from the lobby: two accounts, one match, the stakes on both screens
   ranked-result/           ranked results in two browsers: a concede with the ok, the apply and the achievements it unlocks, a cheat disputed with its counters, a sore loser outwaited, a win in the Saturday Cup up to the crown
@@ -32,6 +33,7 @@ test/e2e/
   leaderboard/              the board and the staff's Top 100 tab: three placed players, one in placement, a ban and its lifting
   profile/                  the lobby's Profile, Achievements, Skins and Cup tabs as a guest and as an account, with the choice of a picture, a card back and a color bought for it; the SP pill; the profiles after ranked games: an opponent's from a game row, one from the board, nobody, no connection
   cup/                      online, two browsers: how many players are online, and signing up for the Saturday Cup and back; each sees the numbers move
+  challenge/                challenges between friends on the real screens, without a server: every state in nine window sizes, the keyboard, a press too early
   board/                    the board of a window with room for it, in set positions: six window sizes and two tablets, the dialogs, the pointer, a window that changes its size
   mobile/                   phones and tablets (E12): every screen on six emulated devices and the touch flows; online, the lobby's tabs and a phone against a tablet
   disputes/                 a ranked cheat judged in the browser (E3 to its end): the dispute, Export debug log, the Disputes tab's replay, the ruling with its rating change
@@ -46,7 +48,7 @@ Run from `willow/`. On the shared Mac, put `nice -n 19` in front of each.
 | --- | --- |
 | `npm run test:e2e:sp` | Play vs Willow end to end in headless Chrome (about 30 s): at the level Normal, compared with the golden, and once against the strong Willow, who thinks in real time and has no golden |
 | `npm run test:e2e` | Every e2e suite that needs no emulators (the online ones skip themselves): Willow, the board, the phones and tablets, the lobby and the seam pages, the harness's own two-player test. No script runs the last three alone, so run this one before a merge |
-| `npm run test:e2e:mp` | Online, two browsers: the natural-end and cheat suites on production limits (needs the emulators; see [Online (two browsers)](#online-two-browsers)) |
+| `npm run test:e2e:mp` | Online, two browsers: the natural-end and cheat suites on production limits, and `stack`: a Cancel cast with one click, and a Grow that brings its Ancient before the card under it resolves, in either player's turn (needs the emulators; see [Online (two browsers)](#online-two-browsers)) |
 | `npm run test:e2e:mp:short` | Online, two browsers: the abandon, AFK and stale-lock suites on a `VITE_FB_LIMITS=e2e` build (needs the emulators) |
 | `npm run test:e2e:integrate` | Online, two browsers: lobby, matchmaking and the match route through the app, a card back that the other player sees (needs the emulators) |
 | `npm run test:e2e:accounts` | Accounts: making one, signing out and in, a second tab, a forgotten password (needs the emulators) |
@@ -58,10 +60,12 @@ Run from `willow/`. On the shared Mac, put `nice -n 19` in front of each.
 | `npm run test:e2e:reconnect` | Online, two browsers: 10 s offline in a match, a second tab that takes the match over, the waiting match after a restart, the lobby's covers; screenshots at 1280x800 and 390x844 (needs the emulators) |
 | `npm run test:e2e:leaderboard` | The leaderboard and the Top 100 tab in one browser: places and the own row, a full board, the warnings, a ranked ban and its lifting; checked and photographed at 1280x800 and 390x844 (needs the emulators) |
 | `npm run test:e2e:friends` | Online, two browsers: a request, accepted; online status; private messages; a block; checked and photographed at 1280x800 and 390x844 (needs the emulators) |
+| `npm run test:e2e:challenge` | Online, two browsers, by the buttons: the key beside "Friends" in the list of who is online, the popup with its call, the yes, the match it starts and what that counts for; a no, a challenge taken back, no challenge during a search; two friends who press at once; a friend in a game against Willow, and a challenger in one (needs the emulators) |
+| `npm run test:e2e:challenge:look` | Challenges on the real screens without a server (`challenge/harness.ts`): the key beside "Friends" in twelve window sizes, every state of a challenge in nine, a press that comes too early or twice, the keyboard, the clock over Willow's board; a picture each in test-results/challenge/ |
 | `npm run test:e2e:mod` | Online: a guest reports an account's text in a match and the account after it; a moderator mutes it from Reports; its lobby chat says "muted until …"; an admin deletes and mutes in the lobby chat, sets a switch, writes a piece of news that the lobby shows, reads the Log; the role taken away; checked and photographed at 1280x800 and 390x844 (needs the emulators) |
 | `npm run test:e2e:profile` | The Profile, Achievements, Skins and Cup tabs and the profiles in one browser: a guest's picture, which the others online get and the new account keeps, a guest's achievement and the card back it opens, which go into the account, too, the SP pill and its bonus, your own card, all achievements and the next one, a color bought with the last SP, the next Saturday Cup with its calendar file, the last one's table and one that is on, in seven window sizes, an opponent's, the leaderboard's names, nobody, no connection; checked and photographed at 1280x800 and 390x844 (needs the emulators) |
 | `npm run test:e2e:cup` | Online, two browsers: how many players are online, a sign-up for the Saturday Cup that the other one sees, taken back, too soon again, by a game; the box on Play and the Cup tab in every state, checked and photographed in eight window sizes (needs the emulators) |
-| `npm run test:e2e:board` | The board of windows from 901x501 px without a server, in set positions (`board/harness.ts`): in six sizes from 1920x1080 down and on two tablets every card is in view, nothing covers it, text has 12 px and buttons can be pressed (`board/look.ts`); the dialogs; every card of a full row under the pointer; no card moves when combat comes; a picture each in test-results/board/ |
+| `npm run test:e2e:board` | The board of windows from 901x501 px without a server, in set positions (`board/harness.ts`): in six sizes from 1920x1080 down and on two tablets every card is in view, nothing covers it, text has 12 px and buttons can be pressed (`board/look.ts`); the dialogs; every card of a full row under the pointer; no card moves when combat comes; a picture each in test-results/board/; the words of a match's chat in the ritual zone, on twelve sizes from 2560x1440 to a phone on its side (`board/slate.e2e.test.ts`): inside the zone, clear of its cards, nothing moves for them, and gone after a few seconds |
 | `npm run test:e2e:mobile` | Phones and tablets without a server: every screen on six emulated devices (no sideways scrolling, 44 px targets, 16 px inputs, 11 px labels, dark words on coloured buttons, one way to the rules with nothing under it, no console error, a picture each in test-results/mobile/), the action sheet's flows; the board of a phone, on eight of them in nine positions: nothing lies on a card or on something else, a finger reaches every button, the hand comes up and goes; the rotate hint, End Turn's place |
 | `npm run test:e2e:mobile:online` | Phones and tablets online: every part of the lobby as a guest and the screens it opens; an account's chat, friend and private thread; a match between a phone and a tablet with its chat, notices and result (needs the emulators) |
 | `npm run test:e2e:disputes` | Online, two browsers and a staff one on the short e2e limits: a ranked cheat disputed at once, Export debug log after the no contest, the admin's Disputes tab (who waits for a ruling, the replay, the ruling with its rating change), the role taken away; checked and photographed at 1280x800 and 390x844 (needs the emulators) |
@@ -94,7 +98,7 @@ plain `node test/e2e/sp/golden.ts`.
 | `E2E_HEADED` | unset | `1` shows the browser window (debugging only). |
 | `E2E_SEED` | unset | Seed for `golden.ts record` / `play` when `--seed` is not given. |
 | `GOLDEN_FILE` | `test/e2e/sp/golden/willow.json` | Golden file for `golden.ts` (absolute, or relative to `willow/`). Same as `--file`. |
-| `E2E_MP_PROJECT`, `E2E_MP_SHORT_PROJECT`, `E2E_INTEGRATE_PROJECT`, `E2E_ACCOUNTS_PROJECT`, `E2E_AUTOPASS_PROJECT`, `E2E_WINDOW_PROJECT`, `E2E_CHAT_PROJECT`, `E2E_RANKED_PROJECT`, `E2E_RECONNECT_PROJECT`, `E2E_LEADERBOARD_PROJECT`, `E2E_FRIENDS_PROJECT`, `E2E_PROFILE_PROJECT`, `E2E_CUP_PROJECT`, `E2E_RANKED_RESULT_PROJECT`, `E2E_MOD_PROJECT`, `E2E_MOBILE_PROJECT`, `E2E_DISPUTES_PROJECT`, `E2E_P1_PROJECT` | see [Online (two browsers)](#online-two-browsers) | The project, and so the database namespace, of each online script. |
+| `E2E_MP_PROJECT`, `E2E_MP_SHORT_PROJECT`, `E2E_INTEGRATE_PROJECT`, `E2E_ACCOUNTS_PROJECT`, `E2E_AUTOPASS_PROJECT`, `E2E_WINDOW_PROJECT`, `E2E_CHAT_PROJECT`, `E2E_RANKED_PROJECT`, `E2E_RECONNECT_PROJECT`, `E2E_LEADERBOARD_PROJECT`, `E2E_FRIENDS_PROJECT`, `E2E_CHALLENGE_PROJECT`, `E2E_PROFILE_PROJECT`, `E2E_CUP_PROJECT`, `E2E_RANKED_RESULT_PROJECT`, `E2E_MOD_PROJECT`, `E2E_MOBILE_PROJECT`, `E2E_DISPUTES_PROJECT`, `E2E_P1_PROJECT` | see [Online (two browsers)](#online-two-browsers) | The project, and so the database namespace, of each online script. |
 
 Example: `E2E_PORT=5224 E2E_SERVER=dist E2E_DIST_NAME=check nice -n 19 npm run golden:check`.
 
@@ -118,7 +122,7 @@ own script:
 
 | Command | Suites | Project: variable (default) | Limits (app and rules) | Port |
 | --- | --- | --- | --- | --- |
-| `npm run test:e2e:mp` | `mp/natural-end`, `mp/cheat` | `E2E_MP_PROJECT` (`demo-scape-e2e`) | production (`database.rules.json`) | 5330 |
+| `npm run test:e2e:mp` | `mp/natural-end`, `mp/cheat`, `mp/stack` | `E2E_MP_PROJECT` (`demo-scape-e2e`) | production (`database.rules.json`) | 5330 |
 | `npm run test:e2e:mp:short` | `mp/abandon`, `mp/afk`, `mp/stale-lock` | `E2E_MP_SHORT_PROJECT` (`demo-scape-e2e-short`) | `VITE_FB_LIMITS=e2e`: `E2E_LIMITS`, rules built from them | 5333 |
 | `npm run test:e2e:integrate` | `integrate/` | `E2E_INTEGRATE_PROJECT` (`demo-scape-integrate`) | production (`VITE_FB_LIMITS` set empty) | 5342 |
 | `npm run test:e2e:accounts` | `accounts/` | `E2E_ACCOUNTS_PROJECT` (`demo-scape-accounts-e2e`) | production (`VITE_FB_LIMITS` set empty) | 5600 |
@@ -130,6 +134,7 @@ own script:
 | `npm run test:e2e:reconnect` | `reconnect/` | `E2E_RECONNECT_PROJECT` (`demo-scape-reconnect-e2e`) | production (`VITE_FB_LIMITS` set empty) | 5620 |
 | `npm run test:e2e:leaderboard` | `leaderboard/` | `E2E_LEADERBOARD_PROJECT` (`demo-scape-leaderboard-e2e`) | production (`VITE_FB_LIMITS` set empty) | 5680 |
 | `npm run test:e2e:friends` | `social/friends/` | `E2E_FRIENDS_PROJECT` (`demo-scape-friends-e2e`) | production (`VITE_FB_LIMITS` set empty) | 5690 |
+| `npm run test:e2e:challenge` | `social/challenge/` | `E2E_CHALLENGE_PROJECT` (`demo-scape-challenge-e2e`) | production (`VITE_FB_LIMITS` set empty) | 5780 |
 | `npm run test:e2e:mod` | `social/mod/` | `E2E_MOD_PROJECT` (`demo-scape-mod-e2e`) | production (`VITE_FB_LIMITS` set empty) | 5700 |
 | `npm run test:e2e:profile` | `profile/` | `E2E_PROFILE_PROJECT` (`demo-scape-profile-e2e`) | production (`VITE_FB_LIMITS` set empty) | 5720 |
 | `npm run test:e2e:cup` | `cup/` | `E2E_CUP_PROJECT` (`demo-scape-cup-e2e`) | production (`VITE_FB_LIMITS` set empty) | 5770 |

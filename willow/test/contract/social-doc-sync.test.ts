@@ -254,6 +254,7 @@ describe('SOCIAL.md stays in step with social-contract.ts', () => {
       "the recipient's uid": 'p2',
       "the report's id": RID,
       'the blocked uid': 'p2',
+      "the friend's uid": 'p2',
     };
     const rows = tableRows('social-kinds');
     expect(rows.map(([kind]) => listOf(kind)[0])).toEqual([...S.RATE_KINDS]);
@@ -261,8 +262,8 @@ describe('SOCIAL.md stays in step with social-contract.ts', () => {
       const kind = listOf(kindCell)[0];
       expect(x in means, `${kind}: ${x}`).toBe(true);
       const stamps = written().filter(([path]) => path === `rate/p1/${kind}`);
-      if (kind === 'disp') {
-        expect(stamps).toEqual([]); // contract.ts writes that one (disputeRecordUpdate)
+      if (kind === 'disp' || kind === 'chal') {
+        expect(stamps).toEqual([]); // contract.ts writes these (disputeRecordUpdate, challengeUpdate)
         continue;
       }
       expect(stamps.length, kind).toBeGreaterThan(0);

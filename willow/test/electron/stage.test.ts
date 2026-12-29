@@ -96,16 +96,18 @@ describe('pictures', () => {
   it('finds the pictures the code names, where they are, and the missing ones by exact name', () => {
     const dist = put({
       'assets/index-a1.js': 'a="Scape_Merfolk.png",b=`${x}Scape_Arena.png`,c="Scape_Gone.png",d="scape_merfolk.png"',
-      'assets/index-a1.css': 'a{background:url(../arena/Scape_Arena.png)}',
+      'assets/index-a1.css': 'a{background:url(../arena/Scape_Arena.png)}b{background:url(../icons/ritual.svg)}',
       'cards/Scape_Merfolk.png': '',
       'cards/Scape_Unused.png': '',
       'arena/Scape_Arena.png': '',
       'arena/Scape_Merfolk.png': '',
+      'icons/ritual.svg': '',
     });
     const found = pictures(dist);
-    expect(found.named).toEqual(['Scape_Arena.png', 'Scape_Gone.png', 'Scape_Merfolk.png', 'scape_merfolk.png']);
+    expect(found.named).toEqual(['Scape_Arena.png', 'Scape_Gone.png', 'Scape_Merfolk.png', 'ritual.svg', 'scape_merfolk.png']);
     expect(found.folders['Scape_Merfolk.png']).toEqual(['cards', 'arena']);
     expect(found.folders['Scape_Arena.png']).toEqual(['arena']);
+    expect(found.folders['ritual.svg']).toEqual(['icons']); // a stylesheet names one
     expect(found.missing).toEqual(['Scape_Gone.png', 'scape_merfolk.png']); // case counts, as in the package
   });
 });

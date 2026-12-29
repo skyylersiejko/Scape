@@ -1,6 +1,6 @@
 # Scape online play: the contract
 
-Protocol version 9. Version 1 is of Thu 3 Dec 2026 (the `contract` agent, Phase 0), version 2 of Thu 17 Dec 2026 (`p1-contract`, Phase 1), version 3 of Sun 20 Dec 2026, versions 4 and 5 of Mon 21 Dec 2026, version 6 of Wed 23 Dec 2026, version 7 of Thu 24 Dec 2026, version 8 of Sat 26 Dec 2026, version 9 of Sun 27 Dec 2026. §14 lists what changed.
+Protocol version 10. Version 1 is of Thu 3 Dec 2026 (the `contract` agent, Phase 0), version 2 of Thu 17 Dec 2026 (`p1-contract`, Phase 1), version 3 of Sun 20 Dec 2026, versions 4 and 5 of Mon 21 Dec 2026, version 6 of Wed 23 Dec 2026, version 7 of Thu 24 Dec 2026, version 8 of Sat 26 Dec 2026, version 9 of Sun 27 Dec 2026, version 10 of Tue 29 Dec 2026. §14 lists what changed.
 
 | | |
 |---|---|
@@ -9,7 +9,7 @@ Protocol version 9. Version 1 is of Thu 3 Dec 2026 (the `contract` agent, Phase 
 | Tests | `willow/test/contract/` (the doc-sync test keeps the six machine-readable tables below equal to the code) |
 | Rules evidence | The two rules spikes, run on the RTDB emulator: `willow/tools/rules/spike/VERDICT.md` (Phase 0: GO, every check passed) and `willow/tools/rules/spike-p1/VERDICT-P1.md` (Phase 1) |
 | Rules | `database.rules.json`, generated from `contract.ts` by `willow/tools/rules/`, tested in `willow/test/rules/`. What each rule must do stands in §4 here and in §4 of `SOCIAL.md`; the README (`willow/tools/rules/README.md`) says how the file is built, checked and tested. |
-| State of version 9 | `contract.ts`, `elo.ts` and `tools/config` have all of it. All of its rules are in use and tested: the head (§4.7), accounts (§4.11), ranked play (§4.12), disputes and rulings (§4.13), chat, friends and moderation (`SOCIAL.md`). The engine, the replay and both clients keep the clocks (§6.8). The clients of accounts, chat, friends, ranked play (queue, pairing, apply, ok, disputes, the pending lock), moderation and the admins' desk for disputes and rulings (`src/admin/disputes`, `src/net/disputes.ts`) are built. |
+| State of version 10 | `contract.ts`, `elo.ts` and `tools/config` have all of it. All of its rules are in use and tested: the head (§4.7), accounts (§4.11), ranked play (§4.12), disputes and rulings (§4.13), chat, friends and moderation (`SOCIAL.md`). The engine, the replay and both clients keep the clocks (§6.8). The clients of accounts, chat, friends, ranked play (queue, pairing, apply, ok, disputes, the pending lock), moderation and the admins' desk for disputes and rulings (`src/admin/disputes`, `src/net/disputes.ts`) are built. |
 | Precedence | This document wins over the plans and research drafts it came from. Change it together with the code, and bump `PROTOCOL_VERSION` for anything incompatible (§11). |
 
 Two players open Scape, enter an online lobby, press **Play Online** or **Play Ranked**, are paired, and play a complete match, with reloads, disconnects and timeouts handled. It runs on the free Spark plan: Realtime Database (RTDB) and Firebase Auth (anonymous guests; email and password), no Cloud Functions. Clients are trusted to run the same engine; the security rules enforce everything they can. **Play vs Willow** is local and does not touch anything in this document.
@@ -82,7 +82,7 @@ Tests use the **test values** (`TEST_LIMITS`): the emulator's `now` is real time
 <!-- contract-constants:begin -->
 | Name | Value | Test value | Unit | Enforced by | Meaning |
 |---|---|---|---|---|---|
-| `PROTOCOL_VERSION` | 9 | 9 | version | rules, clients | Carried as `v` by queue entries and match meta; the rules accept only this value. A client older than `config/version/engine` asks for a reload. |
+| `PROTOCOL_VERSION` | 10 | 10 | version | rules, clients | Carried as `v` by queue entries and match meta; the rules accept only this value. A client older than `config/version/engine` asks for a reload. |
 | `clockDelayMs` | 2000 | 200 | ms | engine, clients | From the moment the game begins to wait for a player until their turn clock runs (§6.8). |
 | `turnClockMs` | 61000 | 2000 | ms | engine, clients | The turn clock in one's own turn. |
 | `answerClockMs` | 45000 | 2000 | ms | engine, clients | The turn clock in the other player's turn, and the most that some of the added time fills it up to. |
@@ -101,6 +101,7 @@ Tests use the **test values** (`TEST_LIMITS`): the emulator's `now` is real time
 | `disputeWindowMs` | 180000 | 2000 | ms | rules, clients | From `claim.at`: a claim nobody disputed is final, whatever presence says (§4.9). |
 | `queueStaleMs` | 120000 | 3000 | ms | rules | A queue entry this old whose owner's presence is off may be deleted by anyone. |
 | `queueMaxAgeMs` | 600000 | 10000 | ms | rules, clients | A queue entry this old may be deleted by anyone, whatever its owner's presence says; clients no longer pair with it. |
+| `challengeMs` | 60000 | 3000 | ms | rules, clients | So long a friend may accept a challenge (§4.20). |
 | `staleMatchMs` | 86400000 | 10000 | ms | rules | A match this old with no claim may be voided (`stale`). |
 | `maxSeq` | 3000 | 60 | actions | rules | Highest action seq; a match whose head reached it may be voided (`maxseq`). |
 | `actionMaxLen` | 512 | 512 | characters | rules, `parseAction` | Longest canonical action JSON (`actions/{key}/a`). |
@@ -119,6 +120,7 @@ Tests use the **test values** (`TEST_LIMITS`): the emulator's `now` is real time
 | `LOBBY_QUERY_MAX` | 200 | 200 | rows | rules, clients | Largest `limitToFirst(n)` of the lobby's online query on `presence` (§4.1). |
 | `QUEUE_QUERY_MAX` | 100 | 100 | entries | rules, clients | Largest `limitToFirst(n)` of the matchmaking query on `mm/q` (§4.2). |
 | `RANKED_QUEUE_QUERY_MAX` | 100 | 100 | entries | rules, clients | The same for `mm/r` (§4.12). |
+| `CHALLENGES_QUERY_MAX` | 20 | 20 | rows | rules, clients | Largest `limitToFirst(n)` of the challenges to one player, on `chal` (§4.20). |
 | `LB_QUERY_MAX` | 100 | 100 | rows | rules, clients | Largest `limitToLast(n)` of the leaderboard query on `lb/{season}` (§4.12). |
 | `HISTORY_QUERY_MAX` | 50 | 50 | rows | rules, clients | Largest `limitToLast(n)` on `history/{uid}` (§4.12). |
 | `DISPUTES_QUERY_MAX` | 100 | 100 | records | rules, clients | Largest `limitToLast(n)` on `mod/disputes` (§4.13). |
@@ -160,7 +162,7 @@ Invariants (tested for the production, test and two-browser values): `clockDelay
 | `DISPUTE_WHYS` | `parse`, `illegal`, `digest`, `toAct`, `claim`, `reveal`, `start` |
 | `DISPUTE_REVIEWS` | `upheld`, `rejected`, `engine`, `unclear` |
 | `END_REASONS` | `life`, `landscapes`, `imagination`, `everyKind`, `deck`, `noLandscapes`, `finalBlow`, `concede`, `afk`, `time`, `abandon`, `noancient` |
-| `CONFIG_FLAGS` | `ranked`, `chat`, `dm`, `chatRead` |
+| `CONFIG_FLAGS` | `ranked`, `chat`, `dm`, `chatRead`, `challenge` |
 | `CHAT_READ_MODES` | `all`, `accounts`, `none` |
 | `NEWS_SLOTS` | `n0`, `n1`, `n2`, `n3`, `n4` |
 | `NEWS_PLACES` | `play`, `cup`, `profile`, `achievements`, `skins`, `leaderboard`, `friends` |
@@ -170,7 +172,7 @@ Invariants (tested for the production, test and two-browser values): `clockDelay
 | `REPORTED_ACHIEVEMENTS` | `willow`, `teacher`, `ritual`, `above`, `times`, `thread`, `untouched` |
 | `ACHIEVEMENT_IDS` | `first`, `win1`, `win10`, `win50`, `run3`, `run5`, `settled`, `expert`, `master`, `nights`, `bronze`, `silver`, `gold`, `champion`, `giant`, `imagine`, `nest_of_swarm`, `misty_isle`, `smoldering_volcano`, `cavern_of_the_see`, `field_of_imagination`, `willow`, `teacher`, `ritual`, `above`, `times`, `thread`, `untouched` |
 | `SHOP_ITEMS` | `bone`, `ink` |
-| `TOP_LEVEL_NAMES` | `presence`, `mm`, `matches`, `active`, `usernames`, `profiles`, `em`, `ratings`, `history`, `lb`, `wallet`, `rk`, `ach`, `shop`, `cup`, `past`, `lineage`, `rate`, `chat`, `mchat`, `dm`, `dml`, `friends`, `freq`, `blocks`, `prefs`, `mod`, `admins`, `mods`, `premium`, `config` |
+| `TOP_LEVEL_NAMES` | `presence`, `mm`, `matches`, `active`, `chal`, `usernames`, `profiles`, `em`, `ratings`, `history`, `lb`, `wallet`, `rk`, `ach`, `shop`, `cup`, `past`, `lineage`, `rate`, `chat`, `mchat`, `dm`, `dml`, `friends`, `freq`, `blocks`, `prefs`, `mod`, `admins`, `mods`, `premium`, `config` |
 <!-- contract-vocab:end -->
 
 The vocabularies of chat, friends and moderation (`RATE_KINDS`, `EMOTES`, `REPORT_KINDS`, `MOD_ACTS`, …) are in `docs/multiplayer/SOCIAL.md`.
@@ -187,9 +189,11 @@ All paths are from the database root. **NR** means the database as it will be af
 | `mm/q/{uid}/claim` | `queueClaimPath(uid)` | `{by, m}` | the pairing player, once, in the pairing update |
 | `mm/r/{uid}` | `rankedQueueEntryPath(uid)` | `{at, v, r, claim?}` | the owner; anyone may delete a stale entry (§4.12) |
 | `mm/r/{uid}/claim` | `rankedQueueClaimPath(uid)` | `{by, m}` | the pairing player, once, in the ranked pairing update |
-| `active/{uid}` | `activePath(uid)` | mid | the pairing update; cleared by its owner after a result, and by the other player too after a void or a dispute; anyone signed in may delete it where there is none |
+| `active/{uid}` | `activePath(uid)` | mid | the pairing update, or the yes to a challenge; cleared by its owner after a result, and by the other player too after a void or a dispute; anyone signed in may delete it where there is none |
+| `chal/{uid}` | `challengePath(uid)` | `{to, n, at, v, r?}` | the challenger; it or the friend deletes it (§4.20) |
+| `chal/{uid}/r` | `challengeAnswerPath(uid)` | mid, or `-` for no | the friend, once |
 | `matches/{mid}` | `matchPath(mid)` | the match | (read root for participants and admins) |
-| `matches/{mid}/meta` | `metaPath(mid)` | `{a, b, mode, v, at}`; ranked: also `{ra, rb, ga, gb, qa, qb, sa, sb, pl}` | `a`, once, in the pairing update |
+| `matches/{mid}/meta` | `metaPath(mid)` | `{a, b, mode, v, at}`; ranked: also `{ra, rb, ga, gb, qa, qb, sa, sb, pl}` | `a`, once, in the pairing update or with the yes to a challenge |
 | `matches/{mid}/setup` | `setupPath(mid)` | `{c, r, anc}` | (container) |
 | `matches/{mid}/setup/c/{uid}` | `commitPath(mid, uid)` | `{h, at, k?}` | the owner, once |
 | `matches/{mid}/setup/r/{uid}` | `revealPath(mid, uid)` | `{s, at}` | the owner, once, after both commits |
@@ -249,6 +253,9 @@ The path builders throw on a malformed uid, mid, seq or key, so bad data can nev
 | What | Builder | Writes |
 |---|---|---|
 | Casual pairing (§6.2) | `pairUpdate(mid, a, b, ts)` | the meta, both `mm/q` claims, both `active` locks |
+| Challenge to a friend (§6.13) | `challengeUpdate(input, ts)` | `chal/{me}`, `rate/{me}/chal`; deletes `mm/q/{me}` and `mm/r/{me}` |
+| Yes to a challenge (§6.13) | `acceptChallengeUpdate(mid, me, from, ts)` | the meta, `chal/{from}/r`, both `active` locks; deletes `chal/{me}`, `mm/q/{me}` and `mm/r/{me}` |
+| No to a challenge (§6.13) | `declineChallengeUpdate(from)` | `chal/{from}/r` |
 | Ancient pick (§6.4) | `pickUpdate(mid, uid, d, ts)` | `setup/anc/{uid}` |
 | Start marker (§6.4) | `startUpdate(mid, by, toAct, h, ts, since?)` | `head` at seq 0 |
 | Move (§6.5) | `moveUpdate(move, ts, before)` | the action and the `head`, and the claim when the move ends the game |
@@ -286,7 +293,7 @@ The path builders throw on a malformed uid, mid, seq or key, so bad data can nev
 
 `{at: number, v: number, claim?: {by: uid, m: mid}}`. No heartbeat (the critique's fix): onDisconnect removes the entry.
 
-- **Join (create or replace own entry):** `auth.uid === $uid`; root `active/{uid}` does not exist; an existing entry has no `claim`; `at === now`; `v === PROTOCOL_VERSION`; no `claim` in the new value; no other children; and the same update writes the player's join stamp: NR `rate/{uid}/q/at === now`, root `…/at !== now`.
+- **Join (create or replace own entry):** `auth.uid === $uid`; root `active/{uid}` does not exist; NR `chal/{uid}` does not exist, so a join takes back a challenge to a friend (§4.20); an existing entry has no `claim`; `at === now`; `v === PROTOCOL_VERSION`; no `claim` in the new value; no other children; and the same update writes the player's join stamp: NR `rate/{uid}/q/at === now`, root `…/at !== now`.
 - **The join stamp `rate/{uid}/q` = `{at}`:** `at === now`, at least 2 s after the stored one (`QUEUE_JOIN_GAP_MS`). Written by its owner only, never deleted. Each join changes what every searcher reads, and a leave deletes the entry, so the entry can't keep the time. Leaving needs no stamp and no gap. The ranked queue has none (§4.12): a join there takes a verified account, its own rating row, no ban and `flags/ranked`.
 - **Leave:** the owner may always delete its own entry (also through `onDisconnect().remove()`).
 - **Stale delete:** anyone signed in may delete an existing entry when its owner's presence is not on (`presence/{uid}` missing, or its `on` is not `true`) and `now - data.at >= queueStaleMs`.
@@ -298,7 +305,7 @@ The path builders throw on a malformed uid, mid, seq or key, so bad data can nev
 
 A mid string, for casual and ranked matches alike.
 
-- **Set:** only in the pairing update: `!data.exists()`; `newData` is a string with the mid format, naming a match created in this update (root `matches/{m}/meta` absent, NR present) whose NR `a === auth.uid` and whose NR `a` or `b` is `$uid`.
+- **Set:** only in the pairing update, or with the yes to a challenge (§4.20): `!data.exists()`; `newData` is a string with the mid format, naming a match created in this update (root `matches/{m}/meta` absent, NR present) whose NR `a === auth.uid` and whose NR `a` or `b` is `$uid`.
 - **Clear (delete only):** by `$uid` or by the other participant of the match `data.val()`, once NR `matches/{data}/result/void` or `…/dispute` exists (so also in the same update that writes it); by `$uid` alone while it has a `…/claim`, because the lock brings its owner back to a claim that they can still dispute; or by either of the two when `$uid` has no seat in that match: root `matches/{data}/meta` does not exist, or neither its `a` nor its `b` is `$uid` (two others used a pruned match's id again). Never edited.
 - **A delete that changes nothing** is allowed to anyone signed in: no data before, none after. So a lock that is already gone can't refuse a whole apply or dispute (fact 10). A lock that names another match still does (§6.12). A signed-in player can therefore find out whether somebody has a lock.
 - **Read:** the owner only.
@@ -307,8 +314,9 @@ A mid string, for casual and ranked matches alike.
 
 `{a: uid, b: uid, mode: 'casual' | 'ranked', v: number, at: number}`; a ranked match also has `ra`, `rb`, `ga`, `gb`, `sa`, `sb` (numbers), `qa`, `qb` (strings) and `pl` (boolean). `a` created the match; the engine's `player1` is `a`, `player2` is `b`.
 
-- **Create once, in the pairing update, in both modes:** `!data.exists()`; `$mid` has the mid format; `a === auth.uid`; `b` is a string with the uid format other than `a` (check before building paths from it); **the id is new to both:** an id under which either player `x` has a history row or a dispute record (root `history/{x}/{mid}` or `mod/disputes/{mid}_{x}`), or whose root `rk/dz/{x}/m` it is, is refused. The pairing client picks the id, and the prune deletes old matches but keeps those rows: a new match under such an id could never be applied or disputed, or its first dispute could leave that player's count out. A push id is always new; `v === PROTOCOL_VERSION`; `at === now`; root `presence/{b}` exists with `on === true`; root `active/{a}` and `active/{b}` do not exist, and NR both are `$mid`; **no block in either direction**: neither root `blocks/{a}/{b}` nor root `blocks/{b}/{a}` exists (SOCIAL.md). No other children. Then one of:
+- **Create once, in the pairing update or with the yes to a challenge:** `!data.exists()`; `$mid` has the mid format; `a === auth.uid`; `b` is a string with the uid format other than `a` (check before building paths from it); **the id is new to both:** an id under which either player `x` has a history row or a dispute record (root `history/{x}/{mid}` or `mod/disputes/{mid}_{x}`), or whose root `rk/dz/{x}/m` it is, is refused. The pairing client picks the id, and the prune deletes old matches but keeps those rows: a new match under such an id could never be applied or disputed, or its first dispute could leave that player's count out. A push id is always new; `v === PROTOCOL_VERSION`; `at === now`; root `presence/{b}` exists with `on === true`; root `active/{a}` and `active/{b}` do not exist, and NR both are `$mid`; **no block in either direction**: neither root `blocks/{a}/{b}` nor root `blocks/{b}/{a}` exists (SOCIAL.md). No other children. Then one of:
 - **Casual** (`mode === 'casual'`, none of the ranked fields). Consent: root `mm/q/{a}` and `mm/q/{b}` exist, both without `claim` and with `v === PROTOCOL_VERSION`; NR `mm/q/{a}/claim/m === $mid` and NR `mm/q/{b}/claim/m === $mid`.
+- **Casual, out of a challenge** (`mode === 'casual'`, none of the ranked fields; §4.20). `config/flags/challenge === true`. Consent: root `chal/{b}` has `to === auth.uid`, `v === PROTOCOL_VERSION`, no `r`, and a number `at` with `now - at < challengeMs`; NR `chal/{b}/r === $mid`; root `friends/{a}/{b}` and `friends/{b}/{a}` exist; and NR neither player has an entry in `mm/q` or `mm/r`.
 - **Ranked** (`mode === 'ranked'`, all of the ranked fields). Everything a rating change depends on is checked here and frozen:
   - the creator is a `POSTER` (§4.11; `b` proved the same when it joined) and `config/flags/ranked === true`;
   - consent as above, on `mm/r`;
@@ -419,6 +427,7 @@ Signed in means any user, guests included. A single read is one key, never the l
 - `presence/{uid}`: signed in. `presence` itself: only the online query of §4.1.
 - `mm/q` and `mm/r`: only the query of §4.2, with `n ≤ QUEUE_QUERY_MAX` and `n ≤ RANKED_QUEUE_QUERY_MAX`; the single entry: the owner.
 - `active/{uid}`, `rk/pend/{uid}`: the owner.
+- `chal`: only a player's query for the challenges to themselves (§4.20), with `n ≤ CHALLENGES_QUERY_MAX`; the single row: the challenger.
 - `matches/{mid}` and everything under it: the two participants, and admins, who replay disputed games.
 - `usernames/{key}`, `profiles/{uid}`, `ratings/{uid}`, `wallet/{uid}`: signed in, single reads. Either player needs both players' rows to build an apply.
 - `ach/{uid}`: signed in, the whole node of one player. `shop/{uid}`: the owner.
@@ -476,7 +485,7 @@ The rules know who is asking from the token and a few nodes. They use these name
 
 **`mm/r/{uid}`** = `{at, v, r, claim?}`: the ranked queue. It works like `mm/q` (§4.2), with these differences:
 
-- **Join** also needs: `POSTER`; `config/flags/ranked === true`; no root `rk/pend/{uid}`; `r` is a number equal to root `ratings/{uid}/r`, so the ratings row comes first; the daily cap is not reached (root `ratings/{uid}/dd !== DAY`, or its `dn < config/limits/rankedPerDay`); root `rk/dz/{uid}/n` is absent or `< config/limits/maxOpenDisputes`; not `RBAN($uid)`; no NR `rk/wt/{uid}`: a join deletes a ticket that was left open, in the same update.
+- **Join** also needs: `POSTER`; `config/flags/ranked === true`; no root `rk/pend/{uid}`; `r` is a number equal to root `ratings/{uid}/r`, so the ratings row comes first; the daily cap is not reached (root `ratings/{uid}/dd !== DAY`, or its `dn < config/limits/rankedPerDay`); root `rk/dz/{uid}/n` is absent or `< config/limits/maxOpenDisputes`; not `RBAN($uid)`; no NR `rk/wt/{uid}`: a join deletes a ticket that was left open, in the same update. A challenge to a friend goes as in §4.2: no NR `chal/{uid}`.
 - **Leave**, **stale delete**, **too-old delete** and the query: the same.
 - **Claim slot:** the same, with NR `meta/mode === 'ranked'`.
 
@@ -542,7 +551,7 @@ A dispute (§4.9) stops the match. Its **record** puts it on the admins' list.
 <!-- contract-config:begin -->
 | Key | Value | Test value | Used by | Meaning |
 |---|---|---|---|---|
-| `version/engine` | 9 | 9 | clients | The `PROTOCOL_VERSION` a client must have. An older page says "Reload to update". |
+| `version/engine` | 10 | 10 | clients | The `PROTOCOL_VERSION` a client must have. An older page says "Reload to update". |
 | `season/k` | S1 | S1 | rules, clients | The current season's key: `lb/{season}`. |
 | `season/name` | Season 1 | Season 1 | clients | Its name. |
 | `season/start` | 0 | 0 | clients | When it began, in ms; 0 means from the start. |
@@ -550,6 +559,7 @@ A dispute (§4.9) stops the match. Its **record** puts it on the admins' list.
 | `flags/chat` | true | true | rules, clients | The lobby chat accepts posts. |
 | `flags/dm` | true | true | rules, clients | Friends can write to each other. |
 | `flags/chatRead` | all | all | rules, clients | Who may read the lobby chat (`CHAT_READ_MODES`). |
+| `flags/challenge` | true | true | rules, clients | Friends can challenge each other, and accept (§4.20). |
 | `elo/start` | 1200 | 1200 | rules, clients | The first rating. |
 | `elo/floor` | 100 | 100 | rules, clients | No rating falls below it. Never change it during a season. |
 | `elo/place` | 10 | 2 | rules, clients | Placement games: while either player has fewer ranked games, neither rating moves. It also takes this many to be on the board. Never change it during a season. |
@@ -583,6 +593,9 @@ A dispute (§4.9) stops the match. Its **record** puts it on the admins' list.
 | `limits/blkDay` | 30 | 3 | rules, clients | Blocks per UTC day. |
 | `limits/dispMs` | 600000 | 300 | rules, clients | Records of casual disputes: ms between two. |
 | `limits/dispDay` | 20 | 3 | rules, clients | Records of casual disputes per UTC day. |
+| `limits/chalMs` | 5000 | 300 | rules, clients | Challenges to friends: ms between two. |
+| `limits/chalDay` | 100 | 5 | rules, clients | Challenges to friends per UTC day. |
+| `limits/chalAgainMs` | 30000 | 1000 | rules, clients | Challenges to friends: ms between two to the same friend. |
 | `sp/game` | 10 | 10 | rules, clients | SP for an applied ranked game, won or lost. |
 | `sp/firstWin` | 30 | 30 | rules, clients | SP on top for the first ranked win of the UTC day. |
 | `shop/bone` | 200 | 200 | rules, clients | What the card back color "bone" costs, in SP (§4.16). |
@@ -597,7 +610,7 @@ A dispute (§4.9) stops the match. Its **record** puts it on the admins' list.
 - **`cups/{k}`**, the calendar of the Saturday Cup: `{from, to, end}`, server times. `k` is the UTC day on which its hours begin (`CUP_KEY_RE`, `isCupKey(v)`), for example `2026-12-26`. `from` and `to` bound when a game has to be paired, `end`, an hour later, when its points can be handed in (§4.17). `from` to `to` must lie inside one UTC day, because the daily caps count per UTC day. `tools/config/cups.mjs` writes the next weeks; a week can be moved or left out there. The files of `tools/config` have none: without a calendar there is no cup.
 - **Lengths** (`chatMaxLen`, `dmMaxLen`, `mchatMaxLen`, and the fixed ones of §3) count UTF-16 units in the rules exactly as JavaScript's `text.length` does, so a client can count with that.
 - **What is missing closes its feature.** A rule that compares with a missing value denies (fact 4). Clients check first and say "unavailable", never an error.
-- **Write:** an admin may write `flags/ranked`, `flags/chat` and `flags/dm` (booleans) and `flags/chatRead` (one of `CHAT_READ_MODES`), never delete them. `configFlagUpdate()` adds the log entry (`act` `flag`); the rules check that the entry tells the truth but can't demand it, because a flag has no room for its id. An admin also writes `news/{slot}` (below). Everything else is written from the console or a tool.
+- **Write:** an admin may write `flags/ranked`, `flags/chat`, `flags/dm` and `flags/challenge` (booleans) and `flags/chatRead` (one of `CHAT_READ_MODES`), never delete them. `configFlagUpdate()` adds the log entry (`act` `flag`); the rules check that the entry tells the truth but can't demand it, because a flag has no room for its id. An admin also writes `news/{slot}` (below). Everything else is written from the console or a tool.
 - **News (`news/{n0..n4}`, all optional):** what the lobby's banner says: `t` the title (at most `NEWS_TITLE_MAX`), `b` the text (at most `NEWS_TEXT_MAX`), `go?` a place inside the game it leads to (`NEWS_PLACES`; never an address), shown from `from` until `end` by the server's time, and `log`, the id of the write's own `mod/log` entry (`act` `news`, `tgt` the slot, the same `t` and `end`). Admins only, through `newsUpdate()`; here the rules do demand the entry. Nobody deletes a slot: taking a piece down is writing it with an `end` that has passed, and an old one stays until its slot is used again. Clients hide what is outside its time, show at most five, and treat a malformed slot as empty (`src/net/news.ts`). News travels with `/config`, so it costs no read of its own.
 - **Read:** everyone.
 
@@ -722,6 +735,22 @@ What Willow has learned from one player, for that player's own games against her
 
 **The device** keeps a copy (§9), so Willow learns also without a connection; `src/net/lineageRows.ts` brings the two into step at the next online visit.
 
+### 4.20 Challenges to friends: `chal/{uid}`
+
+A player challenges a friend to a match, and it starts once the friend says yes (the owner, 29 Dec 2026: "both players must accept the challenge to start the match, cannot be queud for any other mtach making in order to use this function"). Writing the row is the challenger's yes. The rules make the match only out of such a row, so nobody comes into a match that they have not said yes to. §6.13 is how it goes.
+
+**`chal/{from}`** = `{to, n, at, v, r?}`: the friend `to`, the challenger's username `n`, when, the protocol version, and the friend's one answer `r`: the match, or `-` (`CHALLENGE_NO`). There is one row for each player, so one challenge at a time; the next one takes its place.
+
+- **Challenge** (`challengeUpdate(input, ts)`): `auth.uid === $from`; `config/flags/challenge === true`; `to` has the uid format (check before building paths from it); `n` is root `profiles/{from}/n`; `at === now`; `v === PROTOCOL_VERSION`; no `r` and no other children; root `friends/{from}/{to}` and `friends/{to}/{from}` exist, and no block in either direction; root `active/{from}` and `active/{to}` do not exist; NR `mm/q/{from}` and `mm/r/{from}` do not exist (the same update deletes them), nor root `mm/q/{to}` and `mm/r/{to}`; and it is **stamped** (`chal`, x = `to`, SOCIAL.md §4.1): `limits/chalMs` after the last one, at most `limits/chalDay` a day, and at most every `limits/chalAgainMs` to the same friend, by root `rate/{from}/chal`, whatever became of the last one. So a no brings a pause with it, and a challenge that is taken back and sent again can't ring at a friend all the time.
+- **Answer `chal/{from}/r`**, once (`!data.exists()`), by the friend (root `chal/{from}/to === auth.uid`): `-`, or a mid whose match this same update creates (root `matches/{r}/meta` absent) with NR `meta/a === auth.uid` and NR `meta/b === $from`. The match itself asks for the rest (§4.4): that the challenge is younger than `challengeMs`, that the two are still friends, and that nobody plays or waits in a queue.
+- **Delete:** the challenger or the friend, at any time. The challenger takes it back, clears it after the answer, or loses its connection (`onDisconnect().remove()`). A friend's client clears away a row that is older than three times `challengeMs`: nobody else will.
+- **Read:** the challenger reads its own row. Each player reads the challenges to them, `orderByChild('to').equalTo(me).limitToFirst(n)` on `chal` with `n <= CHALLENGES_QUERY_MAX` (`.indexOn: ["to"]`). Nobody reads anybody else's.
+- **Nothing to prune:** at most one row of about 110 bytes for each player, and it is worth nothing after `challengeMs`.
+
+**What the match counts for** is what a quick match counts for, because it is one (`mode: 'casual'`): it goes into both lists of past games (§4.18), its feats count for the achievements that any match can bring (§4.15), and it moves no rating, SP, history, cup or first win of the day. Nothing in it says that it began with a challenge. `a` is the friend who said yes, `b` the challenger; who begins is drawn as in every match (§7), and no list or count goes by the seat.
+
+**No account, no friends:** guests can't challenge or be challenged. A muted player can (a challenge has no words), and so can one who is banned from ranked.
+
 ## 5. Action vocabulary and encoding
 
 The 30 actions are `GameAction` in `willow/src/game/actions/types.ts`. `parseAction` accepts exactly these shapes: the listed keys and no others, the listed types, and the cross-field checks. A key whose value is `undefined` counts as absent (JSON drops it); `null` is never valid. Id lists hold 1 to `ACTION_MAX_IDS` distinct card ids.
@@ -729,7 +758,7 @@ The 30 actions are `GameAction` in `willow/src/game/actions/types.ts`. `parseAct
 | `t` | Fields | Family | Online notes |
 |---|---|---|---|
 | `selectAncient` | `defId`: Ancient id | ancients | Never in the online log: the setup picks are replayed as these (§7). |
-| `reselectAncient` | `defId`: Ancient id | ancients | After a Grow or an `exileCancel`. |
+| `reselectAncient` | `defId`: Ancient id | ancients | The new Ancient of a Grow or an `exileCancel`, before anything else (§7, §8). |
 | `advancePhase` | none | turn | |
 | `endTurn` | none | turn | |
 | `passPriority` | none | priority | |
@@ -776,7 +805,7 @@ Duplicate ids in a list are rejected because no legal action has them and today'
 ### 6.1 Lobby
 
 1. An account is signed in already; anyone else signs in anonymously, with the guest name `Guest-` plus 4 digits.
-2. Connect to the database only when the player enters Online (Spark allows 100 connections; local Willow games use none).
+2. Connect to the database only when the player enters Online (Spark allows 100 connections). A game against Willow uses none, unless the player searches meanwhile (§6.2) or friends can challenge them there (§6.13).
 3. Presence as in §4.1, `st: 'lobby'`. Show how many are online, on every tab, and the list from the one presence query; render names with `textContent` only.
 
 ### 6.2 Queue and pairing
@@ -789,7 +818,7 @@ This is the casual queue. The ranked one works the same way on `mm/r`; §6.12 ha
 4. **Pair:** `mid = push(ref(db, 'matches')).key`, then `update(ref(db), pairUpdate(mid, me, them, TS))`. It writes `matches/{mid}/meta`, both `claim` slots and both `active` locks, all or nothing. A permission error means someone else won the race: re-evaluate, and look at your own entry again first (it may have been claimed or deleted meanwhile; write it again if it is gone).
 5. **Both players then** delete their own queue entry (and cancel its onDisconnect) and join the match (§6.3).
 
-A queued player may be paired at any moment, also while playing "Willow while you wait" (presence `st: 'willow'`). Its client must then join within `noShowMs`, or the match is voided as `noshow`.
+A queued player may be paired at any moment, also while playing "Willow while you wait" (presence stays `st: 'queue'`: to the others they search). Its client must then join within `noShowMs`, or the match is voided as `noshow`.
 
 ### 6.3 Join
 
@@ -858,7 +887,7 @@ An online game keeps time by the rules of MTG Arena. `game/clock.ts` works the c
 | Game clock | `gameClockMs` for the whole game, 15 minutes | Whenever the game waits for the player, from the moment it begins to. The first wait begins with the later Ancient pick. |
 | Turn clock | `turnClockMs` (61 s) in the player's own turn, `answerClockMs` (45 s) in the other player's, and what is added | The same, but only from `clockDelayMs` (2 s) after the game began to wait for them; while it goes on asking the same player in one turn, no new delay. What is used stays used until the turn ends. A new turn gives both players a full one. |
 
-**Added time** goes to the turn clocks, in seconds of `addedSecondMs`. What has a `*` fills a clock up to `answerClockMs` left at most, extra time not counted. A move that begins a new turn adds nothing.
+**Added time** goes to the turn clocks, in seconds of `addedSecondMs`. What has a `*` fills a clock up to `answerClockMs` left at most, and what has a `**` up to its own seconds left at most, extra time not counted. A move that begins a new turn adds nothing.
 
 <!-- contract-added-time:begin -->
 | When | The turn player | The other player |
@@ -872,9 +901,10 @@ An online game keeps time by the rules of MTG Arena. `game/clock.ts` works the c
 | `after` begins, so the damage is dealt | +7 | +7 `*` |
 | `play2` begins, or the turn goes past it to `end` | | +15 |
 | A final-blow window opens (§8) | +20, if they are the striker | +20, if they are the striker |
+| A new Ancient is asked for (§8) | +15 `**`, if they choose it | +15 `**`, if they choose it |
 <!-- contract-added-time:end -->
 
-The complete moves are `playCard`, `useAncient`, `exileCancel`, `sacrificeLandscape`, `discardThree`, `ritualDraw`, `ritualForm`, `study`, `evolve`, `nourish`, `lastBreath` and `sacAncientAndLandscapes`. A choice that one of them asks for adds nothing, nor does what can be done and undone, `cultivate` included, which is free and can change one being for another and back: so nobody gains time by going to and fro. In MTG Arena every attack has its step for the blockers. Here it goes by when nobody can block, and only its time stays. Arena has no final-blow window either: a player whose time in the other one's turn is used up would lose it unseen, so its striker gets 20 s for it.
+The complete moves are `playCard`, `useAncient`, `exileCancel`, `sacrificeLandscape`, `discardThree`, `ritualDraw`, `ritualForm`, `study`, `evolve`, `nourish`, `lastBreath` and `sacAncientAndLandscapes`. A choice that one of them asks for adds nothing, nor does what can be done and undone, `cultivate` included, which is free and can change one being for another and back: so nobody gains time by going to and fro. In MTG Arena every attack has its step for the blockers. Here it goes by when nobody can block, and only its time stays. Arena has no final-blow window either: a player whose time in the other one's turn is used up would lose it unseen, so its striker gets 20 s for it. And whoever has a new Ancient to choose has at least 15 s left for that, for the same reason: once the time is up they keep the one they have.
 
 - **The rope** is the last `ropeMs` (30 s) of a clock, shown while the player is asked.
 - **Extra time.** Each turn of their own that ends without the rope having shown on the turn clock counts for a player. Three of them (`quickTurns`), in a row or not, earn 30 s once (`extraTimeMs`), and a player keeps four at most (`extraTimeMax`); with four, no turn counts. Nobody begins with one. A turn clock that runs out takes the next one by itself, in either player's turn.
@@ -891,6 +921,7 @@ The complete moves are `playCard`, `useAncient`, `exileCancel`, `sacrificeLandsc
 |---|---|---|
 | `discard` | the player who owes a discard | discard the last card in hand |
 | `recycle` | the player of a used Cavern of the See (§8) | choose the last card of the opponent's hand |
+| `newAncient` | the player who has a new Ancient to choose, after a Grow or for a Cancel; the turn player first when both have (§8). Never in a final-blow window | keep the Ancient they have, or have none |
 | `finalBlow` | the striker, while its final-blow window's stack is empty (§8) | pass: the decline, which ends the game |
 | `stack` | the priority holder | log "Priority timed out — auto-passed." and pass |
 | `damageChoice` (after the blocks, before the last answers, §8) | the turn player | additive damage |
@@ -901,7 +932,7 @@ The complete moves are `playCard`, `useAncient`, `exileCancel`, `sacrificeLandsc
 | `main` (the two play phases, the attackers) | the turn player | `advancePhase`, with the attackers chosen so far |
 | `pregame` (never online, §7) | players without an Ancient, for `pregameMs` | abort, no contest |
 
-- **Auto-pass.** In a `stack`, `predamage`, `respond` or `blocks` window the pending player's own client may pass by itself when that player has nothing to respond with (`stopReasons()` in `game/legal.ts`; `match/online/autopass.ts`). An Ancient, a Cancel that could bring a new one and a spell in the yard count only where they couldn't wait until that player has priority again, because nearly everybody has one of them to use at nearly any time. A block that is declared can still be taken back, so the end of the blocks stays with the defender. Some `respond` windows go by as a rule, even with a card that could be cast, because the same card can be cast in a window near it that does stop (`isQuiet()`): the turn player's own, the end of the turn included, and the other player's in the draw step, in the play phases, after the damage, and after the attackers while nobody can block (nor the Insects of a Nest of Swarm that they still have). There only what waiting would lose stops it: an Ancient or a Study whose gain would be gone; a choice still owed; a spell of the hand that wins now, unless the player's own play phase is still to come; a loss that is near after the damage, or with the card that the other player has just drawn; and as one's own turn ends, a loss by that end or right after it, and a ritual that lies ready and takes one's own turn. It is an ordinary `passPriority`, sent 800 ms after the window came on screen (150 ms where there is nothing new to see: a window that goes by as a rule, or one over a card that the player has just cast), and not for a player who may have left (`missedDeadline()` in `match/autoPassSetting.ts`): one who has missed a deadline and not acted since (`state.timeouts`: a claimed timeout counts, but for `pregame` and `early`, and any move of their own sets the count back to 0), when the game had by then asked them for `answerClockMs` or longer without an answer (`clocks[uid].idle`). Somebody whose time ran out while they were playing is only slow, and without auto-pass the next turn would stand still in its first window. While it is held like that, its switch says that it is paused. Against Willow it works the same way (`match/local/WillowDriver.ts`), with the same switch (`AUTO_PASS_STORAGE_KEY`).
+- **Auto-pass.** In a `stack`, `predamage`, `respond` or `blocks` window the pending player's own client may pass by itself when that player has nothing to respond with (`stopReasons()` in `game/legal.ts`; `match/online/autopass.ts`). An Ancient, a Cancel that could bring a new one and a spell in the yard count only where they couldn't wait until that player has priority again, because nearly everybody has one of them to use at nearly any time. An Ancient can't wait while a Grow of its player's own lies on the stack, which takes its place. A block that is declared can still be taken back, so the end of the blocks stays with the defender. Some `respond` windows go by as a rule, even with a card that could be cast, because the same card can be cast in a window near it that does stop (`isQuiet()`): the turn player's own, the end of the turn included, and the other player's in the draw step, in the play phases, after the damage, and after the attackers while nobody can block (nor the Insects of a Nest of Swarm that they still have). There only what waiting would lose stops it: an Ancient or a Study whose gain would be gone; a ritual's target that is still to choose; a spell of the hand that wins now, unless the player's own play phase is still to come; a loss that is near after the damage, or with the card that the other player has just drawn; and as one's own turn ends, a loss by that end or right after it, and a ritual that lies ready and takes one's own turn. It is an ordinary `passPriority`, sent 800 ms after the window came on screen (150 ms where there is nothing new to see: a window that goes by as a rule, or one over a card that the player has just cast), and not for a player who may have left (`missedDeadline()` in `match/autoPassSetting.ts`): one who has missed a deadline and not acted since (`state.timeouts`: a claimed timeout counts, but for `pregame` and `early`, and any move of their own sets the count back to 0), when the game had by then asked them for `answerClockMs` or longer without an answer (`clocks[uid].idle`). Somebody whose time ran out while they were playing is only slow, and without auto-pass the next turn would stand still in its first window. While it is held like that, its switch says that it is paused. Against Willow it works the same way (`match/local/WillowDriver.ts`), with the same switch (`AUTO_PASS_STORAGE_KEY`).
 - **A final-blow window** (§8) waits on the striker as `finalBlow` only while the window's stack is empty. Once the striker has cast a blow, the window's stack is the `stack` kind like any other: it names the priority holder (the striker after each blow, its own or the opponent's answer; the opponent after the striker's pass), and its default is a pass.
 
 ### 6.9 Abandon
@@ -1000,6 +1031,20 @@ If neither player ever comes back, nobody else is affected.
 - Carol has 3 games, Dave 40, so `pl` is true. Whoever wins, neither rating moves; both count the game, and only Dave has a board row.
 - Erin, rated 110, loses 16: `db` or `da` says -16, her rating stops at 100, and her history says -10.
 
+### 6.13 Challenging a friend
+
+`src/net/challenge.ts`, one for the page (`createChallenges()`), because a challenge goes on while the player walks through the game; `ownChallenges(client)` gives it to the screens.
+
+1. **Before the press.** `obstacleOf()` says what stands in the way, from what the page knows: challenges are switched off, the other one is no friend, this player plays, searches or has a challenge out, the friend is offline, in a match or searches, or was challenged a moment ago. It is there to say so on the button; the rules check all of it again (§4.20). **A game against Willow is not in the way.** An account that goes to her from the lobby and has friends keeps its connection there while challenges are switched on, and its presence says `st: 'willow'` (`atWillow()`), or `queue` while it searches meanwhile. The challenge comes up over her board, and a yes ends that game.
+2. **Challenge:** `onDisconnect(chal/{me}).remove()` and then `update(ref(db), challengeUpdate({from: me, n, to, day, rate}, TS))` right behind it, through `limitedAct()` (SOCIAL.md §6.2). The server takes things in the order in which they were sent, so the row never stands there without what removes it. While it is out, the page holds its connection (`retainOnline()`).
+3. **Wait:** follow `chal/{me}` for the answer, and `presence/{to}`. A mid in `r`: open that match. `-`: the friend said no. The friend offline or in a match for longer than a connection takes to blink (5 s): give up. No answer: give up a second after `challengeMs`, since a yes in the last moment is still on its way. The row is gone without the page having taken it away: it went with the connection (step 5), or the player searches now, here or on another device.
+4. **Give up** (or take back): delete the row, wait for the answer, and only then read `active/{me}` and that match's meta: a yes that the server took before the delete has made a match, and it counts. The two clients can't know who was first; the server does.
+5. **The connection is gone:** so is the challenge. The server removes the row, and the SDK plays the same delete on the page's own copy at once. The page says so, and it looks as in step 4 when the connection is back, for at most `noShowMs`: the friend's yes may have been faster. So the match can open after the page has shown an end.
+6. **The friend** follows the challenges to them for as long as the page has a connection, has a username and challenges are switched on, and offers each one until `at + challengeMs`. **Yes:** end an own search first (`mm.cancel()`), then `mid = push(ref(db, 'matches')).key` and `update(ref(db), acceptChallengeUpdate(mid, me, from, TS))`. Both go to the match (§6.3). A refusal needs one more look at `active/{me}`, because the answer of a first try can have been lost with the connection, a second device can have been faster, or somebody whom this player had challenged has said yes at that moment. **No:** `declineChallengeUpdate(from)`.
+7. **A friendship that ends** takes the challenge between the two with it. The client that removes or blocks the friend says no to theirs and takes its own back (`partWith()`); the rules would refuse the yes.
+8. **Two friends who challenge each other** have both said yes: the smaller uid accepts the other's challenge at once, the other one after 1.5 s if nothing has come by then. The locks let only one of the two through.
+9. **While an update of its own is unanswered,** the SDK shows the page its own copy of it (§6.2, step 2): `active/{me}` and the match of a yes that is about to be refused. So a lobby shows no "Match in progress" while a yes is on its way.
+
 ## 7. What the engine must guarantee (for `rng`, `reduce-a`, `reduce-b`, `match-core`)
 
 - **Genesis:** `createInitialGameState(mid, meta.a, meta.b, {seed, now: meta.at, cfg: onlineGameConfig()})` (`CreateGameOptions` of `engine.ts`; `seed` from §6.4). Card ids run `c0`…`c63` for `a` and `c64`…`c127` for `b`. `cfg` is part of the state and its digest, so both peers must use exactly `onlineGameConfig()` (§3), and tests pass `onlineGameConfig(TEST_LIMITS)`.
@@ -1008,8 +1053,8 @@ If neither player ever comes back, nobody else is affected.
 - **The first step of a turn:** online the move that ends a turn also takes the next one through `replenish`, because nobody acts in it (§8): the next turn begins in `draw`, with the cards drawn. So no state of an online log stands in `replenish`. Against Willow the game stops there for a second, for the eye.
 - **Timeless digest:** `h` = `digest(state, {timeless: true})` (`game/digest.ts`: drops `startedAt`, `clocks` and the deadline's times: `at`, `since` and `from`; the rest of the deadline stays in), for the start marker and every move. The writer computes `h` and `toAct` before the server assigns `at`, using its `serverNow()` estimate, while peers replay with the server's `at`; the clocks and the deadline worked out from `ctx.now` therefore differ by the latency between them, and only a digest without them can agree. `toActOf()` must not depend on `ctx.now` either. Legality may depend on `ctx.now` only through the `claimTimeout` deadline gate (the reducer's only use today), and the replay keeps `turnGraceMs` of margin beyond it. What a claimed timeout does, a loss on time or the default, depends on the entries before the claim and their times, and never on the claim's own time, because its writer signs the outcome in `h` before the server stamps it (§6.8).
 - **toActOf(state):** `''` when the state has a winner; otherwise the single actor of `getPending(state)`. While the game runs online, `getPending` names exactly one actor (every post-start kind has one).
-- **Turn ownership:** online (`ctx.online`), once both Ancients are chosen, the reducer refuses every action whose actor is not `getPending(state).actors[0]`, with the reason `it is not your turn`. The exceptions are `concede`, `claimTimeout` and `claimAbandon`, which keep their own gates (rules 2–4 of §4.7). The check comes after the action's own gate, so a move that is illegal anyway keeps that gate's reason. The moves that need no priority (a landscape's sacrifice, three cards for one, the ritual zone's, a held ritual target, the choice of a new Ancient) are therefore available online only while that player is `toAct`; against Willow they are open at any time.
-- **A choice that is owed** (`GameState.pendingDiscard`, `pendingRecycle`): until it is made, the player who owes it may only make it (`discard`, or `recycle` after a Cavern of the See), `concede`, `claimTimeout` or `claimAbandon`. While a card of the other player's hand is chosen, that player too may do no more than the last three, against Willow as well: the hand stays as it is. `claimAbandon` is accepted in every state where `concede` is, a choice owed by either player and a final-blow window included; it is refused only before both Ancients are picked (§6.9). Its window stays the rules' (rule 4 of §4.7: the opponent's match presence off for `abandonMs`).
+- **Turn ownership:** online (`ctx.online`), once both Ancients are chosen, the reducer refuses every action whose actor is not `getPending(state).actors[0]`, with the reason `it is not your turn`. The exceptions are `concede`, `claimTimeout` and `claimAbandon`, which keep their own gates (rules 2–4 of §4.7). The check comes after the action's own gate, so a move that is illegal anyway keeps that gate's reason. The moves that need no priority (a landscape's sacrifice, three cards for one, the ritual zone's, a held ritual target) are therefore available online only while that player is `toAct`; against Willow they are open at any time.
+- **A choice that is owed** (`GameState.pendingDiscard`, `pendingRecycle`, `PlayerGameState.needsNewAncient`; `owedChoice()` in `game/pending.ts`): until it is made, the player who owes it may only make it (`discard`, `recycle` after a Cavern of the See, or `reselectAncient` after a Grow or for a Cancel), `concede`, `claimTimeout` or `claimAbandon`. While a card of the other player's hand is chosen, that player too may do no more than the last three, against Willow as well: the hand stays as it is. The same while the other player chooses a new Ancient: the game waits for that, wherever it stands and whoever has priority, and goes on from there with the same priority (version 10). Of two new Ancients the turn player's comes first. In a final-blow window nobody chooses one. `claimAbandon` is accepted in every state where `concede` is, a choice owed by either player and a final-blow window included; it is refused only before both Ancients are picked (§6.9). Its window stays the rules' (rule 4 of §4.7: the opponent's match presence off for `abandonMs`).
 - **A final-blow window** (`GameState.finalBlow`, §8), in both modes: while a window is open the reducer accepts only the final blow's moves. The striker may harvest (`sacrificeLandscape`), cast an Ignite or Spike from its hand at the opponent (`playCard`), and pass (`passPriority`; on the window's empty stack the pass is the decline). The opponent may act only once it holds priority, after the striker's pass, and then only cast an Ignite or Spike at the striker, harvest while it is below 1 WP, or pass. Every other action is refused, except `concede`, `claimTimeout`, a choice that is owed and, online, `claimAbandon`, which stay open to both players under their own gates. The window's gate comes right after the gate of an owed choice, before the action's own gate; a move it lets through still needs that gate (priority, for instance) and, online, turn ownership.
 - **The clocks** (online only; `game/clock.ts`, §6.8): `cfg.clock` holds their limits, and a game whose `cfg` has none has no clocks: games against Willow. They begin once both Ancients are chosen. After each move of the pending player, each claimed timeout and the move that ends the game, `withClocks()` takes the time of the wait that is over from the clocks of the player who was asked, gives both a full turn clock when a new turn has begun, or else adds what the move and the step add, and sets the next deadline (`computeDeadline()`). `clocks[uid]` is `{used, length, rope, quick, extra, game, idle}`: what is used of the turn clock, and how long it is with the time added; whether the rope has shown in this turn of theirs; the turns without it since the last extra time, and the extra times left; what is used of the game clock; and how long they were asked since they last answered by themselves. All of it depends on `ctx.now`, so the timeless digest leaves it out. Both peers count from the same server times, so they agree all the same.
 - **Ending:** the reducer sets `winner` and `endReason` (§6.7); an online log never ends with `aborted`.
@@ -1062,7 +1107,7 @@ A game against Willow and an online game have one set of rules: every move has o
 - **Cancel takes the card it names.** `target` is the id of a stack entry (`StackEntry.id`), and the Cancel's own entry keeps it. When the Cancel resolves it takes that entry off the stack, wherever it lies by then, and the card goes to its owner's yard unresolved; WP already paid is not refunded. The history of the stack keeps which Cancel took it (`StackPlay.takenBy`), for the stack ritual. If the entry has left the stack by then, the Cancel does nothing.
 - **It needs a card to take.** On an empty stack a Cancel is refused and stays where it was. The target is required and must be on the stack.
 - **Its ritual** (it also exiles the opponent's yard) needs five cards in its player's yard besides the Cancel itself, which lies there already when it resolves. The card it takes goes to the yard after that.
-- **A Cancel for a new Ancient.** `exileCancel` puts a Cancel of the hand into the exile for what casting it costs, and its player chooses a new Ancient (`reselectAncient`), which takes the place of the one on the table, if there is one. It needs priority, does not go onto the stack, and nobody may answer it.
+- **A Cancel for a new Ancient.** `exileCancel` puts a Cancel of the hand into the exile for what casting it costs, and its player chooses a new Ancient (`reselectAncient`) before anything else happens, which takes the place of the one on the table, if there is one. It needs priority, does not go onto the stack, and nobody may answer it.
 - **Using an Ancient is giving it up.** It leaves the table for the pile outside the game, from where a Grow or a Cancel can bring it again. Whoever holds priority may use theirs in every step in which a card can be cast, and over cards on the stack.
 - **Nobody answers an Ancient.** The player who used it keeps priority, and a new round of passes begins, as after anything they do. The same goes for an exiled Cancel.
 - **Ignites add up.** Each Ignite deals 1 more for every other Ignite cast since the stack was last empty, one that has resolved already included, that no Cancel has taken or will take. What the Cancels still on the stack will take is worked out when the Ignite resolves, from the top down (`foreseenPlays()`): every Cancel not itself taken by a Cancel above it takes the entry it is aimed at. A countered Ignite does nothing, so it adds nothing to the others either.
@@ -1077,10 +1122,10 @@ A game against Willow and an online game have one set of rules: every move has o
 - **Misty Isle** prevents all damage for the rest of the turn it was used in (`GameState.mistTurn`): in combat, and of spells, Ancients, rituals and Study. A spell can be cast all the same, and costs what it costs.
 - **Last Breath** needs only priority. It exiles its player's yard, sets their WP to 1, and prevents all damage from then until the turn ends, as Misty Isle does and by the same field (version 8, the owner's rule of 26 Dec 2026): also of what lies on the stack already, and to both players. What is paid is no damage, so whoever pays their last WP afterwards still loses. In a final-blow window it is refused.
 - **Cavern of the See** lets its player look at the opponent's hand and then choose a card of it (`recycle`; nothing is owed when that hand is empty). The card goes into its owner's deck, which is shuffled, and its owner draws a card.
-- **Grow** brings a new Ancient also when no landscape is left in the deck. A player's second Grow in one turn costs twice its price, the third three times (`PlayerGameState.castThisTurn`).
+- **Grow** does all it says as it resolves (version 10): its landscape comes into play, and then its player chooses a new Ancient (`needsNewAncient`, the wait `newAncient`), in either player's turn and whatever still lies on the stack. The game waits for that choice, and only then both may act again and the next card can resolve. So the new Ancient can be used before the card under the Grow resolves, and the old one can't be used any more. Only the two Grows of an Ancient Stasis wait: Grow, Grow, one from each player, one right after the other, neither of them taken by a Cancel, and neither's player asked for the new Ancient yet (`StackPlay.asked`). Of three Grows in turns these are the first two. The ritual may still stop these two. Their choice comes with the card that breaks the Stasis, or when the stack is empty, if another ritual came before it. Every other Grow of the stack brings its Ancient as usual, and each Grow asks once. A Grow brings a new Ancient also when no landscape is left in the deck. A player's second Grow in one turn costs twice its price, the third three times (`PlayerGameState.castThisTurn`).
 - **Stack rituals come after the stack** (version 7, the owner's rule of 24 Dec 2026): only once the last card has left the stack does the stack ritual happen that the cards cast since it was last empty complete, one right after the other, by either player (`findStackRitual()`). At most one happens for one stack, the first in the order of the list. A move raises one message per ritual, in order (`pendingRitualPopup` holds them, `ritualMessages` splits them; the reducer emits one `popup` event each).
-- **A countered card breaks a stack ritual** (version 8, the owner's rule of 27 Dec 2026), unless the Cancel that took it is a card of the same ritual. Grow, Cancel draws a card for each player also when that Cancel takes that Grow. In Grow, Grow, Cancel the Cancel takes the second Grow from outside, so Ancient Stasis fails: the first Grow brings its new Ancient, and the second Grow and the Cancel draw a card for each player.
-- **After the ritual** comes STACK WAR: once five cards have lain on the stack together, whoever played the last card before it was empty draws one (`stackWarPlayer`). Then everybody whose Grow resolved chooses a new Ancient, unless Ancient Stasis stopped it.
+- **A countered card breaks a stack ritual** (version 8, the owner's rule of 27 Dec 2026), unless the Cancel that took it is a card of the same ritual. Grow, Cancel draws a card for each player also when that Cancel takes that Grow. In Grow, Grow, Cancel the Cancel takes the second Grow from outside, so Ancient Stasis fails: the first Grow brings its new Ancient as it resolves, and the second Grow and the Cancel draw a card for each player.
+- **After the ritual** comes STACK WAR: once five cards have lain on the stack together, whoever played the last card before it was empty draws one (`stackWarPlayer`). Then the new Ancients: of the card that resolved last, if it is a Grow, and of every Grow whose choice had to wait, but not of the two that an Ancient Stasis stops.
 - **Double Cancel Spike:** after the stack, both Cancels are free: what each of them cost (`StackEntry.paid`) goes back to whoever paid it; and the Spike deals 2 more, at its target if that is still there (a being in play, or the player), but nothing when the Spike was cancelled. The 2 more are judged as any damage is (a zero opens a window or ends the game). A payer at 0 WP is judged when the last entry leaves the stack, before the ritual, so its refund does not save them.
 
 **The win check and the final blow** (the owner's rules C3 and C4, and the owner's 0 WP rules, 3 Dec 2026):
@@ -1114,7 +1159,7 @@ Every client of this version decides winners this way. One that doesn't would di
 
 ## 10. What this guarantees, honestly
 
-**The rules guarantee, in every match:** who wrote each record (`by === auth.uid`, participants only); consent to pairing (both queued, unclaimed, online, neither blocking the other; one active match each); that no match takes an id under which either of its players has a history row or a dispute record; write-once move order (seq + 1, action and head in one update, frozen once any result exists); turn ownership (only `toAct`, except concede, timeouts `turnGraceMs` after the last move or the end of a game clock, and abandon after `abandonMs`); that nobody plays on once their game clock, by the times in the head, has been over for `turnGraceMs`; at most `maxActsPerPlayer` actions each; server-time stamps and every deadline but the turn clock's; that a game-over claim arrives only with its ending move, that a win by the game clock (`time`) is a true one by the times in the head, and that a forfeit claim really timed out; that a result becomes final only through a forfeit they checked, a concede, the opponent's consent or `disputeWindowMs` without a dispute, and then stays final; sizes and shapes of every write.
+**The rules guarantee, in every match:** who wrote each record (`by === auth.uid`, participants only); consent to pairing (both queued, unclaimed, online, neither blocking the other, or one of them challenged the other, a friend, less than a minute before the other's yes; one active match each); that no match takes an id under which either of its players has a history row or a dispute record; write-once move order (seq + 1, action and head in one update, frozen once any result exists); turn ownership (only `toAct`, except concede, timeouts `turnGraceMs` after the last move or the end of a game clock, and abandon after `abandonMs`); that nobody plays on once their game clock, by the times in the head, has been over for `turnGraceMs`; at most `maxActsPerPlayer` actions each; server-time stamps and every deadline but the turn clock's; that a game-over claim arrives only with its ending move, that a win by the game clock (`time`) is a true one by the times in the head, and that a forfeit claim really timed out; that a result becomes final only through a forfeit they checked, a concede, the opponent's consent or `disputeWindowMs` without a dispute, and then stays final; sizes and shapes of every write.
 
 **And in ranked play:** that only an account with a verified inbox of its own plays; that the ratings and stakes of a pairing are the true ones, and the caps hold; that ratings, history, SP, pair counts and the board change exactly once for each final match, by exactly the table's amounts, with placement and the floor applied; that every disputed game is recorded and counted; that every ruling, review and changed count leaves a log entry nobody can edit; that an admin who plays names no winner of its own match, rules on no dispute it raised itself, and lowers its own count only by ruling on such a match; that an achievement shown by ratings, days or a match was earned; that nobody spends more SP than it has earned; and that no client can make anyone an admin.
 
@@ -1149,7 +1194,7 @@ Every client of this version decides winners this way. One that doesn't would di
 
 ## 13. Left to Phase 2
 
-- Challenges to friends, rematches, recent opponents, quick-chat phrases.
+- Rematches, recent opponents, quick-chat phrases.
 - Changing a username; a user lookup, general bans and a rating reset for admins.
 - A list of casual games; history holds ranked games only.
 - Commit-revealed Ancient picks. Hidden information needs a paid dealer, only if the owner asks.
@@ -1232,4 +1277,12 @@ Chat, friends, direct messages, blocks, reports, mutes, ranked bans and the mode
   - **Auto-pass** (§6.8) is held only for a player who may have left, no longer for one whose time ran out while they were playing.
   - **Gone:** the 30 s for each decision, the turn window of version 2 and three timeouts as a loss, with the limits `turnShownMs`, `turnMs`, `afkLimit`, `windowMs` and `windowShownMs`. A game against Willow still has 30 s for each decision, and its pause.
   - **Unchanged:** everything else: the moves and their encoding, the log, the default of each timeout, abandon, results and ranked play.
+- **v10, Tue 29 Dec 2026** (the owner: "BUG: grow didnt resolve when on top of the stack until the entire stack resolved"): a Grow does all it says as it resolves (§8). `PROTOCOL_VERSION` is 10, because a log with a Grow in it replays differently than on a version-9 client, and version 9 was released (1.5.5, 28 Dec 2026): a version-9 page asks for a reload once `config/version/engine` is 10, and the rules accept only `v === 10`.
+  - **The choice of a new Ancient is owed at once** (§6.8, §7, §8): the wait `newAncient`, beside `discard` and `recycle`. The game stands still for it, in either player's turn, with cards on the stack and without, after an exiled Cancel too. Before this the choice came when the stack was empty, and in the other player's turn it was refused until the game waited for its player again. A timeout keeps the Ancient that is there.
+  - **Time for the choice** (§6.8): whoever is asked for a new Ancient has at least 15 s left for it on the turn clock.
+  - **Ancient Stasis** holds back the choice of its two Grows, and of no other, and a card that breaks it lets the choice come. A Grow whose player has been asked (`StackPlay.asked`) is no card of it any more.
+  - **Two Grows of one player** in one stack ask twice, once each.
+  - **The game's log** names the new Ancient that was chosen, and says so when none comes yet because an Ancient Stasis lies in the stack.
+  - **Unchanged:** everything else: the order of the stack, the other stack rituals and when they come, the moves and their encoding, the clocks and what else adds to them, results and ranked play.
 - **The lobby's numbers** (Sun 27 Dec 2026; §3, §4, §4.1, §4.10, §4.17, §6.1, §10): everybody in the lobby sees how many players are online and how many mean to come to the cup. New are signing up for the Saturday Cup, `cup/{k}/in/{uid}`, `cup/{k}/n` and `rate/{uid}/cup`, and a row in `cup/{k}/s` asks for the player's sign-up in the same update. The lobby follows the players online on every tab and up to 101 of them. Nothing is played differently, so the protocol version stays; it comes with the release of version 9. A page from before it can't hand in a game of a player who has not signed up.
+- **Challenges to friends** (N35; §3, §4, §4.2 to §4.4, §4.12, §4.14, §4.20, §6.13, §10): a player challenges a friend from the lobby, and the match starts when the friend says yes. New are `chal/{uid}`, a third way to a casual match in the rule of the meta, `flags/challenge` and three limits in `/config`, and the rate kind `chal`. A join deletes the player's own challenge, and the rules take none while one stays. The presence status `willow` now says that friends can challenge the player at Willow; who searches meanwhile stays `queue`. Nothing is played differently, so the protocol version stays: a page from before it never writes a challenge and never sees one, so a challenge to it runs out. Rules and `/config` go live before the client.

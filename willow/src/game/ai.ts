@@ -12,9 +12,9 @@
 import type { CardInstance, GameState, PlayerGameState, StackEntry } from '../types';
 import type { ActionType, GameAction } from './actions/types';
 import { ANCIENTS, CARD_DEFS } from './constants';
-import { attackersInPlay, getOpponentState, getPlayerState } from './engine';
+import { attackersInPlay, getOpponentState, getPlayerState, setPlayerState } from './engine';
 import { cheapestBlows, finalBlowPlan, stackDamageTo, type FinalBlowPlan } from './finalBlow';
-import { attempt, enumerateActions, isQuiet, projectWindow, type LegalCtx } from './legal';
+import { attempt, enumerateActions, isQuiet, pastTheChoice, projectWindow, withTheChoice, type LegalCtx } from './legal';
 import { gistOf, movesOfGist } from './lineage/gist';
 import { decisionKind, situationOf, type DecisionKind } from './lineage/situation';
 import { lessonFor, type Lineage } from './lineage/store';
@@ -81,11 +81,17 @@ function landlessWorth(state: GameState, uid: string): number {
   return loser === undefined ? 0 : loser === uid ? -LANDLESS : LANDLESS;
 }
 
+/** Whether she could strike a final blow with the cards of her hand that she has seen: one that she is yet to draw she can't count on. */
+function canStrike(state: GameState, uid: string, seen: ReadonlySet<string>): boolean {
+  const me = getPlayerState(state, uid);
+  return finalBlowPlan(setPlayerState(state, uid, { ...me, hand: me.hand.filter(c => seen.has(c.id)) }), uid) !== null;
+}
+
 /** How good `state` is for `uid`. A player at 0 has lost for her: whether they can still strike, only they know. */
 function worth(state: GameState, uid: string, seen: ReadonlySet<string>): number {
   if (state.winner) return state.winner === uid ? WON : -WON;
   const striker = finalBlowStriker(state);
-  if (striker !== null) return striker === uid ? STRIKES : WON;
+  if (striker !== null) return striker !== uid ? WON : canStrike(state, uid, seen) ? STRIKES : -WON;
   const foe = getOpponentState(state, uid);
   return sideWorth(getPlayerState(state, uid), seen) - sideWorth(foe, seen) + landlessWorth(state, uid)
     // Cavern of the See: she is about to choose a card of theirs, a good one if there are many.
@@ -131,8 +137,8 @@ function legal(state: GameState, uid: string, types: readonly ActionType[]): Pla
 function finished(plan: Plan, uid: string): Plan[] {
   const { moves, after } = plan;
   const me = getPlayerState(after, uid);
-  const next: readonly ActionType[] = after.winner ? [] : after.pendingRitualTarget?.uid === uid ? ['resolveRitualTarget']
-    : me.ritualZone.length > 0 ? ['ritualAdd', 'ritualDraw', 'ritualForm'] : me.needsNewAncient ? ['reselectAncient'] : [];
+  const next: readonly ActionType[] = after.winner ? [] : me.needsNewAncient ? ['reselectAncient']
+    : after.pendingRitualTarget?.uid === uid ? ['resolveRitualTarget'] : me.ritualZone.length > 0 ? ['ritualAdd', 'ritualDraw', 'ritualForm'] : [];
   return next.length === 0 ? [plan]
     : legal(after, uid, next).flatMap(on => finished({ moves: [...moves, ...on.moves], after: on.after }, uid));
 }
@@ -210,16 +216,18 @@ function best(state: GameState, uid: string, from: readonly Plan[], enough = -In
 
 /**
  * Of what she could do over a card of her own that nobody has answered yet: only what would bring her less once that
- * card has resolved, such as a second Ignite, which adds to the first. The rest waits until then, and she passes.
+ * card has resolved, such as a second Ignite, which adds to the first, or her Ancient, which a Grow of hers takes. The
+ * rest waits until then, and she passes.
  */
 function overHerOwn(state: GameState, uid: string, from: readonly Plan[]): readonly Plan[] {
   const top = state.stack.at(-1);
   if (top?.playerId !== uid || state.stackHistoryPlays.at(-1)?.id !== top.id) return from;
   const value = valueFor(state, uid);
-  const resolved: GameState = { ...projectWindow(state, CTX), priorityPlayer: uid };
+  const end = projectWindow(state, CTX);
+  const resolved: GameState = { ...pastTheChoice(end), priorityPlayer: uid };
   return from.filter(({ moves, after }) => {
     const later = made(resolved, uid, moves);
-    return later === null || value(after) > value(later);
+    return later === null || value(after) > value(withTheChoice(later, end));
   });
 }
 
@@ -260,6 +268,16 @@ function seekLandscape(state: GameState, uid: string): readonly GameAction[] {
 }
 
 /**
+ * Her new Ancient: each one for what it is worth, and for what it could do at once. In the player's turn they have priority
+ * first; she has it before anything else happens, whether a card waits on the stack or the step ends: once they have passed.
+ */
+function newAncient(state: GameState, uid: string): readonly GameAction[] {
+  const chosen = legal(state, uid, ['reselectAncient']);
+  return best(state, uid, [...chosen, ...chosen.flatMap(one =>
+    legal({ ...one.after, priorityPlayer: uid }, uid, ['useAncient']).map(use => ({ ...use, moves: one.moves })))]);
+}
+
+/**
  * Willow's next moves where the game waits for her, to be made one after the other for as long as it
  * does: the player may answer a card before she plays the next one, and then she is asked again. With a
  * player's `lineage` she plays what she has learned from them where it fits (willowsChoice); without one,
@@ -284,14 +302,10 @@ function baseline(state: GameState, uid: string, quick = false): readonly GameAc
     case 'early': return [ADVANCE];
     case 'discard': case 'recycle': return best(state, uid, legal(state, uid, [kind]));
     case 'damageChoice': return best(state, uid, legal(state, uid, ['chooseDamageMode']));
+    case 'newAncient': return newAncient(state, uid);
   }
   const striker = finalBlowStriker(state);
   if (striker !== null) return (striker === uid ? chooseFinalBlow(state, uid) : answerFinalBlow(state, uid))?.actions ?? [PASS];
-  if (me.needsNewAncient) {
-    // Each one for what it is worth, and for what it could do at once.
-    const chosen = legal(state, uid, ['reselectAncient']);
-    return best(state, uid, [...chosen, ...chosen.flatMap(one => legal(one.after, uid, ['useAncient']).map(use => ({ ...use, moves: one.moves })))]);
-  }
   if (kind === 'main') {
     if (state.phase === 'combat') return attack(state, uid);
     const landscape = landscapesOf(state, uid).left > 0 ? me.hand.find(isLandscape) : undefined;

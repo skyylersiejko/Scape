@@ -160,6 +160,20 @@ export class FakePage {
     this.presence.setConnected(connected);
   }
 
+  /**
+   * A change of the server's data in the page's own copy alone: when a connection ends, the SDK plays
+   * there at once what was armed with onDisconnect(), whatever the server has done meanwhile.
+   */
+  playAlone(updates: Updates): void {
+    for (const listen of [...this.listens.values()]) {
+      if (listen.remote === undefined) continue;
+      const { path, query } = listen.target;
+      const tree = updated({ v: {} }, { [`v/${path}`]: listen.remote ?? null }, 0);
+      listen.remote = select(valueAt(updated(tree, Object.fromEntries(Object.entries(updates).map(([at, value]) => [`v/${at}`, value])), 0), `v/${path}`), query);
+      this.tell(listen);
+    }
+  }
+
   listening(path: string): number {
     return [...this.listens.values()].filter((listen) => listen.target.path === path).length;
   }
@@ -361,6 +375,7 @@ export const CHAT_LIMITS: Partial<ConfigLimits> = {
   chatMs: 2_000, chatDay: 5, chatMaxLen: 280, chatMinAgeMs: 0, lobbyGapMs: 250, lobbySoftDay: 1_000, lobbySlowGapMs: 60_000,
   mchatMs: 1_000, mchatDay: 5, mchatMaxLen: 140, mchatOpenMs: 21_600_000,
   dmMs: 1_000, dmDay: 5, dmMaxLen: 500, dmnMs: 0, dmnDay: 3, frMs: 2_000, frDay: 3, repMs: 5_000, repDay: 3, blkMs: 500, blkDay: 5, dispMs: 1_000, dispDay: 5,
+  chalMs: 1_000, chalDay: 5, chalAgainMs: 5_000,
 };
 
 export function chatConfig(limits: Partial<ConfigLimits> = {}, flags: object = {}): Updates {
