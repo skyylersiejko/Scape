@@ -11,7 +11,7 @@ import { byFinger } from '../../ui/dom';
 import { icon } from '../../ui/icons';
 import type { CardInstance, PlayerGameState } from '../../types';
 import { fan, lies, upright } from './cards';
-import { keepButton, stackPopup } from './popups';
+import { stackPopup } from './popups';
 import { discardThreeButton, ground, groundUrl, piles, stopButton, wpLook, type View } from './view';
 import { PLAY_CARDS, whatNow } from './wideBoard';
 import { logHtml, stepName } from './words';
@@ -84,7 +84,7 @@ export function phoneBoard(v: View): string {
         </div>
 
         <div class="side-col">
-          ${table.over ? '' : `${stackPopup(gs, seat, table.early?.name, table.lastUse, true)}${nextSteps(v)}`}
+          ${table.over ? '' : `${stackPopup(gs, seat, table.early?.name, table.lastUse)}${nextSteps(v)}`}
         </div>
       </div>
 
@@ -151,6 +151,6 @@ function nextSteps(v: View): string {
               <button id="btn-more" class="${rare.includes('pulse-anim') ? 'pulse-anim' : ''}" aria-expanded="${moreOpen}" aria-controls="more-list">${icon('more', { label: 'More to do' })}</button>
               <div class="more-list" id="more-list">${steps.pass}${rare}${discardThreeButton(table)}${stopButton(table, `${icon('pause')} Set stop`)}<button id="btn-open-log">${icon('book')} The log</button></div>
             </div>
-            <div class="action-bar"><div class="second-step">${steps.second}</div><div class="next-step">${steps.next || (table.early ? keepButton() : '')}</div></div>
+            <div class="action-bar"><div class="second-step">${steps.second}</div><div class="next-step">${steps.next}</div></div>
           </div>`;
 }

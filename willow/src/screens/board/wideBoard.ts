@@ -111,7 +111,7 @@ export function wideBoard(v: View): string {
         </div>
         <div class="hand-cards fan" id="hand-cards" style="${upright(v.hand.length)}">${cards.hand}</div>
         <div class="foot-right">
-          ${table.over ? '' : passButton(gs, seat, v.pass, table.early !== null)}
+          ${table.over ? '' : passButton(gs, seat, v.pass)}
           <div class="log-bar ${table.logOpen ? 'is-open' : ''}">
             <div class="game-log" id="game-log">${logHtml(gs, seat, LOG_LINES)}</div>
             <button id="btn-log" class="log-toggle" aria-expanded="${table.logOpen}" title="${table.logOpen ? 'Close the log' : 'Open the log'}">${icon(table.logOpen ? 'caret-down' : 'caret-up')} Log</button>

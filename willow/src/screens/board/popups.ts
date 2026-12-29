@@ -72,9 +72,6 @@ export const turnPopup = (mine: boolean, seat: Seat): string => `
     </div>
   </div>`;
 
-/** The way back of a spell that waits for the other player's pass, in the place of Pass Priority: a phone has that at its foot. */
-export const keepButton = (look = ''): string => button('btn-keep', look, "Don't cast it");
-
 /** The cards on the stack, the newest first, each with its picture, its number, whose it is and what it is aimed at. */
 function stackEntries(gs: GameState, seat: Seat): string {
   const them = esc(seat.opponent);
@@ -99,10 +96,9 @@ function stackEntries(gs: GameState, seat: Seat): string {
 
 /**
  * The cards on the stack over a phone's board, with whose move it is, and a Pass of its own while the player has priority:
- * nobody passes before a choice that is owed. `lastUse`: words.ts, stackLine. `keepElsewhere`: the button that keeps an
- * early card stands at the board's foot.
+ * nobody passes before a choice that is owed. `early`, `lastUse`: words.ts, stackLineShort.
  */
-export function stackPopup(gs: GameState, seat: Seat, early: string | null = null, lastUse: string | null = null, keepElsewhere = false): string {
+export function stackPopup(gs: GameState, seat: Seat, early: string | null = null, lastUse: string | null = null): string {
   if (gs.stack.length === 0) return '';
   const owed = owedChoice(gs);
   const mine = (owed?.uid ?? gs.priorityPlayer) === seat.uid;
@@ -118,7 +114,7 @@ export function stackPopup(gs: GameState, seat: Seat, early: string | null = nul
         <div class="stack-title">${icon('stack')} STACK</div>
         ${priority}
         <div class="stack-list">${stackEntries(gs, seat)}</div>
-        ${mine && !owed ? button('btn-pass-in-stack', 'btn-gold w-full mt-8', `${icon('bolt')} Pass Priority`) : early !== null && !keepElsewhere ? keepButton('w-full mt-8') : ''}
+        ${mine && !owed ? button('btn-pass-in-stack', 'btn-gold w-full mt-8', `${icon('bolt')} Pass Priority`) : ''}
       </div>`;
 }
 
@@ -157,8 +153,7 @@ export function stackColumn(gs: GameState, seat: Seat, cancelling: Table['cancel
 }
 
 /** Pass Priority on a big board, at the right of the hand: the action bar's, or the stack's own while the bar has none. Nobody passes before a choice that is owed. */
-export function passButton(gs: GameState, seat: Seat, pass: string, waits = false): string {
-  if (waits) return keepButton();
+export function passButton(gs: GameState, seat: Seat, pass: string): string {
   const early = !pass && gs.stack.length > 0 && gs.priorityPlayer === seat.uid && !owedChoice(gs);
   return pass || (early ? button('btn-pass-in-stack', 'btn-gold', `${icon('bolt')} Pass Priority`) : '');
 }

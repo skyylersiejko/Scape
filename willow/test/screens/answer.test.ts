@@ -261,11 +261,12 @@ describe('a spell pressed too early', () => {
     await click(t.el, FIRST);
     expect([t.ctl.acts, says(t.el), toast(t.el)]).toEqual([[], line, undefined]);
     expect(q(t.el, FIRST)!.matches('.selected')).toBe(true);
-    expect([...t.el.querySelectorAll('#btn-keep')].map(b => b.textContent)).toEqual(["Don't cast it"]);
+    // A press casts it. Nothing on the board asks once more, and there is nothing to pass yet.
+    const steps = () => [...t.el.querySelectorAll('.stack-popup button, .next-step button, .foot-right > button, .action-bar button')].map(b => seen(b));
+    expect(steps()).toEqual([]);
     const cancel = cancelOn(t, 1, 1);
     await t.bo(pass);
     expect(t.ctl.acts).toEqual([cancel]);
-    expect(q(t.el, '#btn-keep')).toBeNull();
     expect(getPlayerState(t.ctl.state, ANN).hand).toEqual([]);
   });
 
@@ -310,14 +311,11 @@ describe('a spell pressed too early', () => {
     expect(seen(q(u.el, '#target-overlay .dialog-title'))).toBe('[bolt] Choose a Target');
   });
 
-  it.each([
-    ['Escape', () => key('Escape')],
-    ["the button Don't cast it", (t: Opened) => click(t.el, '#btn-keep')],
-  ] as const)('%s takes it back', async (_how, takeBack) => {
+  it('Escape takes it back', async () => {
     const t = await grown();
     await click(t.el, FIRST);
-    await takeBack(t);
-    expect([says(t.el), q(t.el, FIRST)!.matches('.selected'), q(t.el, '#btn-keep')]).toEqual([BO_FIRST, false, null]);
+    await key('Escape');
+    expect([says(t.el), q(t.el, FIRST)!.matches('.selected')]).toEqual([BO_FIRST, false]);
     await t.bo(pass);
     expect(t.ctl.acts).toEqual([]);
   });
@@ -359,7 +357,7 @@ describe('a spell pressed too early', () => {
   ])('no wait for %s: a note, as before', async (_what, hand, edit) => {
     const t = await grown(hand, [], edit);
     await click(t.el, FIRST);
-    expect([says(t.el), q(t.el, '#btn-keep')]).toEqual([BO_FIRST, null]);
+    expect([says(t.el), t.el.querySelector('#hand-cards .selected')]).toEqual([BO_FIRST, null]);
     expect(toast(t.el)).toBeTruthy();
     await t.bo(pass);
     expect(t.ctl.acts).toEqual([]);
@@ -368,7 +366,7 @@ describe('a spell pressed too early', () => {
   it('no wait with an empty stack, nor once Ann herself has passed: a pass of his would resolve the card', async () => {
     const t = open(online(BO, ['cancel'], []));
     await click(t.el, FIRST);
-    expect([toast(t.el), q(t.el, '#btn-keep')]).toEqual(['Not yet: Bo has priority.', null]);
+    expect([toast(t.el), t.el.querySelector('#hand-cards .selected')]).toEqual(['Not yet: Bo has priority.', null]);
 
     const u = open(online(ANN, ['ignite', 'cancel'], []));
     await click(u.el, FIRST);
@@ -376,7 +374,7 @@ describe('a spell pressed too early', () => {
     await wait(1_000);
     await click(u.el, PASS_BUTTON);
     await click(u.el, card(inHand(ANN, 2)), [200, 10]);
-    expect([toast(u.el), q(u.el, '#btn-keep')]).toEqual(['Not yet: Bo has priority.', null]);
+    expect([toast(u.el), u.el.querySelector('#hand-cards .selected')]).toEqual(['Not yet: Bo has priority.', null]);
   });
 
   it('in a final blow only an Ignite or a Spike counts: such a card waits for his pass, a Cancel says why not', async () => {
@@ -390,7 +388,7 @@ describe('a spell pressed too early', () => {
     await t.bo({ t: 'sacrificeLandscape', cardId: 'c9500' }, cast(BO, 1, 'opponent'));
     expect([t.ctl.state.stack.length, t.ctl.state.priorityPlayer]).toEqual([1, BO]);
     await click(t.el, card(inHand(ANN, 2)));
-    expect([toast(t.el), q(t.el, '#btn-keep')]).toEqual(['Not yet: Bo has priority.', null]);
+    expect([toast(t.el), t.el.querySelector('#hand-cards .selected')]).toEqual(['Not yet: Bo has priority.', null]);
     await click(t.el, card(inHand(ANN, 3)), [200, 10]);
     expect(says(t.el)).toBe('Your Ignite goes out as soon as Bo passes.');
     await key('Escape');

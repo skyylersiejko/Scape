@@ -1649,7 +1649,6 @@ export class GameScreen implements MatchBoard {
     'btn-last-breath': () => this.askLastBreath(),
     'btn-discard-three': () => this.dialogs.discardThree(),
     'btn-exile-for-ancient': () => this.exileCancel(),
-    'btn-keep': () => this.keep(),
     'final-blow-strike': () => this.strikeFinalBlow(),
     'final-blow-decline': () => this.declineFinalBlow(),
     // A ritual's dialog opens over the window, which is there again when it is left.
@@ -1933,7 +1932,7 @@ export class GameScreen implements MatchBoard {
     this.render();
   }
 
-  /** The player has thought better of it. */
+  /** Escape: the player has thought better of it. */
   private keep(): void {
     this.early = null;
     this.render();

@@ -638,13 +638,12 @@ describe('mobile (E12): the screens without a server', () => {
       const d = await openDevice(browser, device, { pausedClock: true });
       const { page } = d;
       try {
-        // Too early: the card waits, and its way back stands whole in the place of the next step.
+        // Too early: the card waits for their pass, and the line over the stack says so.
         await scene(d, 'scene=early');
         await playAnyway(device, page);
         expect(await page.locator('.priority-banner-theirs').innerText(), device.name).toContain('Your Cancel goes out when they pass.');
-        expect(await covered(page, ['.stack-entry', '.priority-banner-theirs', '#btn-keep']), device.name).toEqual([]);
-        await tap(page, '#btn-keep');
-        expect([await page.locator('#btn-keep').count(), await board(page)], device.name).toEqual([0, []]);
+        expect(await covered(page, ['.stack-entry', '.priority-banner-theirs']), device.name).toEqual([]);
+        expect([await page.locator('#hand-cards .card.selected[data-def="cancel"]').count(), await page.locator('.stack-popup button, .next-step button').count(), await board(page)], device.name).toEqual([1, 0, []]);
 
         // A message is open, and their Grow waits for an answer.
         await scene(d, 'scene=told&time=calm');
