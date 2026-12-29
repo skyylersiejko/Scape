@@ -83,6 +83,7 @@ export class LobbyPanels {
     if (panels.length === 0) return;
     const update = () => this.group.update();
     this.offs.push(ctx.mm.subscribe(update), ctx.presence.onConnectionChange(update));
+    if (ctx.challenges) this.offs.push(ctx.challenges.subscribe(update));
   }
 
   /** Mounts the panels of `place`; returns their elements for the lobby to place. */

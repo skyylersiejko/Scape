@@ -24,8 +24,11 @@
 /* ── The bar and the list over it ── */
 
 .dock-side { display: flex; flex-direction: column; width: 250px; }
+/* "Challenge" and "Chats" side by side, as wide together as what opens over them. */
+.dock-bars { display: flex; }
+.dock-bars > .dock-bar:nth-last-child(2) { flex: 0 0 132px; margin-right: -2px; }
 .chat-dock .dock-bar {
-  display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 250px; height: 40px; padding: 0 12px;
+  display: flex; flex: 1; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; height: 40px; padding: 0 12px;
   font-size: 14px; letter-spacing: 0; text-transform: none; color: var(--text); background: #2a2142;
   border: 2px solid #000; border-bottom: 0; border-bottom-left-radius: 0; border-bottom-right-radius: 0; box-shadow: var(--key-dark);
 }

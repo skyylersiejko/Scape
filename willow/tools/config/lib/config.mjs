@@ -22,7 +22,7 @@ export function productionConfig() {
   return {
     version: { engine: PROTOCOL_VERSION },
     season: { k: 'S1', name: 'Season 1', start: 0 },
-    flags: { ranked: true, chat: true, dm: true, chatRead: 'all' },
+    flags: { ranked: true, chat: true, dm: true, chatRead: 'all', challenge: true },
     elo: { start: 1200, floor: 100, place: 10, K: ELO_K, rows: eloRows(ELO_K) },
     limits: {
       maxGap: 400,
@@ -54,6 +54,9 @@ export function productionConfig() {
       blkDay: 30,
       dispMs: 600_000,
       dispDay: 20,
+      chalMs: 5_000,
+      chalDay: 100,
+      chalAgainMs: 30_000,
     },
     titles: { ...RANK_TITLES },
     sp: { game: 10, firstWin: 30 },
@@ -97,6 +100,9 @@ export function testConfig() {
       blkDay: 3,
       dispMs: 300,
       dispDay: 3,
+      chalMs: 300,
+      chalDay: 5,
+      chalAgainMs: 1_000,
     },
   };
 }

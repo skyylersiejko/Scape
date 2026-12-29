@@ -51,6 +51,7 @@ measured; the TLS handshake of a new connection (about 5 KB) is an estimate.
 | The Saturday Cup's table | 1.1 KB with 13 players, about 4 KB with the 50 it shows at most; 110 bytes for each result that comes in while it is open |
 | How many have signed up for the cup | 0.15 KB for a guest and 0.35 KB for an account when the lobby opens, on a phone each time its Play tab or its Cup tab does; then 90 bytes for each sign-up while the number is on screen |
 | Friends panel with 20 friends online; a friend's message | 5.7 KB when the lobby opens; about 200 bytes |
+| A challenge to a friend, from the press to the answer (counted in the same way on 29 Dec 2026) | 0.9 to 1.5 KB for the player who asks, 0.3 to 0.8 KB for the friend. Listening for challenges costs an account 75 bytes for each connection, and nothing while none comes |
 | A message in a match | about 285 bytes to the opponent |
 
 | Stored in the database | Size |
@@ -312,6 +313,8 @@ for everybody):
   download quota runs out, set it to Nobody:** the chat's download stops at once, also for players
   who have it open.
 - **Private messages Off:** nobody can send them.
+- **Challenges to friends Off:** nobody can challenge a friend or say yes to a challenge that is
+  still open; matches under way go on. The friends stay, and so does everything else.
 
 **The list of who is online and the search for an opponent have no switch:** without them nobody
 finds a match. What the rules do instead is slow a script down, because each change of a player's
@@ -331,8 +334,9 @@ held back, so whoever closes the game always goes.
 - The ranked queue has no such limit: only an account with a verified address can join it, and
   **Ranked matches Off** (above) or a ranked ban closes it.
 
-The same switches are `config/flags/ranked`, `config/flags/chat`, `config/flags/dm` (true or false)
-and `config/flags/chatRead` (`all`, `accounts` or `none`) in the console. Change only that one
+The same switches are `config/flags/ranked`, `config/flags/chat`, `config/flags/dm`,
+`config/flags/challenge` (true or false) and `config/flags/chatRead` (`all`, `accounts` or `none`) in the
+console. Change only that one
 value there, never all of `/config`, and note that a change in the console leaves no entry in the
 staff log.
 
@@ -588,7 +592,9 @@ games may still come in.
    it there, and never use `--deploy` for such a release.
 3. **`config/version/engine`: the new number,** that one value and nothing else of `/config`. From
    then on nobody begins an online game with the older version: the lobby says that there is a new
-   one, and whoever was searching is taken out of the queue. Matches that are running go on.
+   one, and whoever was searching is taken out of the queue (before 1.5.6 not while they play Willow
+   meanwhile: nobody pairs with their entry any more, and it goes after ten minutes). Matches that
+   are running go on.
 4. **Wait for those.** Everybody in a match has a row in `active`, with the match's id. Wait while
    that match has no `result` and its `head/at` is recent; without a `head` its players still choose
    their Ancients, and `meta/at` says how recent it is. A match that nobody has moved in for long

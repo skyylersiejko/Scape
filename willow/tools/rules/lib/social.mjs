@@ -8,7 +8,8 @@ import { stampRules } from './lobby.mjs';
  * rate/{uid}/{kind} = {at, d, n, x?}: the player's last act of a kind, its UTC
  * day, how many that day, and its target. The acts ask for a fresh one with
  * BUMPED(); a stamp alone only uses up its owner's allowance. Nobody deletes one:
- * the count would begin again.
+ * the count would begin again. The stamp of a challenge never goes alone: it says
+ * who was challenged last, and the pause for the same friend goes by that (challenge.mjs).
  */
 export function rateRules(p) {
   const limit = (suffix) => CFG_AT('limits/', '$kind', suffix);
@@ -19,7 +20,13 @@ export function rateRules(p) {
       q: stampRules(QUEUE_JOIN_GAP_MS),
       cup: stampRules(CUP_SIGN_UP_GAP_MS),
       $kind: {
-        '.write': and(AUTH, 'auth.uid === $uid', 'newData.exists()', `$kind.matches(${oneOf(p.vocab.rateKinds)})`),
+        '.write': and(
+          AUTH,
+          'auth.uid === $uid',
+          'newData.exists()',
+          `$kind.matches(${oneOf(p.vocab.rateKinds)})`,
+          or("$kind !== 'chal'", `${NR(3)}.child('chal/' + $uid + '/at').val() === now`),
+        ),
         '.validate': and(
           "newData.hasChildren(['at', 'd', 'n'])",
           `${NEW('at')} === now`,

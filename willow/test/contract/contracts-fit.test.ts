@@ -104,7 +104,7 @@ describe('/config and the launch seed, for what social-contract.ts reads', () =>
 
   it('the limits each feature needs are the ones its rules read, and no rule reads another', () => {
     /** Whose limits the rules below each top-level name read; a row of rate/ reads the two of its own kind. */
-    const whose: Record<string, keyof typeof S.FEATURE_LIMITS> = { mm: 'ranked', matches: 'ranked', rk: 'ranked', chat: 'chat', mchat: 'mchat', dm: 'dm' };
+    const whose: Record<string, keyof typeof S.FEATURE_LIMITS> = { mm: 'ranked', matches: 'ranked', rk: 'ranked', chal: 'chal', chat: 'chat', mchat: 'mchat', dm: 'dm' };
     const read = Object.fromEntries(Object.keys(S.FEATURE_LIMITS).map((feature) => [feature, new Set<string>()]));
     for (const [where, , expression] of expressions(buildRules())) {
       const limits = [...expression.matchAll(/child\('config\/limits\/(\w*)'(?: \+ \$kind \+ '(\w+)')?\)/g)];

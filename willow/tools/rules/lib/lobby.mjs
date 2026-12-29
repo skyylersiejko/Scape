@@ -3,6 +3,7 @@
 // The stamp of a sign-up for the cup (cup.mjs) is the same with another gap.
 // With them the parts that the ranked queue and the ranked lock share (ranked.mjs).
 import { PRESENCE_GAP_MS } from '../../../src/net/contract.ts';
+import { noChallenge } from './challenge.mjs';
 import { AUTH, IS_NOW, IS_NUMBER, IS_STRING, MID, NAME, NEW, NR, OLD, OTHER_FALSE, and, enumCheck, formatCheck, or, queryFirst, re } from './expr.mjs';
 
 /** presence/{uid} = {on, at, n, st?, i?}: lobby presence. */
@@ -109,9 +110,10 @@ export function queueRules(p) {
       $uid: {
         '.read': and(AUTH, 'auth.uid === $uid'),
         '.write': or(
-          // Join or re-join: the owner, not in a match, entry not claimed;
-          // the new value carries no claim and is stamped now, and so is
-          // rate/{uid}/q in the same update (its own rule keeps the gap).
+          // Join or re-join: the owner, not in a match, entry not claimed, no
+          // challenge to a friend out (the join takes it back); the new value
+          // carries no claim and is stamped now, and so is rate/{uid}/q in the
+          // same update (its own rule keeps the gap).
           and(
             AUTH,
             'auth.uid === $uid',
@@ -119,6 +121,7 @@ export function queueRules(p) {
             "!newData.hasChild('claim')",
             "!data.hasChild('claim')",
             "!root.child('active/' + $uid).exists()",
+            noChallenge(3, '$uid'),
             "newData.child('at').val() === now",
             `${NR(3)}.child('rate/' + $uid + '/q/at').val() === now`,
             "root.child('rate/' + $uid + '/q/at').val() !== now",

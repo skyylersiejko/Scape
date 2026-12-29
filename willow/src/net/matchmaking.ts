@@ -84,6 +84,7 @@ import {
   RANKED_QUEUE_QUERY_MAX,
   RANKED_QUEUE_ROOT,
   activePath,
+  challengePath,
   initRatingUpdate,
   isMatchId,
   isRankedMeta,
@@ -126,7 +127,7 @@ export type MatchmakingState =
       readonly mode?: 'ranked';
       /** Server time (ms) at which the queue entry was written. */
       readonly since: number;
-      /** True while the player plays Willow during the wait (presence `st: 'willow'`). */
+      /** True while the player plays Willow during the wait. To the others they search (presence `st: 'queue'`). */
       readonly willow: boolean;
     }
   | {
@@ -173,8 +174,8 @@ export interface Matchmaker {
    */
   cancel(): Promise<void>;
   /**
-   * "Play Willow while you wait". true: presence 'willow'; the queue entry and the connection hold
-   * stay. false: presence 'queue' again. No-op unless searching.
+   * "Play Willow while you wait": the queue entry, the connection hold and presence 'queue' stay. false: back in
+   * the lobby, which has just set 'lobby', so 'queue' is written again. No-op unless searching.
    */
   setWillow(on: boolean): void;
   /**
@@ -238,11 +239,15 @@ export function queueStampPath(uid: Uid): string {
   return `${ratesPath(uid)}/q`;
 }
 
-/** A casual join: the entry and its stamp in one update, both at server time `ts`. */
+/**
+ * A casual join: the entry and its stamp in one update, both at server time `ts`. It takes back a
+ * challenge to a friend (§4.20): the rules take no join while one is there after it.
+ */
 export function casualJoinUpdate(uid: Uid, ts: ServerStamp): Record<string, unknown> {
   return {
     [queueEntryPath(uid)]: { at: ts, v: PROTOCOL_VERSION },
     [queueStampPath(uid)]: { at: ts },
+    [challengePath(uid)]: null,
   };
 }
 
@@ -254,11 +259,11 @@ export interface RankedEntry {
 }
 
 /**
- * A ranked join: the entry, and the delete of a placement game against Willow left open (rk/wt/{uid}, N20.10),
- * in one update. The rules take no join while a ticket is there after it.
+ * A ranked join: the entry, and the delete of a placement game against Willow left open (rk/wt/{uid}, N20.10)
+ * and of a challenge to a friend (§4.20), in one update. The rules take no join while one of the two is there after it.
  */
 export function rankedJoinUpdate(uid: Uid, entry: RankedEntry): Record<string, unknown> {
-  return { [rankedQueueEntryPath(uid)]: entry, [rkWtPath(uid)]: null };
+  return { [rankedQueueEntryPath(uid)]: entry, [rkWtPath(uid)]: null, [challengePath(uid)]: null };
 }
 
 /** What the player is told. Short and plain. */
@@ -1325,7 +1330,7 @@ export function createMatchmaker(ctx: MatchmakerContext, options: MatchmakerOpti
     if (!s || !queued(s) || s.stage !== 'searching' || state.phase !== 'searching') return;
     const { since } = state;
     s.willow = on;
-    void ctx.presence.setStatus(on ? 'willow' : 'queue');
+    if (!on) void ctx.presence.setStatus('queue');
     setState({ phase: 'searching', since, willow: on, ...modeOf(s) });
   }
 

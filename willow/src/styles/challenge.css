@@ -1,0 +1,188 @@
+/* Challenges between friends: the popup over the page (ui/ChallengePopup.ts), the key at a friend (ui/ChallengeKey.ts), and
+   the panel over "Challenge" beside the chat dock's bar (ui/ChallengePanel.ts, which has the dock's own box from dock.css).
+   Every class starts with .challenge-. */
+
+.challenge-popup [hidden], .challenge-panel [hidden], .challenge-key[hidden] { display: none !important; }
+.challenge-unseen { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+
+/* ── Over the page ─────────────────────────────────────────────────────────── */
+
+/* At its top, where a match that was found stands too, over that and over the sign-in window; under a question
+   (friend-actions.ts) and under the cover of a page that lost its connection. Beside its windows the page takes every press. */
+.challenge-popup {
+  position: fixed; z-index: 10200; top: calc(12px + env(safe-area-inset-top)); left: 0; right: 0;
+  display: flex; flex-direction: column; align-items: center; gap: 10px; width: min(480px, calc(100vw - 24px)); margin-inline: auto; pointer-events: none;
+}
+.challenge-popup > * { pointer-events: auto; }
+
+/* The windows over the board are framed like this (style.css), and one that asks for an answer now has the neon edge. */
+.challenge-card {
+  --panel-of: var(--panel);
+  width: 100%; padding: 16px 18px; outline: none;
+  background: repeating-conic-gradient(var(--panel-of) 0 25%, color-mix(in srgb, var(--panel-of) 92%, #fff) 0 50%) 0 0 / 4px 4px;
+  border: 3px solid #000;
+  box-shadow: var(--bevel-window), inset 0 0 0 6px var(--gold-d), 0 0 0 2px var(--neon-gold), 0 0 24px rgba(255, 224, 102, .3), 6px 6px 0 #000;
+}
+/* Nothing in it asks any more. */
+.challenge-card.is-quiet { box-shadow: var(--bevel-window), 6px 6px 0 #000; }
+@supports (corner-shape: notch) { .challenge-card { border-radius: 6px; corner-shape: notch; } }
+.challenge-card:focus-visible { outline: 2px solid var(--neon-gold); outline-offset: 4px; }
+/* It has just come: a press goes to what lies under it. In a card that is there already, a new row lets nothing through. */
+.challenge-popup > .challenge-card.is-fresh { pointer-events: none; }
+.challenge-row.is-fresh button { pointer-events: none; }
+
+.challenge-rows { display: flex; flex-direction: column; gap: 14px; list-style: none; }
+.challenge-row { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 8px 14px; }
+.challenge-row + .challenge-row { padding-top: 14px; border-top: 2px solid #000; }
+.challenge-words { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.challenge-title { font: 400 13px/1.6 'Press Start 2P', monospace; color: var(--cream); text-shadow: var(--pixel-shadow); overflow-wrap: anywhere; text-wrap: balance; }
+.challenge-title bdi { color: var(--neon-gold); }
+.challenge-note { font-size: 14px; line-height: 1.4; color: var(--soft); }
+.challenge-more { margin-top: 10px; font-size: 14px; text-align: center; color: var(--soft); }
+
+/* The time that is left: blocks that go out one after the other. */
+.challenge-time { grid-column: 1 / -1; display: flex; align-items: center; gap: 12px; }
+.challenge-bar { display: block; flex: 1; height: 16px; padding: 2px; background: var(--night); border: 2px solid #000; container-type: inline-size; }
+.challenge-left { display: block; height: 100%; background: linear-gradient(90deg, transparent calc(100% - 2px), var(--night) 0) 0 0 / 5cqw 100%, var(--neon-gold); }
+.challenge-clock { flex: none; font: 400 13px/1.4 'Press Start 2P', monospace; color: var(--text); font-variant-numeric: tabular-nums; }
+.is-late .challenge-left { background-color: var(--neon-red); }
+.is-late .challenge-clock { color: var(--neon-red); }
+
+.challenge-keys { grid-column: 1 / -1; display: flex; gap: 12px; }
+.challenge-keys button { flex: 1 1 0; min-height: 44px; padding: 8px 12px; font: 400 13px/1.4 'Press Start 2P', monospace; letter-spacing: 0; text-transform: none; }
+
+/* Under the first one the others are small: a name, the time, and the keys beside them. */
+.challenge-row:not(:first-child) { grid-template-columns: auto minmax(0, 1fr) auto; }
+.challenge-row:not(:first-child, .is-over) .challenge-title { font: 400 16px/1.3 'Share Tech Mono', monospace; text-shadow: none; }
+.challenge-row:not(:first-child, .is-over) .challenge-asks { display: none; }
+.challenge-row:not(:first-child) .challenge-face { grid-row: 1 / 3; }
+.challenge-row:not(:first-child) .challenge-time { grid-column: 2; }
+.challenge-row:not(:first-child) .challenge-bar { height: 12px; }
+.challenge-row:not(:first-child) .challenge-keys { grid-column: 3; grid-row: 1 / 3; gap: 8px; }
+.challenge-row:not(:first-child) .challenge-keys button { padding: 6px 10px; font: 400 14px/1.3 'Share Tech Mono', monospace; }
+.challenge-row:not(:first-child) .challenge-note { display: none; } /* the first one says it for all */
+@media (max-width: 480px) { /* the name and the clock have the room */
+  .challenge-row:not(:first-child, .is-over) { grid-template-columns: minmax(0, 1fr) auto; }
+  .challenge-row:not(:first-child, .is-over) :is(.challenge-bar, .challenge-face) { display: none; }
+  .challenge-row:not(:first-child, .is-over) .challenge-time { grid-column: 1; }
+  .challenge-row:not(:first-child, .is-over) .challenge-keys { grid-column: 2; }
+}
+
+/* It has gone: only its words are left. */
+.challenge-row.is-over :is(.challenge-time, .challenge-keys) { display: none; }
+.challenge-row.is-over .challenge-title { font: 400 15px/1.4 'Share Tech Mono', monospace; color: var(--text); text-shadow: none; }
+
+/* Both have accepted: the two faces, each with its mark. */
+.challenge-card.is-both { display: flex; flex-direction: column; align-items: center; gap: 12px; text-align: center; }
+.challenge-pair { display: flex; align-items: flex-start; justify-content: center; gap: clamp(10px, 3vw, 20px); }
+.challenge-pair > .ico { margin-top: 24px; }
+.challenge-side { display: flex; flex-direction: column; align-items: center; gap: 6px; width: 132px; font-size: 15px; line-height: 1.3; overflow-wrap: anywhere; color: var(--text); }
+.challenge-side:not(.is-in) .picture { filter: brightness(.55); }
+.challenge-face { position: relative; }
+.challenge-face > .ico { position: absolute; right: -10px; bottom: -8px; box-sizing: content-box; width: 24px; height: 24px; padding: 2px; background: #1f2a18; border: 2px solid #000; box-shadow: 0 0 0 2px var(--neon-green); }
+
+/* The player's own challenge, outside the lobby. */
+.challenge-mine {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 6px 14px; max-width: 100%; padding: 8px 14px;
+  background: #2a2412; border: 2px solid #000; box-shadow: inset 0 0 0 2px #8a7a30, 4px 4px 0 #000;
+}
+.challenge-mine:not(.is-waiting) { pointer-events: none; } /* only words, and they go by themselves */
+.challenge-mine p { font-size: 15px; line-height: 1.4; color: var(--gold); overflow-wrap: anywhere; }
+.challenge-mine button { min-height: 36px; padding: 4px 12px; font-size: 13px; letter-spacing: 0; text-transform: none; }
+/* Folded: only its clock. On the board it stands where nothing else is: on a wide one under the Rules tab, at the edge as
+   an online match has its Chats tab (rules.css), and on a phone's over Willow's name. */
+.challenge-badge {
+  position: fixed; top: calc(12px + env(safe-area-inset-top)); left: calc(50% - 38px); display: flex; align-items: center; justify-content: center; gap: 6px;
+  width: 76px; min-height: 30px; padding: 0 6px; letter-spacing: 0; color: var(--gold); background: #2a2412; box-shadow: inset 0 0 0 2px #8a7a30;
+}
+.challenge-badge:hover { color: var(--gold-l); background: #3a3218; }
+.challenge-badge .challenge-clock { font: 14px/1 'Share Tech Mono', monospace; color: inherit; }
+/* The chat dock's key has the clock, and what it opens takes the challenge back. */
+@media (min-width: 600px) and (min-height: 500.02px) {
+  body:has(.chat-dock:not([hidden])) .challenge-popup :is(.challenge-badge, .challenge-mine.is-waiting) { display: none; }
+}
+body:has(.game-screen.wide) .challenge-badge { top: calc(max(56px, 4.67vh) + 130px); left: 0; flex-direction: column; width: 40px; padding: 8px 0; border-left: 0; border-top-left-radius: 0; border-bottom-left-radius: 0; }
+@media (max-width: 480px) { body:has(.friends-screen) .challenge-badge { left: auto; right: calc(66px + env(safe-area-inset-right)); } } /* its heading is in the middle */
+@media (max-width: 599.98px), (max-height: 500px) { body:has(.game-screen) .challenge-badge { top: env(safe-area-inset-top); left: calc(50px + env(safe-area-inset-left)); } }
+
+.challenge-card.is-moving { animation: challenge-comes .25s steps(4); }
+@keyframes challenge-comes { from { opacity: 0; transform: translateY(-24px); } }
+.is-both.is-moving .is-in .ico { animation: challenge-marks .3s steps(3) backwards; }
+.is-both.is-moving .challenge-side:last-child .ico { animation-delay: .35s; }
+.is-both.is-moving.is-changed { animation: none; }
+.is-both.is-moving.is-changed .challenge-side:last-child .ico { animation: none; }
+@keyframes challenge-marks { from { opacity: 0; transform: scale(2); } }
+
+/* A phone on its side: one line, so that the page under it can still be seen. */
+@media (max-height: 500px) {
+  .challenge-popup { top: calc(6px + env(safe-area-inset-top)); width: min(640px, calc(100vw - 24px)); }
+  .challenge-badge { top: calc(6px + env(safe-area-inset-top)); }
+  .challenge-card { padding: 10px 14px; }
+  .challenge-row { grid-template-columns: auto minmax(0, 1fr) auto; }
+  .challenge-time { grid-column: 1 / 3; }
+  .challenge-keys { grid-column: 3; grid-row: 1 / 3; flex-direction: column; gap: 6px; }
+  .challenge-title { font-size: 12px; }
+  .challenge-card.is-both { gap: 6px; }
+}
+
+/* ── The key at a friend ───────────────────────────────────────────────────── */
+
+.challenge-key {
+  display: inline-flex; flex: none; align-items: center; justify-content: center; gap: 6px; min-height: 36px; padding: 4px 10px;
+  font-size: 13px; letter-spacing: 0; text-transform: none; white-space: nowrap; color: var(--ink); background: var(--gold); box-shadow: var(--key);
+}
+.challenge-key:hover { color: var(--ink); background: var(--gold-l); }
+.challenge-key.is-out { color: var(--text); background: var(--panel-2); box-shadow: var(--key-dark); }
+.challenge-key.is-asked { background: var(--sage); }
+.challenge-key.is-asked:hover { background: var(--sage-l); }
+.challenge-key.is-idle { color: var(--text-dim); background: var(--panel); box-shadow: none; cursor: default; }
+.challenge-key.is-idle .ico { opacity: .5; }
+.challenge-key.is-swords { min-width: 34px; min-height: 30px; padding: 2px 6px; }
+.lobby-online .lobby-player-row .challenge-key { min-height: 28px; margin: 0 -4px; padding: 2px 8px; font-size: 12px; }
+
+/* It stands beside the box "Friends". In a narrow list the two are smaller, and in the narrowest one stands over the
+   other, so that the friend's name keeps its room. */
+.lobby-online .lobby-player-list { container-type: inline-size; }
+@container (max-width: 325px) {
+  .lobby-online .lobby-player-row:has(> .challenge-key:not([hidden])) { gap: 8px; }
+  .lobby-online .lobby-player-row .challenge-key { gap: 4px; margin: 0; padding: 2px 6px; }
+  .lobby-online .lobby-player-row .challenge-key:not([hidden]) + .friends-player-button { min-width: 0; margin-left: -2px; padding: 2px 5px; }
+}
+@container (max-width: 280px) {
+  .lobby-online .lobby-player-row:has(> .challenge-key:not([hidden])) { display: grid; grid-template: 'picture who friends' auto 'picture who key' auto / auto minmax(0, 1fr) auto; row-gap: 2px; }
+  .lobby-online .lobby-player-row:has(> .challenge-key:not([hidden])) > :first-child { grid-area: picture; }
+  .lobby-online .lobby-player-row:has(> .challenge-key:not([hidden])) > .lobby-player-info { grid-area: who; }
+  .lobby-online .lobby-player-row .challenge-key:not([hidden]) { grid-area: key; }
+  .lobby-online .lobby-player-row .challenge-key:not([hidden]) + .friends-player-button { grid-area: friends; margin: 0; }
+  .lobby-online .lobby-player-row .challenge-key:not([hidden]) + .friends-player-button.is-idle { min-height: 20px; padding-block: 0; }
+}
+.friends-panel .friends-row > .challenge-key { margin-right: 6px; }
+
+/* ── The panel over "Challenge" ────────────────────────────────────────────── */
+
+.chat-dock .dock-challenge.is-idle { color: var(--text-dim); }
+.chat-dock .dock-challenge.is-idle .ico { opacity: .5; }
+.chat-dock .dock-challenge.is-out { color: var(--ink); background: var(--gold); box-shadow: var(--key); }
+.chat-dock .dock-challenge.is-out:hover { background: var(--gold-l); }
+.chat-dock .dock-challenge.is-out { padding: 0 6px; }
+.dock-challenge-clock { font-variant-numeric: tabular-nums; }
+/* It leaves the lobby's middle free, where the search that is in the way says how it is going. */
+.chat-dock .challenge-panel { max-height: min(500px, calc(100vh - 290px)); outline: none; }
+.challenge-panel-heading { padding: 4px 10px 6px; font: 400 12px/1.5 'Press Start 2P', monospace; color: var(--gold); }
+.challenge-own { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; margin: 0 4px 4px; padding: 8px 10px; font-size: 14px; line-height: 1.4; color: var(--gold); background: #2a2412; border: 2px solid #8a7a30; }
+.challenge-own button { min-height: 32px; padding: 4px 10px; font-size: 13px; letter-spacing: 0; text-transform: none; }
+.challenge-friends { list-style: none; }
+.friends-activity.is-asked { color: var(--gold); }
+.is-asked .challenge-clock { font: inherit; color: inherit; }
+.challenge-friend { display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 4px 8px 4px 10px; }
+.challenge-friend .challenge-key { padding: 4px 8px; }
+.chat-dock .challenge-panel-add { align-self: flex-start; flex: none; margin: 2px 10px 4px; }
+.challenge-panel-note { padding: 4px 10px; font-size: 13px; line-height: 1.4; color: var(--text-dim); }
+
+/* A finger needs 44 px. The lobby's bars are higher there too, so the panel has less room. */
+@media (pointer: coarse) {
+  .chat-dock .challenge-panel { max-height: min(500px, calc(100vh - 335px)); }
+  .challenge-key, .challenge-key.is-swords, .lobby-online .lobby-player-row .challenge-key, .challenge-own button, .challenge-mine button, .challenge-badge { min-width: 44px; min-height: 44px; }
+}
+/* #/friends has two more keys in the row: on a phone the swords alone. */
+@media (max-width: 480px) { .friends-screen .challenge-key > span { display: none; } }

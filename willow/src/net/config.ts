@@ -69,7 +69,7 @@ export interface ClientConfig {
 export const CLOSED_CONFIG: ClientConfig = Object.freeze({
   engine: null,
   season: null,
-  flags: Object.freeze({ ranked: false, chat: false, dm: false, chatRead: 'none' }),
+  flags: Object.freeze({ ranked: false, chat: false, dm: false, chatRead: 'none', challenge: false }),
   elo: null,
   limits: Object.freeze({}),
   titles: RANK_TITLES,
@@ -96,6 +96,7 @@ function readFlags(raw: unknown): ConfigFlags {
     chat: field(raw, 'chat') === true,
     dm: field(raw, 'dm') === true,
     chatRead: (CHAT_READ_MODES as readonly unknown[]).includes(mode) ? (mode as ChatReadMode) : 'none',
+    challenge: field(raw, 'challenge') === true,
   };
 }
 

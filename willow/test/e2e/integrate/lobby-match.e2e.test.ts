@@ -451,7 +451,7 @@ describe.skipIf(!ENABLED)(`lobby to match in two browsers (${PROJECT}, productio
       expect(await holds(c.page, base)).toBe(1); // the queue's: the lobby route let go
       expect(await released(c.page, base)).toBe(false);
       expect(await rest(`mm/q/${carol.uid}`)).toMatchObject({ v: PROTOCOL_VERSION });
-      expect(await presence(carol.uid)).toMatchObject({ on: true, st: 'willow' });
+      expect(await presence(carol.uid)).toMatchObject({ on: true, st: 'queue' });
       expect(await bannerShown(c.page)).toBe(false);
 
       // Dave: lobby, Play Online. Carol's entry is older, so she creates the match.

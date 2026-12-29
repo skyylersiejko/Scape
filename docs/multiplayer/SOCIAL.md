@@ -102,6 +102,7 @@ The tunable limits live in `/config`. Their values, for production and for tests
 | `flags/chat` | Lobby posting is open (`true`). |
 | `flags/chatRead` | Who may read lobby messages: `all`, `accounts` or `none`. |
 | `flags/dm` | DMs are open (`true`). |
+| `flags/challenge` | Challenges to friends are open (`true`; CONTRACT §4.20). |
 | `limits/chatMs` | Lobby: shortest time between two posts by one account. |
 | `limits/chatDay` | Lobby: posts by one account per UTC day. |
 | `limits/chatMaxLen` | Lobby: longest message. |
@@ -126,12 +127,15 @@ The tunable limits live in `/config`. Their values, for production and for tests
 | `limits/blkDay` | Blocks per UTC day. |
 | `limits/dispMs` | Casual dispute records: shortest time between two (CONTRACT, `disputeRecordUpdate`). |
 | `limits/dispDay` | Casual dispute records per UTC day. |
+| `limits/chalMs` | Challenges to friends: shortest time between two (CONTRACT, `challengeUpdate`). |
+| `limits/chalDay` | Challenges to friends per UTC day. |
+| `limits/chalAgainMs` | Challenges to friends: shortest time between two to the same friend. |
 <!-- social-config:end -->
 
 <!-- social-vocab:begin -->
 | Vocabulary | Values |
 |---|---|
-| `RATE_KINDS` | `chat`, `mchat`, `dm`, `dmn`, `fr`, `rep`, `blk`, `disp` |
+| `RATE_KINDS` | `chat`, `mchat`, `dm`, `dmn`, `fr`, `rep`, `blk`, `disp`, `chal` |
 | `EMOTES` | `gg`, `gl`, `hf`, `wp`, `hi`, `ty`, `sorry`, `oops`, `nice`, `wow`, `hmm`, `ouch` |
 | `REPORT_KINDS` | `lobby`, `dm`, `mchat`, `name`, `player` |
 | `REPORT_WHYS` | `spam`, `abuse`, `cheat`, `name`, `other` |
@@ -203,7 +207,7 @@ The top of each area is a constant: `RATE_ROOT` = `rate`, `LOBBY_CHAT_ROOT` = `c
 
 - **Write:** `auth.uid === $uid`; `$kind` is one of `RATE_KINDS`; never deleted; `at === now`; `d` is today; `n === data.n + 1` when `data.d` is today, otherwise `n === 1`; `n <= limits/{kind}Day`; when a row exists, `now - data.at >= limits/{kind}Ms`; `x` is absent or a string of at most `RATE_TARGET_MAX_LEN` characters. All of this on the row (§4), except the type and length of `x`: a stamp that leaves `x` out keeps the old target, which fits only an act on that same target. Both limits must be numbers in `/config`; if one is missing, the kind is closed.
 - **Read:** the owner, the whole of `rate/{uid}`. It also holds `q` and `cup`, both `{at}`: the stamps of the casual queue's joins (CONTRACT §4.2) and of the sign-ups for the Saturday Cup (CONTRACT §4.17), which are no kinds. No kind may have one of these names.
-- The rate rule does not ask for the act itself. A stamp alone only uses up its owner's allowance. The acts ask for the stamp (**stamped**, §1), and one update can hold only one row per kind, so one stamp always covers one act for one target.
+- The rate rule does not ask for the act itself. A stamp alone only uses up its owner's allowance. The acts ask for the stamp (**stamped**, §1), and one update can hold only one row per kind, so one stamp always covers one act for one target. The exception is `chal`: NR `chal/{uid}/at === now`, so its stamp goes with a challenge only. The pause for the same friend goes by the last stamp's `x` (CONTRACT §4.20), and a stamp alone would wipe that out.
 - `rateStamp(prev, day, ts, x)` builds the row from the stored one. The update builders of §5 call it.
 
 <!-- social-kinds:begin -->
@@ -217,6 +221,7 @@ The top of each area is a constant: `RATE_ROOT` = `rate`, `LOBBY_CHAT_ROOT` = `c
 | `rep` | the report's id | a report |
 | `blk` | the blocked uid | a block (lifting one needs no stamp) |
 | `disp` | the match id | the record of a casual dispute (CONTRACT) |
+| `chal` | the friend's uid | a challenge to a friend (CONTRACT §4.20) |
 <!-- social-kinds:end -->
 
 ### 4.2 Rings: how every chat is stored

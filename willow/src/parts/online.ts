@@ -10,6 +10,7 @@
 // one tab of the browser be online, gives an idle page's connection back, and covers a page that is too
 // old for the servers.
 
+import { createChallengeCall } from '../fx/call';
 import type { AppScreen, Navigate, OnlineRoute, Route, ShellContext } from '../main';
 import { resumeActiveMatch, watchActiveMatch } from '../match/online/rejoin';
 import { resolvePending, type PendingResolver } from '../match/online/resolver';
@@ -17,13 +18,15 @@ import { accountOf } from '../net/account';
 import { accountAchievementsOf } from '../net/achievementRows';
 import { ensureGuest } from '../net/auth';
 import { createOnlinePage } from '../net/budget';
+import { atWillow, createChallenges, type Challenges } from '../net/challenge';
 import { configOf } from '../net/config';
 import { cupOf } from '../net/cup';
 import { cupSignUpOf } from '../net/cupSignUp';
 import { getFirebase, type FirebaseClient } from '../net/firebase';
+import { friendsOf } from '../net/friends';
 import { onlineLimits } from '../net/limits';
 import { accountLineageOf } from '../net/lineageRows';
-import { createMatchmaker, type Matchmaker } from '../net/matchmaking';
+import { createMatchmaker, isSearching, type Matchmaker } from '../net/matchmaking';
 import { startPresence, type PresenceHandle } from '../net/presence';
 import { serverNow, watchServerTime } from '../net/serverTime';
 import { lobbyPlacement } from '../net/willowPlacement';
@@ -32,6 +35,7 @@ import * as lobbyPanels from '../screens/lobby/panel-items';
 import { mountMatchFoundBanner, type MatchFoundBanner } from '../screens/MatchFoundBanner';
 import { underWindow } from '../screens/StartScreen';
 import { showAchievements } from '../ui/AchievementNotice';
+import { mountChallengePopup } from '../ui/ChallengePopup';
 import { mountChatDock, type ChatDock } from '../ui/ChatDock';
 import { showCrown } from '../ui/crown';
 import { closeToHome } from '../ui/signInWindow';
@@ -40,6 +44,11 @@ import { part } from './part';
 export interface OnlinePart {
   /** Holds the connection for an online route. Call the returned function when it closes. */
   hold(): () => void;
+  /**
+   * A game against Willow begins in the lobby (N35): the page stays online, so that friends can challenge the player there
+   * too. Call the returned function when it closes. Null for who can't be challenged: without a username, or without a friend.
+   */
+  besideWillow(): (() => void) | null;
   /**
    * Signs the player in, if need be, and gives what builds the route's screen. Null when it has sent the
    * player to their running match instead. `here` says whether the route is still the open one.
@@ -55,10 +64,15 @@ interface OnlineSession {
   /**
    * The page's one matchmaker; two for one uid would fight over mm/q/{uid}. It outlives
    * the lobby screen: during "Willow while you wait" it keeps the player queued and holds
-   * the connection itself. It sets presence 'queue', 'willow' and 'lobby'; the lobby route
-   * sets 'lobby' whenever it opens, and a match's session 'match' while it is played.
+   * the connection itself. It sets presence 'queue' and 'lobby'; the lobby route sets 'lobby'
+   * whenever it opens, a game against Willow that is played beside it 'willow' (besideWillow), and
+   * a match's session 'match' while it is played.
    */
   readonly mm: Matchmaker;
+  /** Challenges between friends, one for the page as the matchmaker is. */
+  readonly challenges: Challenges;
+  /** Takes the popup that shows them, and its sound, from the page. */
+  readonly endPopup: () => void;
   /** "Opponent found" for a pairing away from the lobby, on document.body. */
   readonly banner: MatchFoundBanner;
   /** The private chats at the foot of every page outside a match, on document.body; in a match its Chats tab. */
@@ -84,6 +98,8 @@ const admin = part(() => import('../screens/AdminScreen'));
 export function createOnline(app: { readonly navigate: Navigate; readonly currentRoute: () => Route }): OnlinePart {
   const page = createOnlinePage({ navigate: app.navigate });
   let opening: Promise<OnlineSession> | null = null;
+  /** The same once it is open. */
+  let current: OnlineSession | null = null;
   showAchievements();
 
   /**
@@ -119,14 +135,31 @@ export function createOnline(app: { readonly navigate: Navigate; readonly curren
     });
     const banner = mountMatchFoundBanner(mm, app);
     document.body.append(banner.element);
-    const dock = mountChatDock({ client, uid: me.uid, name: presence.name, presence, serverNow, navigate: app.navigate, mm }, app);
+    const challenges = createChallenges({ client, uid: me.uid, presence, serverNow }, {
+      limits: onlineLimits(),
+      search: { searching: () => isSearching(mm.state()), cancel: () => mm.cancel() },
+    });
+    challenges.subscribe(() => {
+      if (challenges.state().phase === 'waiting' || challenges.incoming().length > 0) match.load().catch(() => {}); // as above
+    });
+    const ctx = { client, uid: me.uid, name: presence.name, presence, serverNow, navigate: app.navigate, mm, challenges };
+    // It opens the match too, once both have accepted, wherever the player is.
+    const call = createChallengeCall();
+    const popup = mountChallengePopup(ctx, { currentRoute: app.currentRoute, ring: () => call.ring() });
+    const endPopup = () => {
+      popup.destroy();
+      call.dispose();
+    };
+    const dock = mountChatDock(ctx, app);
     document.body.append(dock.element);
-    const session: OnlineSession = { client, uid: me.uid, presence, mm, banner, dock, pending: null, ended: false };
+    const session: OnlineSession = { client, uid: me.uid, presence, mm, challenges, endPopup, banner, dock, pending: null, ended: false };
     window.addEventListener('pagehide', (event) => {
       if (!event.persisted) endSession(session);
     });
     // A tab that took over from another one opens that tab's running match before it goes on.
-    await page.opened({ client, uid: me.uid, cancelSearch: () => mm.cancel(), leave: () => endSession(session) });
+    const cancelSearch = async () => void (await Promise.all([mm.cancel(), challenges.takeBack()]));
+    await page.opened({ client, uid: me.uid, cancelSearch, leave: () => endSession(session) });
+    current = session;
     return session;
   }
 
@@ -139,6 +172,7 @@ export function createOnline(app: { readonly navigate: Navigate; readonly curren
       serverNow,
       navigate: app.navigate,
       mm: session.mm,
+      challenges: session.challenges,
     };
   }
 
@@ -160,7 +194,7 @@ export function createOnline(app: { readonly navigate: Navigate; readonly curren
       case 'match': {
         const { createMatchScreen } = await match.load();
         return (session) => {
-          const { mm, ...ctx } = contextOf(session);
+          const { mm, challenges, ...ctx } = contextOf(session);
           return createMatchScreen(ctx, route.mid, accountOf(session).state, () => session.dock.matchTab());
         };
       }
@@ -189,6 +223,13 @@ export function createOnline(app: { readonly navigate: Navigate; readonly curren
 
   return {
     hold: () => page.hold(),
+    besideWillow() {
+      if (!current || current.ended || !current.challenges.isOpen() || !accountOf(current).state.username) return null;
+      const { reading, friends: known } = friendsOf(contextOf(current)).view;
+      if (reading === 'open' && known.length === 0) return null;
+      const ends = [atWillow(current), page.holdBeside()];
+      return () => { for (const end of ends) end(); };
+    },
     async open(route, here) {
       // Only the lobby, or Play Online's window, that signs the guest in resumes an unfinished match:
       // later lobbies (e.g. after leaving a match that goes on) offer Return to match instead.
@@ -216,7 +257,7 @@ export function createOnline(app: { readonly navigate: Navigate; readonly curren
   };
 }
 
-function createLobby(session: OnlineSession, { mm, ...ctx }: ShellContext): AppScreen {
+function createLobby(session: OnlineSession, { mm, challenges, ...ctx }: ShellContext): AppScreen {
   const me = { client: session.client, uid: session.uid };
   if (session.presence.getStatus() !== 'lobby') void session.presence.setStatus('lobby');
   return new LobbyScreen(ctx, mm, {
@@ -229,6 +270,7 @@ function createLobby(session: OnlineSession, { mm, ...ctx }: ShellContext): AppS
     signUps: cupSignUpOf({ ...me, presence: session.presence, serverNow }),
     account: accountOf(me),
     placement: lobbyPlacement({ ...me, serverNow }, mm),
+    challenges,
   });
 }
 
@@ -246,14 +288,16 @@ function settlePending(session: OnlineSession): void {
 
 /**
  * The page is going away (not into the back/forward cache), or another tab plays on as this
- * player: stop the banner, the dock, the matchmaker and the resolver. A queue entry left behind
- * goes with its onDisconnect.
+ * player: stop the banner, the popup, the dock, the challenges, the matchmaker and the resolver. A
+ * queue entry left behind goes with its onDisconnect, and so does a challenge.
  */
 function endSession(session: OnlineSession): void {
   if (session.ended) return;
   session.ended = true;
   session.banner.destroy();
+  session.endPopup();
   session.dock.destroy();
+  session.challenges.dispose();
   session.mm.dispose();
   session.pending?.stop();
 }

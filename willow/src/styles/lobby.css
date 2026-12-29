@@ -111,11 +111,11 @@
 .lobby-unreachable:not(:empty) { flex: none; padding: 8px 16px; font-size: 14px; line-height: 1.4; color: #e9a294; background: #2a1512; border-bottom: 2px solid var(--red); }
 .lobby-search { flex: none; }
 .lobby-search-line { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; padding: 8px 16px; background: #2a2412; border-bottom: 2px solid #8a7a30; }
-.lobby-search:is([data-phase='active'], [data-phase='paired']) .lobby-search-line { background: #1f2a18; border-color: var(--green-dark); }
+.lobby-search:is([data-phase='active'], [data-phase='paired'], [data-phase='starting']) .lobby-search-line { background: #1f2a18; border-color: var(--green-dark); }
 .lobby-search[data-phase='error'] .lobby-search-line { background: #2a1512; border-color: var(--red); }
 .lobby-search-text { flex: 1 1 280px; min-width: 0; line-height: 1.4; }
 .lobby-search-title { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 10px; font-size: 16px; color: var(--gold); overflow-wrap: anywhere; }
-.lobby-search:is([data-phase='active'], [data-phase='paired']) .lobby-search-title { color: var(--green); }
+.lobby-search:is([data-phase='active'], [data-phase='paired'], [data-phase='starting']) .lobby-search-title { color: var(--green); }
 .lobby-search-text p { font-size: 13px; color: var(--soft); }
 .lobby-search-text .is-bad { color: #e9a294; }
 .lobby-search-sword { animation: spin-sword 1.2s linear infinite; }

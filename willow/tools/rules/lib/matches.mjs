@@ -7,6 +7,7 @@
 // update (spike T0-2). Inside the match, `newData.parent()…` up to the match
 // node is used instead of NR to keep the expressions short.
 import { ADMIN, AUTH, CFG, CFGN, CFG_AT, DAY, IS_MOVE, IS_NOW, IS_NUMBER, IS_STRING, KEY, LOGGED, MID, NEW, NR, OLD, OTHER_FALSE, POSTER, RBAN, STRING, UID, and, elapsed, enumCheck, formatCheck, max2, not, oneOf, or, re, tern } from './expr.mjs';
+import { areFriends, inNoQueue } from './challenge.mjs';
 import { capOk } from './ranked.mjs';
 import { skinCheck } from './skins.mjs';
 
@@ -104,6 +105,25 @@ function metaRules(p) {
 
   const CASUAL = and(`${NEW('mode')} === 'casual'`, both(consents('mm/q')));
 
+  /**
+   * A casual match out of a challenge (chal/{b}): b asked for this writer less than
+   * challengeMs ago, nobody has answered, and this same update answers with this match.
+   * The two are still friends, and nobody who plays stays in a queue.
+   */
+  const asked = (f) => `root.child('chal/' + ${B} + '/${f}')`;
+  const CHALLENGE = and(
+    `${NEW('mode')} === 'casual'`,
+    `${CFG('flags/challenge')} === true`,
+    `${asked('to')}.val() === auth.uid`,
+    `${asked('v')}.val() === ${p.version}`,
+    `!${asked('r')}.exists()`,
+    `${asked('at')}.isNumber()`,
+    `now - ${asked('at')}.val() < ${p.limits.challengeMs}`,
+    `${nr}.child('chal/' + ${B} + '/r').val() === $m`,
+    areFriends(A, B),
+    both((x) => inNoQueue(nr, x)),
+  );
+
   const isRated = (x, r, g) => and(`${NEW(r)} === root.child('ratings/' + ${x} + '/r').val()`, `${NEW(g)} === root.child('ratings/' + ${x} + '/g').val()`);
   const [AB, BA] = [`${NEW('ra')} - ${NEW('rb')}`, `${NEW('rb')} - ${NEW('ra')}`];
   // What x wins by winning: the gain in the one row of the Elo table that holds the
@@ -153,7 +173,7 @@ function metaRules(p) {
       // No block, whoever of the two set it.
       `!root.child('blocks/' + ${A} + '/' + ${B}).exists()`,
       `!root.child('blocks/' + ${B} + '/' + ${A}).exists()`,
-      or(CASUAL, RANKED),
+      or(CASUAL, RANKED, CHALLENGE),
     ),
     // A ranked meta has every field of a ranked one, and a casual meta has none of them.
     '.validate': and(

@@ -15,6 +15,7 @@
     "./**/*.ts",
     "../sp/**/*.ts",
     "../lobby/**/*.ts",
+    "../challenge/**/*.ts",
     "../fb/**/*.ts",
     "../integrate/**/*.ts",
     "../seam/**/*.ts",

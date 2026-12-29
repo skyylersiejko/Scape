@@ -1,5 +1,5 @@
 // The staff screen's Switches tab (#/admin, admins only): ranked, posting in the lobby chat, who
-// may read it, and private messages (config/flags, CONTRACT §4.14). Each flip asks first, then
+// may read it, private messages, and challenges to friends (config/flags, CONTRACT §4.14). Each flip asks first, then
 // writes the switch and its log entry in one update (configFlagUpdate(), through net/staff.ts).
 //
 // chatRead is the emergency lever for the month's download quota: the rules stop every running
@@ -22,6 +22,7 @@ export const SWITCH_WORDS: Readonly<Record<ConfigFlag, string>> = {
   chat: 'Lobby chat: posting',
   chatRead: 'Lobby chat: who may read it',
   dm: 'Private messages',
+  challenge: 'Challenges to friends',
 };
 
 /** A switch's value in words. */
@@ -63,6 +64,7 @@ const SWITCHES: readonly SwitchRow[] = [
     note: SWITCHES_TEXT.quota,
   },
   { flag: 'dm', values: [true, false], effect: (on) => (on ? 'Friends can write to each other again.' : 'Nobody can send private messages.') },
+  { flag: 'challenge', values: [true, false], effect: (on) => (on ? 'Friends can challenge each other again.' : 'Nobody can challenge a friend or accept a challenge. Matches under way go on.') },
 ] as SwitchRow[];
 
 function mountSwitchesTab(ctx: AdminTabContext): MountedItem {

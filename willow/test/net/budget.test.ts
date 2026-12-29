@@ -151,6 +151,13 @@ async function browser() {
       });
       await wait(200);
     },
+    /** Goes from the lobby to a game against Willow in which friends can still reach the player. */
+    async beside(): Promise<void> {
+      const before = shell.release;
+      shell.release = online.holdBeside();
+      before?.();
+      await wait(200);
+    },
     /** Goes to Willow or to the start screen. */
     async willow(): Promise<void> {
       shell.release?.();
@@ -304,6 +311,53 @@ describe('nobody is here', () => {
     expect([fake.online, cover()]).toEqual([true, null]);
   });
 
+  it('a game against Willow that was begun in the lobby stays online while somebody plays, and gives back and takes again without a word', async () => {
+    const { shell, server, fake, locks } = await browser();
+    await shell.open();
+    await shell.beside();
+    for (let i = 0; i < 3; i++) {
+      await wait(9 * MIN);
+      press();
+    }
+    expect([fake.online, isOn(server), locks.held, cover()]).toEqual([true, true, true, null]);
+    await wait(11 * MIN);
+    expect([fake.online, isOn(server), locks.held, cover(), inert()]).toEqual([false, false, false, null, false]);
+    press();
+    await wait(600);
+    expect([fake.online, isOn(server), cover()]).toEqual([true, true, null]);
+    setHidden(true);
+    await wait(5 * MIN + 10_000);
+    expect(fake.online).toBe(false);
+    setHidden(false);
+    await wait(600);
+    expect([fake.online, cover()]).toEqual([true, null]);
+    await shell.willow(); // the start page
+    await wait(5_000);
+    expect([fake.online, locks.held]).toEqual([false, false]);
+  });
+
+  it('from such a game back to an online page, also when the connection was given back there', async () => {
+    const { shell, fake } = await browser();
+    await shell.open();
+    await shell.beside();
+    await wait(11 * MIN);
+    expect(fake.online).toBe(false);
+    await shell.open(); // both have accepted a challenge, say: nobody has pressed anything here
+    await wait(600);
+    expect([fake.online, cover()]).toEqual([true, null]);
+    await wait(11 * MIN);
+    expect(cover()).toBe('resting'); // from here on it is an online page like the others
+  });
+
+  it('going to such a game from under a cover takes the cover down too', async () => {
+    const { shell } = await browser();
+    await shell.open();
+    await wait(11 * MIN);
+    expect(cover()).toBe('resting');
+    await shell.beside();
+    expect([cover(), inert()]).toEqual([null, false]);
+  });
+
   it('going to Willow from under a cover takes the cover down', async () => {
     const { shell } = await browser();
     await shell.open();
@@ -453,6 +507,17 @@ describe('a page that is too old', () => {
     expect(reload).toHaveBeenCalledTimes(1);
     await wait(1_000);
     expect(text()).toContain('This is still the old one.');
+  });
+
+  it.each(['beside', 'willow'] as const)('ends a search that goes on during a game against Willow, and back in the lobby it says why (%s)', async (there) => {
+    const { shell, server, firebase, cancelSearch } = await browser();
+    await shell.open();
+    cleanup.push(firebase.retainOnline()); // the search's own hold
+    await shell[there]();
+    tooOld(server);
+    expect([cover(), cancelSearch.mock.calls.length]).toEqual([null, 1]);
+    await shell.open();
+    expect(cover()).toBe('outdated');
   });
 
   it('leaves a running match and its result alone, and says it after them', async () => {
@@ -700,6 +765,27 @@ describe('another tab is online', () => {
     expect(reload).toHaveBeenCalledTimes(1); // only a fresh page may go online again
     await wait(1 * MIN);
     expect(fake.online).toBe(false);
+  });
+
+  it('taken over from during a game against Willow that stays online: the game goes on, and the page is offline for good', async () => {
+    const { shell, tab, fake, leave, reload, server } = await browser();
+    await shell.open();
+    await shell.beside();
+    const other = tab();
+    void other.ask();
+    await wait(1_000);
+    expect(other.state).toBe('elsewhere');
+    other.useHere();
+    await wait(LAG_MS);
+    void other.opened({ client: server.client('other').client, uid: ME, openMatch: () => {}, leave: () => {} });
+    server.clients[1].connect();
+    await wait(1_000);
+    expect([fake.online, leave.mock.calls.length, cover()]).toEqual([false, 1, null]);
+    press();
+    await wait(20 * MIN);
+    press();
+    await wait(1_000);
+    expect([fake.online, cover(), reload.mock.calls.length]).toEqual([false, null, 0]);
   });
 
   it('taken over from: the search here ends at once, while the page is still online, and only once', async () => {

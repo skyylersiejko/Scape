@@ -280,7 +280,7 @@ describe.skipIf(!suiteEnabled(PROJECT, 'production'))(`moderation in the browser
 
       await page.evaluate(() => { location.hash = '#/admin'; });
       await openTab(page, 'mod-switches');
-      await until('the switches', () => page.locator('.mod-switch').count(), (n) => n === 4);
+      await until('the switches', () => page.locator('.mod-switch').count(), (n) => n === 5);
       expect(await text(page, '#mod-switch-chatRead .mod-switch-note')).toBe(
         "When the month's download quota runs out, set this to Nobody: the lobby chat's download stops at once, also for players who have it open. Accounts only stops it for guests.");
       await press(page, '#btn-mod-switch-ranked-false');

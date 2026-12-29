@@ -12,10 +12,10 @@ let made = 0;
  * same as before, so `player.uid` stays; the suite deletes it. Its address begins with the suite's
  * `prefix` (<prefix>-<n>@test.invalid), so that each suite's users are told apart.
  */
-export async function becomeAccount(player: Player, username: string, prefix = 'chat'): Promise<void> {
+export async function becomeAccount(player: Player, username: string, prefix = 'chat', domain = 'test.invalid'): Promise<void> {
   const { page } = player;
   made += 1;
-  const email = `${prefix}-${run}${made}@test.invalid`; // can't exist (RFC 2606)
+  const email = `${prefix}-${run}${made}@${domain}`; // can't exist (RFC 2606)
   const view = (wanted: string) => until(`${player.name}'s account page: ${wanted}`,
     () => page.evaluate(() => document.getElementById('account-screen')?.dataset.view ?? ''), (now) => now === wanted, 30_000);
   await press(page, '#btn-lobby-account');

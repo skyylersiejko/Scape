@@ -25,7 +25,7 @@ const RULED_WORDS = [
   ['VOID_WHYS', C.VOID_WHYS, ['noshow', 'noancient', 'stale', 'maxseq', 'version'], 'lib/matches.mjs'],
   ['MATCH_MODES', C.MATCH_MODES, ['casual', 'ranked'], 'lib/matches.mjs'],
   ['HISTORY_WHYS', C.HISTORY_WHYS, [...LOG_WHYS, ...SETUP_WHYS, 'ruled'], 'lib/ranked.mjs'],
-  ['CONFIG_FLAGS', C.CONFIG_FLAGS, ['ranked', 'chat', 'dm', 'chatRead'], 'lib/config.mjs'],
+  ['CONFIG_FLAGS', C.CONFIG_FLAGS, ['ranked', 'chat', 'dm', 'chatRead', 'challenge'], 'lib/config.mjs'],
   ['CHAT_READ_MODES', C.CHAT_READ_MODES, ['all', 'accounts', 'none'], 'lib/chat.mjs'],
   ['CUP_ACHIEVEMENTS', C.CUP_ACHIEVEMENTS, [...Object.keys(C.CUP_BADGES), 'champion'], 'lib/achievements.mjs'],
   ['MATCH_ACHIEVEMENTS', C.MATCH_ACHIEVEMENTS, ['first', 'giant', 'imagine', ...C.ANCIENT_IDS], 'lib/achievements.mjs'],
@@ -146,6 +146,8 @@ export function rulesParams(limits = C.LIMITS, rings = S.RINGS) {
     }),
     /** The Saturday Cup: from which win in a row on a win brings more (cup.mjs). */
     cup: Object.freeze({ run: C.CUP_RUN }),
+    /** The friend's no to a challenge (challenge.mjs). */
+    challengeNo: C.CHALLENGE_NO,
     /** Slots of each player's last games (past.mjs). */
     past: Object.freeze({ ring: C.PAST_RING }),
     /** Willow's lineage of each player: the bounds of a lesson, and the shortest time between two writes (lineage.mjs). */
@@ -167,6 +169,7 @@ export function rulesParams(limits = C.LIMITS, rings = S.RINGS) {
     queueQueryMax: C.QUEUE_QUERY_MAX,
     caps: Object.freeze({
       rankedQueue: C.RANKED_QUEUE_QUERY_MAX,
+      challenges: C.CHALLENGES_QUERY_MAX,
       lb: C.LB_QUERY_MAX,
       history: C.HISTORY_QUERY_MAX,
       disputes: C.DISPUTES_QUERY_MAX,

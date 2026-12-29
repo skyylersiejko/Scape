@@ -93,6 +93,16 @@ describe('the router', () => {
     expect($('#btn-play')).not.toBeNull();
   });
 
+  it('hears the page\'s first press before the online part is there: only in one does Safari let a sound start', async () => {
+    const resume = vi.fn(async () => {});
+    vi.stubGlobal('AudioContext', class { state = 'suspended'; resume = resume; async suspend() {} });
+    net.online = offline;
+    $('#btn-play-online')!.click();
+    expect(resume).toHaveBeenCalledOnce();
+    vi.unstubAllGlobals();
+    await flush();
+  });
+
   it('Start tries again, and says when it cannot be fetched; Back leads to the start screen', async () => {
     await flush();
     $('#btn-play')!.click();
