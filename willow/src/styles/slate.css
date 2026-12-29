@@ -177,7 +177,7 @@
   .has-slate.phone .player-area { grid-template: 'front ritual' minmax(0, 1fr) 'back back' auto / minmax(0, 1fr) auto; }
   .has-slate.phone .player-area:has(.ritual-head) { grid-template: 'front ritual' minmax(0, 1fr) 'head head' auto 'back back' auto / minmax(0, 1fr) auto; }
   .has-slate.phone .ritual-col { display: contents; }
-  .has-slate.phone .ritual-zone { grid-area: ritual; margin-left: var(--slate-tab); }
+  .has-slate.phone .ritual-zone { grid-area: ritual; margin-left: var(--slate-tab); padding-block: 1px; } /* so an iPhone SE has a line of words over its cards, in Safari with both its bars */
   .has-slate.phone .ritual-head { grid-area: head; justify-content: flex-end; }
 }
 

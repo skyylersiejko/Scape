@@ -26,7 +26,7 @@ const SIZES = [
   { name: 'a tablet held upright', width: 820, height: 1180, touch: true, emote: 28 },
   { name: 'a phone', width: 390, height: 844, touch: true, emote: 20 },
   { name: 'a small phone', width: 375, height: 667, touch: true, emote: 20 },
-  { name: "a small phone with the browser's bars", width: 375, height: 553, touch: true, emote: 16 },
+  { name: "a small phone with the browser's bars", width: 375, height: 549, touch: true, emote: 16 }, // an iPhone SE in Safari
   { name: 'the smallest phone', width: 320, height: 568, touch: true, emote: 16 },
   { name: 'a phone on its side', width: 844, height: 390, touch: true, emote: 16 },
   { name: 'a small phone on its side', width: 667, height: 331, touch: true, emote: 14 },
@@ -171,7 +171,7 @@ describe("a match's words in the ritual zone", () => {
   }, 60_000);
 
   it('the emotes that the tab brings out: a second press on the same spot puts them away and says nothing, and the Rules panel does not cover them', async () => {
-    const sizes = [[375, 553, 'touch'], [360, 560, 'touch'], [320, 568, 'touch'], [390, 844, 'touch'], [667, 331, 'touch'], [820, 1180, 'touch'], [1024, 768, 'touch'], [901, 600, 'rules'], [1024, 700, 'rules'], [1440, 900, 'rules']] as const;
+    const sizes = [[375, 549, 'touch'], [360, 560, 'touch'], [320, 568, 'touch'], [390, 844, 'touch'], [667, 331, 'touch'], [820, 1180, 'touch'], [1024, 768, 'touch'], [901, 600, 'rules'], [1024, 700, 'rules'], [1440, 900, 'rules']] as const;
     await Promise.all(sizes.map(async ([width, height, how]) => {
       const touch = how === 'touch';
       const context = await browser.newContext({ viewport: { width, height }, ...(touch ? { hasTouch: true, isMobile: true } : {}) });
