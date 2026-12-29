@@ -163,8 +163,9 @@ describe.skipIf(!suiteEnabled(PROJECT, 'production'))(`moderation in the browser
       await until('the bubble', () => text(gus.page, '#match-chat-bubble'), (now) => now === `Wren: ${INSULT}`);
       await press(ann.page, '#btn-match-chat');
 
-      // The guest reports it, from the message's More button. The board hears none of the keys meanwhile.
+      // The guest reports it, from the message's More button in the history. The board hears none of the keys meanwhile.
       await press(gus.page, '#btn-match-chat');
+      await press(gus.page, '#btn-match-chat-turn');
       const line = `#match-chat-log .chatlog-row:has-text("${INSULT}")`;
       await press(gus.page, `${line} .chatlog-more`);
       await press(gus.page, `${line} [data-action="mod-report"]`);

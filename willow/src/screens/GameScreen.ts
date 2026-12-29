@@ -46,6 +46,7 @@ import { smallBoard } from './board/smallBoard';
 import { boardData, boardView, moreAttackers, toCancel, type Table } from './board/view';
 import { wideBoard } from './board/wideBoard';
 import { hasPassed, inWords, ownedCard, targetOf, type Seat } from './board/words';
+import type { MatchBoard } from './match/chrome';
 import '../styles/board.css';
 import '../styles/phone.css';
 import '../styles/picker.css';
@@ -141,7 +142,7 @@ export interface GameScreenOptions {
  * paints its countdown and tells it when the game stands still. Online `driver` is null: there
  * is no pause and no phase stop, and the countdown is the state's own deadline.
  */
-export class GameScreen {
+export class GameScreen implements MatchBoard {
   private container: HTMLElement;
   private readonly onNav: NavCallback;
   // The controller owns the game state. `gameState` is the state this screen
@@ -266,16 +267,19 @@ export class GameScreen {
   });
   /** The tab under the Rules tab, from the screen's owner; null in a game against Willow. */
   private readonly side: SideTab | null;
+  /** What lies in the player's ritual zone, behind its cards (layInRitualZone); null in a game against Willow. */
+  private slate: { readonly el: HTMLElement; readonly moved: () => void } | null = null;
   /** Where a screen reader hears of the windows that come by themselves, and what it says now (readAloud). */
   private readonly announcer = el('div', { class: 'announcer', attrs: { role: 'status' } });
   private aloud = '';
   private aloudTimerId: ReturnType<typeof setTimeout> | null = null;
   private readonly dialogs: BoardDialogs;
   private readonly blockLines: BlockLines;
-  /** The board has come onto the page, or changed its size: its field is put in its place, and the blocks, which are drawn by where the cards are, are drawn again. */
+  /** The board has come onto the page, or it or the slate has changed its size: its field is put in its place, and the blocks, which are drawn by where the cards are, are drawn again. */
   private readonly sizes = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(() => {
     this.placeField();
     this.showBlocks();
+    this.slate?.moved();
   });
   /** Gives the page its zoom back (taken while the board is on screen). */
   private readonly releaseZoom: () => void;
@@ -334,6 +338,7 @@ export class GameScreen {
     this.container.addEventListener('scroll', ({ target }) => {
       if (!(target instanceof Element) || !target.matches('.game-area')) return;
       this.fieldAt = target.scrollTop + target.clientHeight < target.scrollHeight - 1 ? target.scrollTop : null;
+      this.slate?.moved();
     }, true);
     this.releaseDrags = attachDragging(this.container, {
       onZone: (cardId, zone, pick) => this.dropOnZone(cardId, zone, pick),
@@ -450,6 +455,18 @@ export class GameScreen {
 
   getElement(): HTMLElement {
     return this.container;
+  }
+
+  /** MatchBoard (match/chrome.ts). */
+  layInRitualZone(slate: HTMLElement | null, moved: () => void = () => {}): void {
+    if (this.slate) {
+      this.sizes?.unobserve(this.slate.el);
+      this.slate.el.remove();
+    }
+    this.slate = slate && { el: slate, moved };
+    if (slate) this.sizes?.observe(slate); // a notice on a phone gives the zone another height, and nothing is drawn anew for it
+    this.drawn = { html: '', parts: 0 }; // the zone is drawn anew for it, also where its own markup stays the same
+    this.render();
   }
 
   /**
@@ -1337,6 +1354,7 @@ export class GameScreen {
     const phone = !(this.small?.matches ?? true);
     this.container.classList.toggle('wide', wide);
     this.container.classList.toggle('phone', phone);
+    this.container.classList.toggle('has-slate', this.slate !== null);
     if (!phone) this.moreOpen = false;
     this.raiseHand(this.handUp); // on another board, or with its last card gone, it goes down
     this.passing = !over && gs !== this.stuckAt && goesBy(gs, this.seat.uid, this.rules());
@@ -1345,6 +1363,7 @@ export class GameScreen {
     const view = boardView(gs, {
       seat: this.seat, wide, phone, sideways: phone && this.sideways?.matches === true, over, handOrder: this.handOrder, selected: this.selectedCard, cancelling, cardBacks: this.cardBacks,
       early: this.earlyCard(), lastUse: this.lastUse(), stop: this.phaseBreakpoint, logOpen: this.logOpen, moreOpen: this.moreOpen, told: this.told, ritualTips: ritualTipsOn(), passing: this.passing,
+      slate: this.slate !== null,
       can: t => this.can(t),
       needsLandscape: () => this.needsLandscape(),
       yardLit: () => !over && (this.can('study') || this.can('cultivate')),
@@ -1486,6 +1505,8 @@ export class GameScreen {
     for (const node of stay) if (node.parentNode !== this.container) this.container.append(node);
     // The top bar of a board without the side tab has its button, before the book: the bar is drawn anew, the button is kept.
     if (this.side) this.container.querySelector('.game-info-bar #btn-rules')?.before(this.side.barButton);
+    // What lies in the ritual zone too: it is in the new zone before anything is painted, with all that is written on it.
+    if (this.slate) this.container.querySelector('#ritual-zone')?.prepend(this.slate.el);
     this.drawn = { html, parts: this.boardParts() };
     this.fx.redrawn();
     if (keysAt) this.container.querySelector<HTMLElement>(keysAt)?.focus({ preventScroll: true });
@@ -1499,6 +1520,7 @@ export class GameScreen {
     const log = this.container.querySelector('#game-log');
     if (log) log.scrollTop = log.scrollHeight;
     this.placeField();
+    this.slate?.moved();
 
     this.attachSheetListeners();
     this.attachQuestionListeners();

@@ -19,8 +19,8 @@ import { becomeAccount } from './players.ts';
  *    text; slow mode, with the test limits. Then what needs a real layout: the newest message stays
  *    in sight, a reader who looks back is left alone, and nothing is wider than the log.
  * 2. In a match, between an account and a guest: a typed space is a space and passes nothing, a
- *    click leaves Space to the board, emotes, a mute, and the chat over the dialogs before and after
- *    the match but never over the hand.
+ *    click leaves Space to the board, emotes, what was said last in both ritual zones, a mute, and the
+ *    chat over the dialogs before and after the match but never over the hand.
  *
  * It clears the database namespace of its project, demo-scape-chat-e2e unless E2E_CHAT_PROJECT
  * names another one, and deletes the Auth users it made, by uid. From willow/:
@@ -206,6 +206,8 @@ describe.skipIf(!suiteEnabled(PROJECT, 'production'))(`the chats in the browser 
       const hears = (page: Page, line: string) => until(`the bubble "${line}"`, () => bubble(page), (now) => now === line);
       const seq = async () => (await matchView(ann.page)).seq;
       const toggle = (page: Page) => press(page, '#btn-match-chat');
+      /** What stands in the player's ritual zone, the newest at the end. */
+      const stands = (page: Page) => page.$$eval('#ritual-zone .slate-line', (lines) => lines.map((line) => line.textContent ?? ''));
       /** Whether a press on the button reaches it: nothing lies over it. */
       const onTop = (page: Page) => page.$eval('#btn-match-chat', (button) => {
         const { left, top, width, height } = button.getBoundingClientRect();
@@ -262,12 +264,16 @@ describe.skipIf(!suiteEnabled(PROJECT, 'production'))(`the chats in the browser 
       const active = (await matchView(ann.page)).turn === ann.uid ? ann : gus;
       if (active === gus) await toggle(gus.page);
       await press(active.page, '[data-emote="hmm"]');
-      await until('the emote', () => said(active.page, LOG), (now) => now.at(-1) === 'Hmm…');
+      const other = active === ann ? gus : ann;
+      await until('the emote in the zone', () => stands(active.page), (now) => now.at(-1) === 'You Hmm…');
+      await until('the emote in the other zone', () => stands(other.page), (now) => now.at(-1) === `${active === ann ? 'Fern' : gus.guest} Hmm…`);
+      expect(await visible(active.page, '#match-chat-panel')).toBe(false);
       expect(await seq()).toBe(began);
       await active.page.keyboard.press('Space');
       await until('a move', seq, (now) => Number(now) > Number(began));
 
       // It ends above the hand, however large the screen.
+      await toggle(active.page);
       for (const size of [{ width: 390, height: 844 }, { width: 844, height: 390 }, { width: 1280, height: 800 }]) {
         await active.page.setViewportSize(size);
         await sleep(200);
@@ -277,7 +283,7 @@ describe.skipIf(!suiteEnabled(PROJECT, 'production'))(`the chats in the browser 
         });
         expect(panel.bottom, `${size.width}x${size.height}`).toBeLessThanOrEqual(hand.top);
         expect(panel.right, `${size.width}x${size.height}`).toBeLessThanOrEqual(box.width);
-        expect(panel.height, `${size.width}x${size.height}`).toBeGreaterThan(120);
+        expect(panel.height, `${size.width}x${size.height}`).toBeGreaterThan(90); // two rows of keys at least
       }
       if (active === gus) await toggle(gus.page);
 

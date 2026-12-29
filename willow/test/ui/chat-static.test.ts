@@ -7,7 +7,7 @@ import { describe, expect, it } from 'vitest';
 const SRC = new URL('../../src/', import.meta.url).pathname;
 const CHATS = [
   'net/rate.ts', 'net/chat.ts', 'net/mchat.ts',
-  'ui/sanitize.ts', 'ui/message-actions.ts', 'ui/chat-parts.ts', 'ui/ChatPanel.ts', 'ui/MatchChat.ts',
+  'ui/sanitize.ts', 'ui/message-actions.ts', 'ui/chat-parts.ts', 'ui/ChatPanel.ts', 'ui/MatchChat.ts', 'ui/ChatSlate.ts',
 ];
 /** Every way from a string to markup or code. */
 const FORBIDDEN = /\b(?:innerHTML|outerHTML|insertAdjacentHTML|setHTMLUnsafe|createContextualFragment|DOMParser|srcdoc|document\.write(?:ln)?|eval|new Function)\b/;

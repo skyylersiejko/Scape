@@ -1,11 +1,12 @@
 // The game screen with full boards in set positions, for the board's browser suite (board.e2e.test.ts).
 //
 // Served by the e2e dev server at <base>test/e2e/board/index.html?scene=<scene>[&local][&name=<opponent>]
-// [&ancient=<def>][&log=<lines>][&time=<time>][&around=casual|ranked[&notices]]. No Firebase and no network: an online game on the seam tests'
+// [&ancient=<def>][&log=<lines>][&time=<time>][&around=casual|ranked[&notices][&as=guest|player|premium]]. No Firebase and no network: an online game on the seam tests'
 // FakeOnlineController (test/match/local/fakes.ts), or with &local one against Willow on a LocalController.
 // &around puts an online match's own items around the board (the chat, auto-pass, the stakes, the notices),
-// as OnlineMatchScreen does, on stand-ins for the match and for a database with nothing but the settings in it; &notices
-// shows what they say now and then: the opponent is gone, the player's time runs out, auto-pass explains itself.
+// as OnlineMatchScreen does, on stand-ins for the match and for a database with the settings and the match's chat in it; &notices
+// shows what they say now and then: the opponent is gone, the player's time runs out, auto-pass explains itself. &as: who the
+// player is for the chat, a guest unless it says otherwise, a player with an account, or one with premium, who can type.
 // &log=<lines>: so many more lines at the log's end, each too long for a phone's.
 // &time=<time>: the clocks of an online game (CLOCKS below): calm, rope, extra, up, idle, low, last; theirs: the other
 // player's rope burns, in a turn of theirs. With &notices: idle.
@@ -38,7 +39,8 @@
 //   over     as play, and the player has won
 //
 // window.__board: ready, the screen's state, and the moves that the screen has asked for (online only). Online only, too:
-// put(change), the position with that change in it, as after a move; nudge(), the opponent's WP one less and a line more in the log.
+// put(change), the position with that change in it, as after a move; nudge(), the opponent's WP one less and a line more in the log;
+// says('me' | 'them', text), a message in the match's chat (an emote as ':gg:').
 import '../../../src/style.css';
 import { createInitialGameState, getPlayerState } from '../../../src/game/engine';
 import type { GameAction } from '../../../src/game/actions/types';
@@ -48,9 +50,10 @@ import type { OnlineMatchController } from '../../../src/match/online/OnlineMatc
 import type { Resilience } from '../../../src/match/online/resilience';
 import type { OnlineMatchSession } from '../../../src/match/online/session';
 import { getPending } from '../../../src/game/pending';
-import { PROTOCOL_VERSION, type MatchMeta } from '../../../src/net/contract';
+import { PROTOCOL_VERSION, emailKey, inboxPath, profilePath, type MatchMeta } from '../../../src/net/contract';
 import type { FirebaseClient } from '../../../src/net/firebase';
 import { onlineLimits } from '../../../src/net/limits';
+import { SANCTION_FOREVER, mchatHeadPath, mchatMessagePath, premiumPath } from '../../../src/net/social-contract';
 import { memoryStore } from '../../../src/net/store';
 import { GameScreen } from '../../../src/screens/GameScreen';
 import { MatchChrome, type MatchChromeItem } from '../../../src/screens/match/chrome';
@@ -64,6 +67,7 @@ import type { SideTab } from '../../../src/ui/RulesTab';
 import CONFIG from '../../../tools/config/config.test.json';
 import type { CardInstance, GameState, PlayerGameState } from '../../../src/types';
 import { timed, type Stand } from '../../lib/timed';
+import { snapshot } from '../../net/fakes';
 import { WILLOW, FakeOnlineController, HUMAN, SEED, withPlayer } from '../../match/local/fakes';
 
 type Zone = 'hand' | 'battlefield' | 'yard' | 'ritualZone' | 'exile';
@@ -225,19 +229,67 @@ function chats(): SideTab {
   };
 }
 
-/** `board` as OnlineMatchScreen puts it on the page, with the match's items around it. */
-function around(board: HTMLElement): HTMLElement {
-  const at = (path: unknown) => ({ val: () => (path === 'config' ? CONFIG : null), exists: () => path === 'config', forEach: () => false });
-  const empty = {
-    ref: (_db: unknown, path?: string) => path,
-    get: async (path: unknown) => at(path),
-    onValue: (path: unknown, hear: (snap: ReturnType<typeof at>) => void) => (queueMicrotask(() => hear(at(path))), () => {}),
+/** The match's id, for its chat. */
+const MID = '-NboardHarness000001';
+const MAIL = 'ann@example.com';
+
+/** A database on this page, with the settings, who the player is, and what the two have said. */
+const database = (() => {
+  type Tree = { [key: string]: Tree | unknown };
+  const tree: Tree = { config: { ...CONFIG, limits: { ...CONFIG.limits, mchatOpenMs: 21_600_000, mchatMs: 1_000, mchatDay: 500 } } };
+  const heard = new Set<{ readonly path: string; readonly hear: (snap: ReturnType<typeof snapshot>) => void }>();
+  /** Null for a query too, which is no path here: nothing that asks for one is in these pictures. */
+  const read = (path: unknown): unknown => (typeof path === 'string' ? path.split('/').reduce<unknown>((node, key) => (node as Tree | null)?.[key] ?? null, tree) : null);
+  const write = (updates: Record<string, unknown>): void => {
+    for (const [path, value] of Object.entries(updates)) {
+      const keys = path.split('/');
+      const last = keys.pop()!;
+      keys.reduce<Tree>((node, key) => (node[key] ??= {}) as Tree, tree)[last] = value;
+    }
+    for (const { path, hear } of heard) if (Object.keys(updates).some((at) => at.startsWith(path))) hear(snapshot(read(path)));
   };
-  const sdk = new Proxy(empty as Record<string, unknown>, { get: (fns, name: string) => fns[name] ?? (() => () => {}) });
+  const as = params.get('as') ?? 'guest';
+  if (as !== 'guest') write({ [profilePath(me)]: { n: 'Ann' }, [inboxPath(emailKey(MAIL))]: me });
+  if (as === 'premium') write({ [premiumPath(me)]: { until: SANCTION_FOREVER, by: me, why: 'harness', at: 1, log: 'x' } });
+  return {
+    write, read,
+    user: as === 'guest' ? null : {
+      uid: me, isAnonymous: false, email: MAIL, emailVerified: true, getIdToken: async () => '', reload: async () => {},
+      getIdTokenResult: async () => ({ claims: { email_verified: true }, signInProvider: 'password' }),
+    },
+    sdk: {
+      ref: (_db: unknown, path?: string) => path ?? '',
+      get: async (path: string) => snapshot(read(path)),
+      onValue: (path: string, hear: (snap: ReturnType<typeof snapshot>) => void) => {
+        const listener = { path, hear };
+        heard.add(listener);
+        queueMicrotask(() => { if (heard.has(listener)) hear(snapshot(read(path))); });
+        return () => heard.delete(listener);
+      },
+      update: async (_root: string, updates: Record<string, unknown>) => {
+        await new Promise((done) => setTimeout(done, 60)); // the way to a server and back
+        write(updates);
+      },
+      serverTimestamp: () => Date.now(),
+      onIdTokenChanged: (_auth: unknown, hear: (user: unknown) => void) => (queueMicrotask(() => hear(database.user)), () => {}),
+    },
+  };
+})();
+
+/** One of the two players says something in the match's chat. */
+function says(who: 'me' | 'them', text: string): void {
+  const s = ((database.read(mchatHeadPath(MID)) as { s?: number } | null)?.s ?? 0) + 1;
+  const by = who === 'me' ? me : them;
+  database.write({ [mchatHeadPath(MID)]: { s, by, at: Date.now() }, [mchatMessagePath(MID, s)]: { s, by, t: text, at: Date.now() } });
+}
+
+/** `board` as OnlineMatchScreen puts it on the page, with the match's items around it. */
+function around(board: GameScreen): HTMLElement {
+  const sdk = new Proxy(database.sdk as Record<string, unknown>, { get: (fns, name: string) => fns[name] ?? (() => () => {}) });
   const ranked = params.get('around') === 'ranked';
   const soon = Date.now() + 45_000;
   const session = {
-    mid: '-NboardHarness000001', phase: scene === 'over' ? 'ended' : 'playing', viewerUid: me, opponent: { uid: them, name }, limits: onlineLimits(), isConnected: true,
+    mid: MID, phase: scene === 'over' ? 'ended' : 'playing', viewerUid: me, opponent: { uid: them, name }, limits: onlineLimits(), isConnected: true,
     meta: () => ({ a: me, b: them, mode: ranked ? 'ranked' : 'casual', v: PROTOCOL_VERSION, at: Date.now(), ra: 1250, rb: 1180, ga: 14, gb: 30, sa: 13, sb: 19, pl: false }) as unknown as MatchMeta,
     state: () => ctl.state, seq: () => 0, head: () => null, result: () => null, serverNow: () => Date.now(), onChange: () => () => {}, submit: () => new Promise(() => {}), opponentPresence: () => null,
   } as unknown as OnlineMatchSession;
@@ -250,14 +302,14 @@ function around(board: HTMLElement): HTMLElement {
   const items: MatchChromeItem[] = [opponentStatus,
     { ...timeNoticeItem, mount: (ctx) => mountTimeNotice({ session: Object.assign(Object.create(ctx.session) as typeof ctx.session, { phase: 'playing' }) }) }, { ...autoPassChip, mount: (ctx) => mountAutoPass(ctx.session, store) }, matchChat, matchChatOver, stakesLine];
   const chrome = new MatchChrome(items, {
-    client: { db: {}, auth: { currentUser: null }, sdk: { database: sdk, auth: sdk } } as unknown as FirebaseClient, uid: me, name: me, serverNow: () => Date.now(), navigate: () => {},
+    client: { db: {}, auth: { currentUser: database.user }, sdk: { database: sdk, auth: sdk } } as unknown as FirebaseClient, uid: me, name: me, serverNow: () => Date.now(), navigate: () => {},
     presence: { uid: me, name: me, isConnected: () => true, getStatus: () => 'match', setStatus: async () => {}, onConnectionChange: () => () => {}, stop: async () => {} } as never,
-    session, controller: {} as OnlineMatchController, resilience: () => resilience,
+    session, controller: {} as OnlineMatchController, board, resilience: () => resilience,
   });
   const page = document.createElement('div');
   page.id = 'online-match';
   page.style.display = 'contents';
-  page.append(board, ...chrome.mount());
+  page.append(board.getElement(), ...chrome.mount());
   return page;
 }
 
@@ -290,7 +342,7 @@ const start = { ...position, log: [...position.log, ...Array.from({ length: Numb
 if (local) localStorage.setItem(AUTO_PASS_STORAGE_KEY, '{"on":false,"explained":true}');
 const ctl = local ? new LocalController(start, HUMAN, { now: () => Date.now() }) : new FakeOnlineController(start, me);
 const screen = new GameScreen(() => {}, { controller: ctl, ...(local ? {} : { opponentName: name }), ...(params.has('around') ? { side: chats() } : {}) });
-document.getElementById('app')!.replaceChildren(params.has('around') ? around(screen.getElement()) : screen.getElement());
+document.getElementById('app')!.replaceChildren(params.has('around') ? around(screen) : screen.getElement());
 // The screen drew itself before it was in the page: draw it again, as the next move would.
 (screen as unknown as { render(): void }).render();
 if (scene === 'block') {
@@ -305,7 +357,7 @@ if ((scene === 'told' || scene === 'early') && ctl instanceof FakeOnlineControll
 }
 if (scene === 'choosing' || scene === 'early') screen.getElement().querySelector<HTMLElement>('#hand-cards .card[data-def="cancel"]')!.click();
 (window as unknown as { __board: unknown }).__board = {
-  ready: true, state: () => ctl.state, moves: () => (ctl instanceof FakeOnlineController ? ctl.acts.map((move) => move.t) : []), screen,
+  ready: true, state: () => ctl.state, moves: () => (ctl instanceof FakeOnlineController ? ctl.acts.map((move) => move.t) : []), screen, says,
   put: (change: Partial<GameState>) => {
     if (ctl instanceof FakeOnlineController) ctl.snapshot({ ...ctl.state, ...change });
   },

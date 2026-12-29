@@ -716,38 +716,40 @@ describe('the board of a wide window', () => {
     expect([await on(), await moves()]).toEqual(['true', ['passPriority']]);
   }));
 
-  it("the open chat leaves the player's own side and the buttons free", async () => {
+  it('the open emotes leave the hand, the stack, the clocks and every button free, and go with a press beside them', async () => {
     for (const size of [LAPTOP, SQUARE, SMALLEST]) {
       await inWindow(size, async (page) => {
-        await show(page, 'play&around=casual');
+        await show(page, 'answer&around=casual');
         await page.click('#btn-match-chat');
+        await page.evaluate(() => Promise.all(document.querySelector('.matchchat-panel')!.getAnimations().map((a) => a.finished)));
         const free = await page.evaluate(() => {
           const box = (el: Element) => el.getBoundingClientRect();
           const panel = box(document.querySelector('.matchchat-panel')!);
           const meets = (r: DOMRect) => Math.min(r.right, panel.right) > Math.max(r.left, panel.left) + 1 && Math.min(r.bottom, panel.bottom) > Math.max(r.top, panel.top) + 1;
           return {
             inWindow: panel.width > 200 && panel.left >= 0 && panel.top >= 0 && panel.right <= innerWidth && panel.bottom <= innerHeight,
-            under: [...document.querySelectorAll('.action-bar button, .player-area .card, #hand-cards .card, .opp-wp-circle, #priority-timer, #btn-settings, #btn-match-chat')]
+            under: [...document.querySelectorAll('.action-bar button, #hand-cards .card, .stack-popup, .opp-wp-circle, .my-wp-circle, .game-clock, #priority-timer, #btn-settings, #ritual-zone, .ritual-top > *')]
               .filter((el) => meets(box(el))).map((el) => el.id || (el as HTMLElement).dataset.def || el.className),
           };
         });
         await page.screenshot({ path: join(SHOTS_DIR, `${size.join('x')}-chat.png`) });
         expect(free, size.join('x')).toEqual({ inWindow: true, under: [] });
+        await page.click('.opponent-area', { position: { x: 300, y: 8 } });
+        expect(await page.locator('.matchchat-panel').isVisible(), size.join('x')).toBe(false);
       });
     }
   });
 
-  it("over the result the chat's button stands where it was during play, and the open chat leaves the result free", async () => {
+  it("over the result the chat's button stands at the top of the stack's column, and the open chat leaves the result free", async () => {
     const rect = (page: Page, sel: string) => page.locator(sel).evaluate((el) => {
       const { left, top, right, bottom } = el.getBoundingClientRect();
       return { left, top, right, bottom };
     });
     for (const size of [LAPTOP, SQUARE, SMALLEST]) {
       await inWindow(size, async (page) => {
-        await show(page, 'play&around=casual');
-        const during = await rect(page, '#btn-match-chat');
         await show(page, 'over&around=casual');
-        expect(await rect(page, '#btn-match-chat'), size.join('x')).toEqual(during);
+        const [button, bar] = [await rect(page, '#btn-match-chat'), await rect(page, '.game-info-bar')];
+        expect([button.top > bar.bottom, button.right <= size[0], button.left > size[0] / 2], size.join('x')).toEqual([true, true, true]);
         await page.click('#btn-match-chat');
         await page.screenshot({ path: join(SHOTS_DIR, `${size.join('x')}-chat-over.png`) });
         const [panel, result] = [await rect(page, '#match-chat-panel'), await rect(page, '#win-overlay .dialog')];

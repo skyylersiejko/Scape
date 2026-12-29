@@ -57,6 +57,8 @@ export interface Table {
   readonly ritualTips: boolean;
   /** The window that waits for the player goes by without them (match/autoPassSetting.ts goesBy): it is shown as one that is not theirs. */
   readonly passing: boolean;
+  /** Something is written in the player's ritual zone, behind its cards (GameScreen.layInRitualZone): the cards have a row of their own there. */
+  readonly slate: boolean;
   /** Whether the rules let the player make a move of this kind now. */
   can(t: ActionType): boolean;
   /** The ids of the cards in the player's hand that the rules let them play now. */
@@ -135,6 +137,7 @@ export function boardView(gs: GameState, table: Table) {
     (inFront.has(c.id) ? `<div class="being-slot is-blocking">${card(c, { ...look, blocking: true })}</div>` : card(c, look));
 
   const forming = ritualProgress(gs, seat.uid);
+  const ritualCards = ps.ritualZone.map((c, i) => `<div class="ritual-card-slot"><span class="ritual-pos">${i + 1}</span>${card(c)}</div>`).join('');
   const buttons = actionBar(gs, table, chances.size > 0);
   const head = ritualHead(gs, table);
 
@@ -182,7 +185,7 @@ export function boardView(gs: GameState, table: Table) {
         ...ps.limbo.filter(isBeing).map(c => card(c, { onStack: true })),
       ].join(''),
       myLandscapes: myLandscapes.map(c => card(c, { interactive: myTurn, draggable: true })).join(''),
-      ritual: ps.ritualZone.map((c, i) => `<div class="ritual-card-slot"><span class="ritual-pos">${i + 1}</span>${card(c)}</div>`).join(''),
+      ritual: table.slate && ritualCards ? `<div class="ritual-row">${ritualCards}</div>` : ritualCards,
       hand: hand.map(c => {
         // A spell can be cast whenever one has priority, not only in one's own turn.
         const playable = myTurn || (myPriority && CARD_DEFS[c.defId]?.type === 'spell');

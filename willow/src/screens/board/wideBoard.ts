@@ -96,8 +96,8 @@ export function wideBoard(v: View): string {
             <div class="ritual-col">
               <div class="ritual-top">${v.ritualReady ? '' : '<div class="zone-label">Ritual</div>'}${v.ritualHead}</div>
               <div class="ritual-zone ${forming.length > 0 ? 'ritual-zone-forming' : ''} ${v.ritualLit ? 'ritual-lit' : ''}" id="ritual-zone" data-drop="ritual">${
-                cards.ritual || `<div class="ritual-hint">Drag ${icon('landscape', { label: 'landscapes' })} ${icon('being', { label: 'beings' })} ${icon('spell', { label: 'spells' })} here to form a ritual</div>`}</div>
-              ${v.onTheWay}
+                cards.ritual || `<div class="ritual-hint">Drag ${icon('landscape', { label: 'landscapes' })} ${icon('being', { label: 'beings' })} ${icon('spell', { label: 'spells' })} here to form a ritual</div>`}${table.slate ? v.onTheWay : ''}</div>
+              ${table.slate ? '' : v.onTheWay}
             </div>
           </div>
         </div>

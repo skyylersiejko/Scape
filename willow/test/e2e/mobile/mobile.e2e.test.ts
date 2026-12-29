@@ -554,6 +554,8 @@ describe('mobile (E12): the screens without a server', () => {
           if (low && !what.includes('chat')) continue;
           await scene(d, `scene=${position}`);
           for (const selector of way) await tap(page, selector);
+          // The emotes come out from behind their tab.
+          await page.evaluate(() => Promise.all(document.querySelector('#match-chat-panel')?.getAnimations().map((a) => a.finished) ?? []));
           expect(await outOfSight(page, what), `${device.name}, ${position} ${way}`).toEqual([]);
         }
         // The open chat leaves the hand and every button of the column in reach.

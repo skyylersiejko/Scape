@@ -216,6 +216,7 @@ export function attachDragging(root: HTMLElement, { onZone, onHeld, onHandCard, 
     root.classList.remove('drag-on');
     root.querySelectorAll('.drag-over, .drag-over-card').forEach(unmark);
     onHeld(null);
+    if (was.at) unmark(was.at); // it may stand over the board, not on it: the chat's tab at the ritual zone
   }
 
   function endPress(): void {

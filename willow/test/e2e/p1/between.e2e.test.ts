@@ -224,8 +224,9 @@ describe.skipIf(!ENABLED)(`between the features (${PROJECT})`, () => {
     await sayInMatch(gus, 'gg already');
     await until("Fay's bubble", () => read(fay.page, '#match-chat-bubble'), (now) => now === 'Gus: gg already');
 
-    // Fay blocks Gus from his line in the match chat.
+    // Fay blocks Gus from his line in the match chat's history.
     await pressAs(fay, '#btn-match-chat');
+    await pressAs(fay, '#btn-match-chat-turn');
     const line = '#match-chat-log .chatlog-row:has-text("gg already")';
     await pressAs(fay, `${line} .chatlog-more`);
     await pressAs(fay, `${line} [data-action="friends-block"]`);
@@ -583,6 +584,7 @@ describe.skipIf(!ENABLED)(`between the features (${PROJECT})`, () => {
     const bubble = await until("Wil's bubble", () => read(wil.page, '#match-chat-bubble'), (now) => now.endsWith('it was me'));
     expect(bubble).toBe('Yann: it was me');
     await pressAs(wil, '#btn-match-chat');
+    await pressAs(wil, '#btn-match-chat-turn');
     const chatRows = await wil.page.$$eval('#match-chat-log .chatlog-row', (rows) => rows.map((r) => ({
       name: r.querySelector('.chatlog-name')?.textContent ?? '',
       mine: r.classList.contains('is-mine'),
@@ -668,7 +670,7 @@ describe.skipIf(!ENABLED)(`between the features (${PROJECT})`, () => {
       const at = `${size.width}x${size.height}`;
       bar[at] = `${await read(pia.page, 'span.priority-theirs')} | ${await read(pia.page, '#priority-timer')}`;
       // What the match's own lines lie over on a phone (per cent of each): the stakes, folded, on nothing.
-      under[at] = await overlaps(pia.page, ['#match-stakes', '#btn-match-stakes', '#auto-pass-hint', '#btn-match-chat', '#match-chat-bubble'],
+      under[at] = await overlaps(pia.page, ['#match-stakes', '#btn-match-stakes', '#auto-pass-hint', '#btn-match-chat', '#match-slate'],
         ['#priority-timer', '.opp-wp-circle', '.opp-hand-row', '.opp-hand-cards', '#auto-pass-hint', '#btn-auto-pass']);
       expect(await visible(pia.page, '#btn-match-stakes'), `the stakes chip at ${at}`).toBe(true);
       expect([under[at]['#match-stakes'], under[at]['#btn-match-stakes']], `what the stakes lie on at ${at}`).toEqual([undefined, undefined]);
