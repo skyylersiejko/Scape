@@ -39,6 +39,8 @@ export interface Table {
    * that is all the player has, and the whole price in words.
    */
   readonly cancelling: { readonly exile: { readonly cost: number; readonly all: boolean; readonly price: string } | null } | null;
+  /** The spell that waits for the other player's pass, and then goes out (GameScreen: early): its id and its name. */
+  readonly early: { readonly cardId: string; readonly name: string } | null;
   /** The pictures for the player's deck and for the other one's hand. */
   readonly cardBacks: { readonly mine: string; readonly theirs: string };
   /** The phase at which a local game stops. */
@@ -87,10 +89,12 @@ export function boardView(gs: GameState, table: Table) {
   const myTurn = gs.currentTurn === seat.uid;
   const myPriority = gs.priorityPlayer === seat.uid && !table.passing;
   // A ritual that the player can form now: the cards that go into the zone next glow gold.
-  const chances = new Set(table.can('ritualAdd') ? ritualChances(gs, seat.uid).map(c => c.id) : []);
+  // Not a Cancel while a card of the other player's waits on the stack: there it is a card to cast.
+  const answers = ps.ritualZone.length === 0 && gs.stack.some(e => e.playerId !== seat.uid);
+  const chances = new Set(table.can('ritualAdd') ? ritualChances(gs, seat.uid).filter(c => !(answers && c.defId === 'cancel')).map(c => c.id) : []);
   const plays = new Set(myPriority ? table.plays() : []);
   const card = (c: CardInstance, look: CardLook = {}): string =>
-    cardHtml(c, { selected: c.id === selected, hint: table.wide ? mouseHint(c, ps) : '', fits: chances.has(c.id), ...look });
+    cardHtml(c, { selected: c.id === selected || c.id === table.early?.cardId, hint: table.wide ? mouseHint(c, ps) : '', fits: chances.has(c.id), ...look });
 
   // The other player's ritual zone has no place of its own: its cards, which stay in play until the
   // ritual happens, stand in their rows with a mark, a spell of it with the beings.
@@ -347,7 +351,9 @@ function actionBar(gs: GameState, { seat, wide, can, passing: goesBy }: Table, r
     }
   }
   // Study and Last Breath need only priority, as a spell does, and two cards of one name are a card at any time.
-  if (playing || can('study')) rare.push(button('btn-rituals', ritual ? 'btn-gold pulse-anim' : 'btn-gold', `${icon('ritual')} Rituals`, ritualAttrs(RITUALS_MENU)));
+  // Beside a card of the other player's on the stack it is plain: what waits there is an answer, cast from the hand.
+  const answers = gs.stack.some(e => e.playerId !== seat.uid);
+  if (playing || can('study')) rare.push(button('btn-rituals', ritual ? 'btn-gold pulse-anim' : answers ? '' : 'btn-gold', `${icon('ritual')} Rituals`, ritualAttrs(RITUALS_MENU)));
   if (can('lastBreath')) rare.push(button('btn-last-breath', 'btn-danger', `${icon('skull')} Last Breath`, ritualAttrs('Last Breath')));
   if (can('ritualDraw')) rare.push(button('btn-ritual-draw', 'btn-green', `${icon('draw')} Draw a card`, ritualAttrs(TWO_FOR_A_CARD)));
   // There Pass Priority stands first at the right end of the bar.

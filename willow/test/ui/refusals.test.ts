@@ -14,7 +14,7 @@ import { MATCH_MOVED_ON } from '../../src/match/online/OnlineMatchController';
 import { SENTENCES, refusalText, whyNotPlay } from '../../src/ui/refusals';
 import { NOW, playGame } from '../legal/games';
 import { SEATS, position, times, type Spec } from '../legal/positions';
-import { P1 } from '../reducer/fixtures';
+import { P1, other } from '../reducer/fixtures';
 
 const root = fileURLToPath(new URL('../../src/', import.meta.url));
 /** The code that gives reasons: the rules of the game and of its moves, the online match, and the screen's own. */
@@ -91,6 +91,9 @@ describe.each(SEATS)('a card in the hand of %s', (_, me) => {
     // With nothing to cancel it can still leave the game for a new Ancient: its window says both.
     [null, { me: { hand: ['cancel'] } }],
     [null, { me: { hand: ['cancel'] }, stack: [['opp', 'spike']] }],
+    // In a final blow nothing else is cast, whatever it costs.
+    ['During a final blow only an Ignite or a Spike from the hand can be cast.', { me: { hand: ['cancel'], wp: 2 }, stack: [['opp', 'ignite']], over: { finalBlow: { uid: other(me), both: false } } }],
+    [null, { me: { hand: ['ignite'] }, stack: [['opp', 'ignite']], over: { finalBlow: { uid: other(me), both: false } } }],
   ])('%s', (text, spec) => {
     expect(why(spec, me)).toBe(text);
   });

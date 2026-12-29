@@ -1,6 +1,6 @@
 import type { CardInstance, GamePhase, GameState } from '../types';
 import { CARD_DEFS, ANCIENTS } from '../game/constants';
-import { getPlayerState, getOpponentState } from '../game/engine';
+import { getPlayerState, getOpponentState, isCardValidForRitualZone } from '../game/engine';
 import type { ActionType, GameAction } from '../game/actions/types';
 import { finalBlowPlan } from '../game/finalBlow';
 import { attempt, canDo, legalActionsForCard, legalOf, projectWindow, whyIllegal, yardCasts, type LegalCtx } from '../game/legal';
@@ -22,7 +22,7 @@ import { framePicker } from '../ui/pickerFrames';
 import { refusalText, whyNotFromYard, whyNotPlay } from '../ui/refusals';
 import {
   CardGestures, SHEET_GUARD_MS, attachQuestion, attachSheet, questionHtml, sheetHtml, sheetItems,
-  type GameQuestion, type SheetItemId, type SheetView,
+  type GameQuestion, type SheetItem, type SheetItemId, type SheetView,
 } from '../ui/CardActionSheet';
 import { RotateHint, lockZoom } from '../ui/RotateHint';
 import { LATE_PRESS_MS, latePresses } from '../ui/match/latePresses';
@@ -40,12 +40,12 @@ import { attachDragging, type Zone } from './board/dragging';
 import { phoneBoard } from './board/phoneBoard';
 import {
   RITUALS, autoPassPopup, damageChoicePopup, finalBlowPopup, logPopup, newAncientPopup, noContestPopup, pausePopup, resultPopup, ritualTargetPopup,
-  ritualsPopup, settingsPopup, stackPopup, stackResultPopup, stopPopup, stoppedPopup, theirAncientPopup, theirFinalBlowPopup, turnPopup, yardPopup,
+  ritualsPopup, settingsPopup, stackPopup, stackResultPopup, stopPopup, stoppedPopup, theirAncientPopup, theirFinalBlowPopup, toCancel, turnPopup, yardPopup,
 } from './board/popups';
 import { smallBoard } from './board/smallBoard';
 import { boardData, boardView, moreAttackers, type Table } from './board/view';
 import { wideBoard } from './board/wideBoard';
-import { inWords, ownedCard, targetOf, type Seat } from './board/words';
+import { hasPassed, inWords, ownedCard, targetOf, type Seat } from './board/words';
 import '../styles/board.css';
 import '../styles/phone.css';
 import '../styles/picker.css';
@@ -77,6 +77,13 @@ const ALOUD = '.dialog-title, .turn-popup-title, .dialog-body :is(p, li)';
 /** The place for it has to be on the page this long before its words come, or a screen reader says nothing. */
 const ALOUD_AFTER_MS = 100;
 
+/** A window that covers the board. A message that stands aside (dialogs.css) isn't one: the game goes on under it. */
+const COVERS = '.overlay:not(.is-aside)';
+/** So long a message has to be in view before the player's next move takes it along. */
+const SEEN_MS = 1000;
+/** The longest that a press doesn't count while a card that goes out by itself is on its way. */
+const REST_MS = 2000;
+
 /** The window that explains auto-pass, in a game against Willow: once it is read, it doesn't come again. */
 const AUTO_PASS_TOLD = autoPassPopup();
 
@@ -96,6 +103,8 @@ const isOnBoard = ({ zone }: SeenCard): boolean => zone !== 'stack' && zone !== 
 
 /** A window over the board that the player opens: one at a time. */
 type OwnWindow = 'yard' | 'their-yard' | 'rituals' | 'settings' | 'stop' | 'log';
+/** What can be done with a card that is only read: its box shows the details at once then. */
+const READS: ReadonlySet<SheetItemId> = new Set<SheetItemId>(['play', 'discard-three', 'details']);
 /** What closes it: its button, and a click beside it. */
 const CLOSES = [
   'btn-close-yard', 'graveyard-overlay', 'btn-close-ritual-modal', 'ritual-modal-overlay',
@@ -164,12 +173,25 @@ export class GameScreen {
    * other player's Ancient, what auto-pass is (board/popups.ts). Against Willow the game waits while one is there.
    */
   private toRead: string[] = [];
+  /** The one of them that is on the screen, and since when. */
+  private inView: { readonly message: string; readonly at: number } | null = null;
   private gameState: GameState;
   private selectedCard: string | null = null;
   /** On the wide board, the Cancel of the hand that the player aims at a card on the stack, also `selectedCard` (castCancel). */
   private cancelling: string | null = null;
+  /**
+   * A spell that was pressed while the other player still goes first over the stack: it goes out by itself once they pass
+   * (play, goEarly). `top`: the card on top of the stack then, and `wp`: what the player had. With another card there, or
+   * with fewer WP, the spell stays with them.
+   */
+  private early: { readonly cardId: string; readonly top: string; readonly wp: number } | null = null;
+  /**
+   * A card goes out by itself, or its window opens: until then, and for a moment after it, no press counts, as something
+   * else lies where the player pressed (guardDoubleClick). `card`: it is still on its way.
+   */
+  private rest: { readonly until: number; readonly card: string | null } = { until: 0, card: null };
   /** The last click that counted: what it pressed (null: nothing that takes a press), how far the game was, and where (guardDoubleClick). */
-  private lastClick: { what: string | null; when: string; x: number; y: number } = { what: null, when: '', x: 0, y: 0 };
+  private lastClick: { what: string | null; card: string | null; when: string; x: number; y: number } = { what: null, card: null, when: '', x: 0, y: 0 };
   /** When the last click came, whether it counted or not (guardDoubleClick). */
   private lastClickAt = -Infinity;
 
@@ -265,11 +287,11 @@ export class GameScreen {
   private readonly onSize = () => {
     this.dialogsGone?.disconnect();
     this.dialogsGone = null;
-    if (!this.container.querySelector('.overlay')) {
+    if (!this.container.querySelector(COVERS)) {
       this.render();
       return;
     }
-    this.dialogsGone = new MutationObserver(() => { if (!this.container.querySelector('.overlay')) this.onSize(); });
+    this.dialogsGone = new MutationObserver(() => { if (!this.container.querySelector(COVERS)) this.onSize(); });
     this.dialogsGone.observe(this.container, { childList: true, subtree: true });
   };
   private dialogsGone: MutationObserver | null = null;
@@ -314,7 +336,8 @@ export class GameScreen {
       this.fieldAt = target.scrollTop + target.clientHeight < target.scrollHeight - 1 ? target.scrollTop : null;
     }, true);
     this.releaseDrags = attachDragging(this.container, {
-      onZone: (cardId, zone) => this.dropOnZone(cardId, zone),
+      onZone: (cardId, zone, pick) => this.dropOnZone(cardId, zone, pick),
+      anywhere: (cardId) => this.spellInHand(cardId) !== undefined,
       onHandCard: (cardId, onto) => this.reorderHand(cardId, onto),
     });
     this.blockLines = new BlockLines(this.container);
@@ -362,15 +385,19 @@ export class GameScreen {
     this.handOrder = getPlayerState(this.gameState, this.seat.uid).hand.map(c => c.id);
 
     this.keyHandler = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && this.cancelling !== null && !this.hasOpenModal()) {
+      if (e.key === 'Escape' && !e.defaultPrevented && this.cancelling !== null && !this.hasOpenModal()) {
         this.stopCancelling();
+        return;
+      }
+      if (e.key === 'Escape' && !e.defaultPrevented && this.early !== null && !this.hasOpenModal()) {
+        this.keep();
         return;
       }
       if (e.key === 'Escape' && (this.moreOpen || this.handUp) && !this.hasOpenModal()) {
         this.putAway();
         return;
       }
-      if (e.key === 'Escape' && this.opened !== null && !e.defaultPrevented && [...this.container.querySelectorAll('.overlay')].at(-1) === this.ownWindow()) {
+      if (e.key === 'Escape' && this.opened !== null && !e.defaultPrevented && [...this.container.querySelectorAll(COVERS)].at(-1) === this.ownWindow()) {
         this.open(null);
         return;
       }
@@ -379,7 +406,9 @@ export class GameScreen {
         this.render();
         return;
       }
-      if (this.toRead.length > 0 && (e.key === 'Enter' || e.code === 'Space') && !e.repeat && !keepsSpace(e.target)) {
+      // A message that stands aside is read first too, but for a window that lies over it.
+      const toRead = this.toRead.length > 0 && (this.local !== null || !(this.turnPopupVisible || this.hasOpenModal()));
+      if (toRead && (e.key === 'Enter' || e.code === 'Space') && !e.repeat && !keepsSpace(e.target)) {
         e.preventDefault();
         this.dismissTold();
         return;
@@ -441,14 +470,26 @@ export class GameScreen {
 
     if (newState.currentTurn !== this.gameState.currentTurn && !this.matchOver(newState)) this.announceTurn();
     this.gameState = newState;
+    // A card on the stack is there to be answered: nothing lies over it.
+    if (newState.stack.length > 0) this.hideTurnPopup();
+    if (this.rest.card !== null && !this.mineToCast(this.rest.card)) this.rest = { until: this.clock.now() + LATE_PRESS_MS, card: null };
+    const kept = this.earlyStays(newState) ? null : this.early;
+    if (kept) this.early = null;
     this.render();
     // Show the ritual popup raised since the last one shown, once.
     this.showUnshownPopup();
+    const card = kept && this.mineToCast(kept.cardId);
+    if (card && newState.stack.length > 0) {
+      const why = newState.stack.at(-1)!.id === kept.top ? 'You have fewer WP now' : 'The stack has changed';
+      this.notice('stack', `${why}: your ${CARD_DEFS[card.defId]?.name ?? 'card'} stays with you.`);
+    }
+    // Not inside of this update: against Willow the move would be answered before the last one is drawn.
+    if (this.early && newState.priorityPlayer === this.seat.uid) this.clock.later(() => this.goEarly(), 0);
   }
 
   /** True when any blocking modal/overlay is currently on screen. */
   private hasOpenModal(): boolean {
-    return !!this.container.querySelector('.overlay')
+    return !!this.container.querySelector(COVERS)
       || this.opened !== null
       || this.breakpointHitPhase !== null
       || this.question !== null
@@ -541,7 +582,7 @@ export class GameScreen {
       this.toldTimerId = null;
       this.told = null;
       // A drawing would take away the window that was opened since.
-      if (this.container.querySelector('.overlay')) this.container.querySelector('.pile.is-told')?.classList.remove('is-told');
+      if (this.container.querySelector(COVERS)) this.container.querySelector('.pile.is-told')?.classList.remove('is-told');
       else this.render();
     }, 2000);
   }
@@ -551,16 +592,30 @@ export class GameScreen {
     if (this.toRead.length === 0) return;
     const autoPass = readAutoPass();
     if (this.toRead.shift() === AUTO_PASS_TOLD && autoPass.explained === false) writeAutoPass({ ...autoPass, explained: 'willow' });
+    this.inView = null;
     if (this.toRead.length === 0) this.haltOrGoOn();
     this.render();
   }
 
-  private dismissTurnPopup(): void {
-    if (this.turnPopupTimerId !== null) {
-      clearTimeout(this.turnPopupTimerId);
-      this.turnPopupTimerId = null;
-    }
+  /**
+   * Online a message stands aside, and goes with the player's own next move, once it was in view for a moment. The board
+   * under it stays as it was drawn; the next message comes with the next drawing.
+   */
+  private leaveMessage(): void {
+    if (!this.inView || this.clock.now() - this.inView.at < SEEN_MS || this.hasOpenModal()) return;
+    this.toRead.shift();
+    this.inView = null;
+    this.container.querySelector('.overlay.is-aside')?.remove();
+  }
+
+  private hideTurnPopup(): void {
+    if (this.turnPopupTimerId !== null) clearTimeout(this.turnPopupTimerId);
+    this.turnPopupTimerId = null;
     this.turnPopupVisible = false;
+  }
+
+  private dismissTurnPopup(): void {
+    this.hideTurnPopup();
     this.render();
     this.showUnshownPopup();
   }
@@ -654,6 +709,7 @@ export class GameScreen {
    */
   private act(action: GameAction): boolean {
     if (!this.local) {
+      this.leaveMessage();
       void this.submit(action);
       return true;
     }
@@ -675,6 +731,7 @@ export class GameScreen {
       result = { ok: false, reason: e instanceof Error ? e.message : String(e) };
     }
     if (result.ok) return true;
+    this.rest = { until: 0, card: null };
     if (this.destroyed) return false;
     // Redraw first: a render clears whatever is appended to the screen. Nothing to
     // tell once the match is over: its result is the answer.
@@ -1106,13 +1163,26 @@ export class GameScreen {
     // pressing it says why (useAncientFlow).
     if (where.mine && where.zone === 'ancient' && !actions.some(a => a.t === 'useAncient')) actions.push({ t: 'useAncient' });
     const items = sheetItems(actions);
-    // With nothing to do with it but read it, or discard it with two more, the details at once. They stay: the card may
-    // come into play while it is read.
-    if (items.every(({ id }) => id === 'details' || id === 'discard-three')) this.sheet = { ...this.sheet, details: true };
+    const play = this.playItem(gs, where);
+    if (play) items.unshift(play);
+    // With nothing to do with it but play it, read it, or discard it with two more, the details at once. They stay: the
+    // card may come into play while it is read.
+    if (items.every(({ id }) => READS.has(id))) this.sheet = { ...this.sheet, details: true };
     const whose = where.mine ? getPlayerState(gs, this.seat.uid) : getOpponentState(gs, this.seat.uid);
     // What the next Grow costs, too: on the stack and in the yard it is what the card says.
     const price = isOnBoard(where) ? priceOf(whose, where.card).cost : CARD_DEFS[where.card.defId]?.cost ?? 0;
     return { card: where.card, mine: where.mine, price, items, details: this.sheet.details };
+  }
+
+  /** The first item of the box of a card that can be played: any card of the hand, and a spell that lies in the player's ritual zone. */
+  private playItem(gs: GameState, { card, mine, zone }: SeenCard): SheetItem | null {
+    const spell = CARD_DEFS[card.defId]?.type === 'spell';
+    if (!mine || this.gamePhase !== 'playing' || !(zone === 'hand' || (zone === 'ritual' && spell))) return null;
+    if (zone === 'ritual') return { id: 'play', icon: 'play', label: 'Take it back and cast it' };
+    if (!spell) return { id: 'play', icon: 'play', label: 'Play it' };
+    const [only] = gs.stack;
+    const takes = card.defId === 'cancel' && gs.stack.length === 1 && only.playerId !== this.seat.uid && !gs.finalBlow;
+    return { id: 'play', icon: 'play', label: takes ? `Cast it on ${ownedCard(this.seat, only.playerId, only.cardDefId)}` : 'Cast it' };
   }
 
   private attachSheetListeners(): void {
@@ -1144,6 +1214,7 @@ export class GameScreen {
     }
     this.closeSheet();
     switch (item) {
+      case 'play': void this.playFrom(sheet.cardId); break;
       case 'use-ancient': this.useAncientFlow(); break;
       case 'exile-cancel': this.tryMove({ t: 'exileCancel', cardId: sheet.cardId }); break;
       case 'discard-three': this.dialogs.discardThree([sheet.cardId]); break;
@@ -1236,7 +1307,7 @@ export class GameScreen {
     Object.assign(this.container.dataset, boardData(gs, this.seat.uid, this.passing));
     const view = boardView(gs, {
       seat: this.seat, wide, phone, sideways: phone && this.sideways?.matches === true, over, handOrder: this.handOrder, selected: this.selectedCard, cancelling, cardBacks: this.cardBacks,
-      stop: this.phaseBreakpoint, logOpen: this.logOpen, moreOpen: this.moreOpen, told: this.told, ritualTips: ritualTipsOn(), passing: this.passing,
+      early: this.earlyCard(), stop: this.phaseBreakpoint, logOpen: this.logOpen, moreOpen: this.moreOpen, told: this.told, ritualTips: ritualTipsOn(), passing: this.passing,
       can: t => this.can(t),
       needsLandscape: () => this.needsLandscape(),
       yardLit: () => !over && (this.can('study') || this.can('cultivate')),
@@ -1251,6 +1322,8 @@ export class GameScreen {
     // With nothing new to show, the board stays as it is: the card under the pointer, the place in the log,
     // a note. A dialog over it is something to take away (reopen puts those back that have to stay).
     if (html !== this.drawn.html || this.boardParts() !== this.drawn.parts) this.drawBoard(html, over);
+    const [message] = this.toRead;
+    if (message !== this.inView?.message) this.inView = message === undefined ? null : { message, at: this.clock.now() };
     this.rulesTab.update();
     // A tooltip whose element is drawn away goes with it.
     this.tips.check();
@@ -1405,13 +1478,15 @@ export class GameScreen {
   private windows(gs: GameState, small: boolean): string {
     const { seat } = this;
     const ps = getPlayerState(gs, seat.uid);
+    const [message] = this.toRead;
     return [
-      small && stackPopup(gs, seat),
+      seat.online && message,
+      small && stackPopup(gs, seat, this.earlyCard()?.name),
       this.opened === 'yard' && yardPopup(gs, seat, 'mine', yardCasts(gs, seat.uid, this.rules())),
       this.opened === 'their-yard' && yardPopup(gs, seat, 'opp'),
-      // It waits while somebody has a final blow: the rules refuse the choice there, and the window, which has
-      // no Close, would cover the striker's Pass and the other player's hand.
-      ps.needsNewAncient && finalBlowStriker(gs) === null && newAncientPopup(ps),
+      // Only while the rules allow the choice: not in a final blow, and online not while the other player is to move. With
+      // cards on the stack it stands aside, after the message that stands there: the player may answer them first.
+      ps.needsNewAncient && this.can('reselectAncient') && (gs.stack.length === 0 || !message) && newAncientPopup(ps, gs.stack.length > 0),
       gs.pendingRitualTarget?.uid === seat.uid && ritualTargetPopup(gs, seat, this.dialogs.toDamage()),
       gs.pendingDamageChoice && gs.currentTurn === seat.uid && damageChoicePopup(gs),
       this.strikesOrLoses(gs) && finalBlowPopup(gs, seat),
@@ -1422,8 +1497,8 @@ export class GameScreen {
       this.opened === 'stop' && stopPopup(this.phaseBreakpoint),
       this.opened === 'log' && logPopup(gs, seat),
       this.breakpointHitPhase && stoppedPopup(this.breakpointHitPhase),
-      // What happened, over everything else until its OK.
-      this.toRead[0],
+      // What happened, over everything else until its OK. Online it stands aside, under every other window.
+      !seat.online && message,
     ].filter(Boolean).join('');
   }
 
@@ -1518,6 +1593,7 @@ export class GameScreen {
     'btn-last-breath': () => this.askLastBreath(),
     'btn-discard-three': () => this.dialogs.discardThree(),
     'btn-exile-for-ancient': () => this.exileCancel(),
+    'btn-keep': () => this.keep(),
     'final-blow-strike': () => this.strikeFinalBlow(),
     'final-blow-decline': () => this.declineFinalBlow(),
     // A ritual's dialog opens over the window, which is there again when it is left.
@@ -1555,7 +1631,7 @@ export class GameScreen {
     if (button.matches('.bp-phase-btn')) this.stopAt(phase as GamePhase);
     else if (button.matches('.btn-ancient-choice')) this.actOrDraw({ t: 'reselectAncient', defId: defid! });
     else if (button.matches('#ritual-target-overlay .btn-target')) this.actOrDraw({ t: 'resolveRitualTarget', target: target! });
-    else if (button.matches('.stack-pick')) this.cancelAt(button.dataset.cancelAt!);
+    else if (button.matches('[data-cancel-at]')) this.cancelAt(button.dataset.cancelAt!);
     else if (button.matches('.yard-press')) this.fromYard(button.dataset.yardCard!);
   }
 
@@ -1580,8 +1656,9 @@ export class GameScreen {
     if (card.matches('.ancient-select-card')) {
       // The player's own pick: the other one's comes from them.
       if (!getPlayerState(this.ctl.state, this.seat.uid).ancient) this.act({ t: 'selectAncient', defId: id });
-    } else if (this.boardCard(this.gameState, id)?.zone === 'ancient') {
-      // Either player's Ancient: its box, as a right click opens it. It is never used by a click, only by the box's Use Ancient.
+    } else if (this.boardCard(this.gameState, id)?.zone === 'ancient' || card.closest('#ritual-zone')) {
+      // Either player's Ancient, or a card of the player's ritual zone: its box, as a right click opens it. An Ancient is
+      // never used by a click, only by the box's Use Ancient.
       this.openSheet(id, true);
     } else if (card.closest('#hand-cards')) this.clickHandCard(id);
     else if (card.closest('#my-being-zone, #attack-zone')) this.clickMyBeing(id);
@@ -1688,6 +1765,12 @@ export class GameScreen {
    */
   private guardDoubleClick(e: MouseEvent): void {
     const on = e.target as Element;
+    if (e.detail > 0 && this.clock.now() < this.rest.until) {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      return;
+    }
+    const card = on.closest<HTMLElement>('#hand-cards .card')?.dataset.id ?? null;
     // The box in a label is pressed with it: some browsers count that press too.
     const pressed = on.closest('label') ?? on.closest('button, input, select, a');
     const what = pressed && `${pressed.id || pressed.outerHTML} ${(pressed.textContent ?? '').replace(/\d+/g, '').trim()}`;
@@ -1701,13 +1784,13 @@ export class GameScreen {
     const second = (finger || e.detail > 1) && soon && Math.hypot(e.clientX - last.x, e.clientY - last.y) < SAME_SPOT_PX;
     const counts = same && (finger ? pressed && when === last.when : !on.closest('#hand-cards, #attack-zone'));
     if (second && !counts) {
-      if (!(finger && same && pressed)) this.lastClickAt = now;
+      if (!(finger && same && (pressed || (card !== null && card === last.card)))) this.lastClickAt = now;
       e.preventDefault();
       e.stopImmediatePropagation();
       return;
     }
     this.lastClickAt = now;
-    this.lastClick = { what, when, x: e.clientX, y: e.clientY };
+    this.lastClick = { what, card, when, x: e.clientX, y: e.clientY };
   }
 
   /**
@@ -1726,19 +1809,120 @@ export class GameScreen {
   private clickHandCard(cardId: string): void {
     const card = getPlayerState(this.gameState, this.seat.uid).hand.find(c => c.id === cardId);
     if (!card) return;
+    // Its pile is open: back into the hand.
+    if (this.cancelling === cardId) {
+      this.stopCancelling();
+      return;
+    }
+    // Its window was taken away by a drawing: the mark goes, and it is asked again.
     if (this.selectedCard === cardId) {
       this.selectedCard = null;
-      this.cancelling = null;
       this.render();
-    } else this.play(card);
+    }
+    this.play(card);
+  }
+
+  private spellInHand(cardId: string): CardInstance | undefined {
+    return getPlayerState(this.gameState, this.seat.uid).hand.find(c => c.id === cardId && CARD_DEFS[c.defId]?.type === 'spell');
+  }
+
+  /** A card of the player's that they can play: of the hand, or a spell that lies in their ritual zone. */
+  private mineToCast(cardId: string): CardInstance | undefined {
+    const { hand, ritualZone } = getPlayerState(this.gameState, this.seat.uid);
+    return [...hand, ...ritualZone].find(c => c.id === cardId);
+  }
+
+  /** The first item of a card's box: it is played as by a click. A spell of the ritual zone comes back into the hand first. */
+  private async playFrom(cardId: string): Promise<void> {
+    const card = this.mineToCast(cardId);
+    if (!card) return;
+    if (getPlayerState(this.gameState, this.seat.uid).ritualZone.includes(card)) {
+      if (this.waitsForPass(card)) {
+        this.hold(card);
+        return;
+      }
+      const why = whyNotPlay(this.gameState, this.seat.uid, card, this.seat.opponent);
+      if (why !== null) {
+        this.showNoticeToast(why);
+        return;
+      }
+      const back: GameAction = { t: 'ritualRemove', cardId };
+      if (this.local) {
+        if (!this.act(back)) {
+          this.showNoticeToast(refusalText(this.refusal, this.seat.opponent));
+          return;
+        }
+      } else if (!(await this.submit(back)) || this.destroyed) return;
+    }
+    this.clickHandCard(cardId);
+  }
+
+  // ── A spell that waits for the other player's pass ──────────────────────────
+
+  /** Whether `card` can't be cast now only because the other player still goes first over the stack. */
+  private waitsForPass(card: CardInstance): boolean {
+    const gs = this.gameState;
+    const { uid, opponent } = this.seat;
+    return gs.stack.length > 0 && gs.priorityPlayer !== uid && !hasPassed(gs, uid) && !this.matchOver(gs)
+      && whyNotPlay({ ...gs, priorityPlayer: uid }, uid, card, opponent) === null;
+  }
+
+  /** It waits, marked, and the line over the stack says so. */
+  private hold(card: CardInstance): void {
+    this.selectedCard = null;
+    this.cancelling = null;
+    this.early = { cardId: card.id, top: this.gameState.stack.at(-1)!.id, wp: getPlayerState(this.gameState, this.seat.uid).willPower };
+    this.raiseHand(false);
+    this.render();
+  }
+
+  /** The player has thought better of it. */
+  private keep(): void {
+    this.early = null;
+    this.render();
+  }
+
+  private earlyCard(): Table['early'] {
+    const card = this.early && this.mineToCast(this.early.cardId);
+    return card ? { cardId: card.id, name: CARD_DEFS[card.defId]?.name ?? 'card' } : null;
+  }
+
+  private earlyStays(gs: GameState): boolean {
+    const { early } = this;
+    return early !== null && !this.matchOver(gs) && gs.stack.at(-1)?.id === early.top
+      && this.mineToCast(early.cardId) !== undefined && getPlayerState(gs, this.seat.uid).willPower >= early.wp;
+  }
+
+  /** The other player has passed: the spell that waited for that goes out, or asks what it is aimed at. */
+  private goEarly(): void {
+    const { early } = this;
+    if (this.destroyed || !early || !this.earlyStays(this.gameState) || this.gameState.priorityPlayer !== this.seat.uid) return;
+    this.early = null;
+    this.rest = { until: this.clock.now() + REST_MS, card: early.cardId };
+    // It is no press of the player's: the message that is in view stays.
+    if (this.inView) this.inView = { ...this.inView, at: this.clock.now() };
+    this.render();
+    void this.playFrom(early.cardId).then(() => {
+      // Its window has opened instead: the pile, or what it is aimed at.
+      if (this.selectedCard === early.cardId) this.rest = { until: this.clock.now() + LATE_PRESS_MS, card: null };
+    });
   }
 
   /** A card was let go over a zone: one of the hand is played, where its kind goes; a spell, anywhere. */
-  private dropOnZone(cardId: string, zone: Zone): void {
+  private dropOnZone(cardId: string, zone: Zone, pick?: string): void {
     if (this.matchOver(this.gameState)) return;
     const ps = getPlayerState(this.gameState, this.seat.uid);
     if (zone === 'ritual') {
-      this.tryMove({ t: 'ritualAdd', cardId });
+      // A spell, while a card of the other player's lies on the stack: it is cast, unless it goes on with a ritual begun there.
+      const spell = this.spellInHand(cardId);
+      const answers = this.gameState.stack.some(e => e.playerId !== this.seat.uid);
+      const goesOn = spell && ps.ritualZone.length > 0 && isCardValidForRitualZone(this.gameState, this.seat.uid, spell);
+      if (spell && answers && !goesOn) this.play(spell);
+      else this.tryMove({ t: 'ritualAdd', cardId });
+      return;
+    }
+    if (pick !== undefined && this.cancelling === cardId) {
+      this.cancelAt(pick);
       return;
     }
     if (zone === 'attack' && ps.battlefield.some(c => c.id === cardId && isBeing(c))) {
@@ -1762,9 +1946,11 @@ export class GameScreen {
   private play(card: CardInstance, zone?: Zone): void {
     const why = whyNotPlay(this.gameState, this.seat.uid, card, this.seat.opponent);
     if (why !== null) {
-      this.showNoticeToast(why);
+      if (this.waitsForPass(card)) this.hold(card);
+      else this.showNoticeToast(why);
       return;
     }
+    this.early = null;
     const type = CARD_DEFS[card.defId]?.type;
     if (zone !== undefined && type !== 'spell' && type !== zone) return; // the other kind's row
     this.fx.leaves(card.id);
@@ -1863,8 +2049,9 @@ export class GameScreen {
   /** The cards on the stack as something to aim at, the top one first: "2 · Willow's Ignite → You". */
   private onTheStack(): Aim[] {
     const gs = this.ctl.state;
+    const newest = toCancel(gs, this.seat.uid);
     return gs.stack.map((e, i) => ({
-      target: e.id,
+      target: e.id, first: e === newest,
       label: `${i + 1} · ${ownedCard(this.seat, e.playerId, e.cardDefId)}${e.target ? ` → ${targetOf(gs, this.seat, e.target, e.playerId)}` : ''}`,
     })).reverse();
   }

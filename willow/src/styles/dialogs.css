@@ -169,3 +169,25 @@
   .dialog.is-told { width: min(560px, calc(100vw - 24px)); }
   .told-list > li { padding-block: 2px; }
 }
+
+/* Online a message (is-told) stands at the top of the board and leaves it free: the game goes on under it, and a card on
+   the stack waits for its answer. Each place keeps the clock, the stack, the sentence, the hand and Pass Priority free. */
+.overlay.is-aside { align-items: flex-start; padding-top: calc(8px + env(safe-area-inset-top)); background: none; pointer-events: none; z-index: 650; }
+.overlay.is-aside > .dialog { width: min(460px, calc(100vw - 24px)); pointer-events: auto; }
+.dialog-option.is-plain { color: inherit; }
+.wide .overlay.is-aside > .dialog { max-height: calc(39dvh - 14px); }
+/* At the top of the board there is little room for them. */
+.is-aside > .dialog.is-told { gap: 8px; }
+.is-aside .told-list > li { padding-block: 2px; }
+.is-aside .told-then { margin-top: 6px; }
+.phone .overlay.is-aside > .dialog { max-height: calc(50dvh - 95px); }
+.game-screen:not(.wide, .phone) .overlay.is-aside { justify-content: flex-start; padding: 140px 0 0 8px; }
+.game-screen:not(.wide, .phone) .overlay.is-aside > .dialog { width: min(460px, calc(100vw - 236px)); max-height: 40dvh; }
+/* A phone held sideways: the OK beside the title, so that two lines end above the sentence in the middle of the board. */
+@media (orientation: landscape) and (max-height: 599px) {
+  .phone .overlay.is-aside { justify-content: flex-start; padding: calc(4px + env(safe-area-inset-top)) 0 0 calc(264px + env(safe-area-inset-left)); }
+  .phone .overlay.is-aside > .dialog { display: grid; grid-template: 'title ok' auto 'body body' minmax(0, 1fr) / minmax(0, 1fr) auto; gap: 4px 10px; width: min(460px, calc(100vw - 264px - 170px)); max-height: 62dvh; padding: 4px 10px; }
+  .phone .is-aside > .dialog > .dialog-title { grid-area: title; align-self: center; }
+  .phone .is-aside > .dialog > .dialog-body { grid-area: body; }
+  .phone .is-aside > .dialog > .dialog-foot { grid-area: ok; }
+}

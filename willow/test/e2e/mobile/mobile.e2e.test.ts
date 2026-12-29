@@ -622,6 +622,71 @@ describe('mobile (E12): the screens without a server', () => {
     }
   });
 
+  it('a message on a phone stands aside: the stack, its sentence, the hand and Pass Priority are free under it, and the Cancel goes out', async () => {
+    /** What of these the finger doesn't find in the middle of the part of it in view. */
+    const covered = (page: Page, sels: string[]) => page.evaluate((all) => all.flatMap((sel) => {
+      const el = [...document.querySelectorAll<HTMLElement>(sel)].find((one) => one.getClientRects().length > 0);
+      if (!el) return [`${sel} is not there`];
+      const r = el.getBoundingClientRect();
+      const hit = document.elementFromPoint((Math.max(r.left, 0) + Math.min(r.right, innerWidth)) / 2, (Math.max(r.top, 0) + Math.min(r.bottom, innerHeight)) / 2);
+      return hit && (el.contains(hit) || hit.contains(el)) ? [] : [`${sel} is under ${hit?.id || hit?.className || 'nothing'}`];
+    }), sels);
+    const board = (page: Page) => page.evaluate(() => (window as unknown as { __board: { moves(): string[] } }).__board.moves());
+    for (const device of PHONES) {
+      const d = await openDevice(browser, device, { pausedClock: true });
+      const { page } = d;
+      try {
+        // Too early: the card waits, and its way back stands whole in the place of the next step.
+        await scene(d, 'scene=early');
+        await playAnyway(device, page);
+        expect(await page.locator('.priority-banner-theirs').innerText(), device.name).toContain('Your Cancel goes out when they pass.');
+        expect(await covered(page, ['.stack-entry', '.priority-banner-theirs', '#btn-keep']), device.name).toEqual([]);
+        await tap(page, '#btn-keep');
+        expect([await page.locator('#btn-keep').count(), await board(page)], device.name).toEqual([0, []]);
+
+        // A message is open, and their Grow waits for an answer.
+        await scene(d, 'scene=told&time=calm');
+        expect(await page.locator('.overlay.is-aside').count(), device.name).toBe(1);
+        expect(await covered(page, ['.stack-entry', '.priority-banner-player', '#hand-area', '#btn-pass-priority, #btn-pass-in-stack', '#btn-told-ok']), device.name).toEqual([]);
+        await advance(d.context, 1_100); // it has been in view for a second
+        if (isUpright(device)) await tapHand(page);
+        await tap(page, '#hand-cards .card[data-def="cancel"]');
+        expect([await board(page), await page.locator('.overlay').count()], device.name).toEqual([['playCard'], 0]);
+        assertNoUnexpectedConsole(d.console, [{ id: 'icon', why: 'the harness page has no favicon', text: /404/, url: /favicon/ }]);
+      } finally {
+        await d.close();
+      }
+    }
+  });
+
+  it('a long message on a phone held sideways scrolls in its frame: its OK is in sight and the hand is free', async () => {
+    for (const device of SIDEWAYS) {
+      const d = await openDevice(browser, device, { pausedClock: true });
+      const { page } = d;
+      try {
+        await scene(d, 'scene=told&time=calm');
+        await page.evaluate(() => {
+          const body = document.querySelector('.is-aside .dialog-body')!;
+          body.innerHTML = `<ul class="told-list">${'<li>3 · Your Cancel was countered by a Cancel of the other player.</li>'.repeat(7)}</ul>`;
+        });
+        const at = await page.evaluate(() => {
+          const box = (sel: string) => document.querySelector(sel)!.getBoundingClientRect();
+          const dialog = box('.is-aside > .dialog'), body = box('.is-aside .dialog-body'), ok = box('#btn-told-ok'), scrolls = document.querySelector('.is-aside .dialog-body')!;
+          return {
+            inside: body.bottom <= dialog.bottom && ok.top >= dialog.top && ok.bottom <= dialog.bottom && ok.right <= dialog.right,
+            more: scrolls.scrollHeight > scrolls.clientHeight, handIsFree: dialog.bottom <= box('#hand-area').top, finger: Math.min(ok.width, ok.height) >= 44,
+          };
+        });
+        expect(at, device.name).toEqual({ inside: true, more: true, handIsFree: true, finger: true });
+        expect(await outOfSight(page, '#btn-told-ok'), device.name).toEqual([]);
+        await tap(page, '#btn-told-ok');
+        expect(await page.locator('.overlay').count(), device.name).toBe(0);
+      } finally {
+        await d.close();
+      }
+    }
+  });
+
   it('a phone turned while beings block: each line still ends on its two cards', async () => {
     const d = await openDevice(browser, SIDEWAYS[0], { pausedClock: true });
     const { page } = d;

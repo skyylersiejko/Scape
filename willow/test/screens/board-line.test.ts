@@ -122,13 +122,27 @@ describe("the wide board's line between the two sides", () => {
     expect(line(el)[2]).toBe("Bo's Ignite is on the stack. You can answer when Bo passes.");
   });
 
-  it('after the other player has passed, a pass resolves the top card', () => {
+  it('after the other player has passed, she can answer still, or a pass resolves the top card', () => {
     const { el, ann, bo } = open(at(BO, 'play1'));
     bo({ t: 'playCard', cardId: 'c9201', target: 'opponent' });
     bo({ t: 'passPriority' });
-    expect(line(el)[2]).toBe('Bo passed. If you pass too, the top card resolves.');
+    expect(line(el)[2]).toBe("Answer Bo's Ignite with a spell, or pass too and it resolves.");
     ann({ t: 'passPriority' });
     expect(line(el)[2]).toBe('Bo plays cards.');
+
+    // Over her own card it says that she may add one.
+    const own = open(at(ANN, 'play1'));
+    own.ann({ t: 'playCard', cardId: 'c9101', target: 'opponent' });
+    own.ann({ t: 'passPriority' });
+    expect(line(own.el)[2]).toBe('You passed. If Bo passes too, the top card resolves.');
+    const theirs = open(at(BO, 'play1'));
+    theirs.bo({ t: 'playCard', cardId: 'c9201', target: 'opponent' });
+    theirs.bo({ t: 'passPriority' });
+    theirs.ann({ t: 'playCard', cardId: 'c9101', target: 'opponent' });
+    theirs.ann({ t: 'passPriority' });
+    theirs.bo({ t: 'passPriority' });
+    // Hers has resolved: his Ignite is on top again, with a round of passes of its own.
+    expect(line(theirs.el)[2]).toBe("Bo's Ignite is on the stack. You can answer when Bo passes.");
   });
 
   it.each([

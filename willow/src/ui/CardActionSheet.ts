@@ -89,7 +89,7 @@ export function attachQuestion(root: ParentNode, yes: () => void, no: () => void
 
 /** The sheet's items, each the same move as the mouse's way to it. */
 export type SheetItemId =
-  | 'use-ancient' | 'exile-cancel' | 'sacrifice-landscape' | 'ritual-add' | 'ritual-draw' | 'ritual-remove'
+  | 'play' | 'use-ancient' | 'exile-cancel' | 'sacrifice-landscape' | 'ritual-add' | 'ritual-draw' | 'ritual-remove'
   | 'attack' | 'no-attack' | 'no-block' | 'discard-three' | 'details';
 
 export interface SheetItem {

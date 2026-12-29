@@ -124,18 +124,22 @@ export function stackLine(gs: GameState, seat: Seat): string {
     return hasPassed(gs, seat.uid) ? `You passed. If ${them} passes too, ${next} resolves.`
       : top.playerId === seat.uid ? `${them} may answer ${card}.` : `${capital(card)} is on the stack. You can answer when ${them} passes.`;
   }
-  return hasPassed(gs, opponentOf(gs, seat.uid)) ? `${them} passed. If you pass too, ${next} resolves.`
-    : top.playerId === seat.uid ? `${capital(card)} is on the stack. Add a card, or pass, and ${them} may answer.` : `Answer ${card}, or pass.`;
+  if (hasPassed(gs, opponentOf(gs, seat.uid))) {
+    return gs.finalBlow ? `${them} passed. If you pass too, ${next} resolves.`
+      : top.playerId === seat.uid ? `${them} passed. Add a card, or pass too and ${card} resolves.` : `Answer ${card} with a spell, or pass too and it resolves.`;
+  }
+  return top.playerId === seat.uid ? `${capital(card)} is on the stack. Add a card, or pass, and ${them} may answer.` : `Answer ${card}, or pass.`;
 }
 
 /** The same in few words, for the small boards: their box is narrow (so no name, which can be long), and the top card and whose it is stand right beside them. */
-export function stackLineShort(gs: GameState, seat: Seat): string {
+export function stackLineShort(gs: GameState, seat: Seat, early: string | null = null): string {
   const mine = gs.stack[gs.stack.length - 1].playerId === seat.uid;
+  if (early !== null) return `Your ${early} goes out when they pass.`;
   if (gs.priorityPlayer !== seat.uid) {
     return hasPassed(gs, seat.uid) ? 'You passed. They may still answer.' : mine ? 'They may answer.' : 'You can answer when they pass.';
   }
   if (gs.finalBlow) return mine ? 'Your card is last: pass, and you win.' : 'Final blow! Ignite, Spike or pass.';
-  return hasPassed(gs, opponentOf(gs, seat.uid)) ? 'Pass too, and the top card resolves.' : mine ? 'Add a card, or pass.' : 'Answer it, or pass.';
+  return hasPassed(gs, opponentOf(gs, seat.uid)) ? (mine ? 'Add a card, or pass too.' : 'Answer with a spell, or pass too.') : mine ? 'Add a card, or pass.' : 'Answer it, or pass.';
 }
 
 /** A card by its id, wherever it is now: "your Insect", "Willow's Pondus". */

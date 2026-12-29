@@ -2,8 +2,9 @@
 // scripted player, for the final-blow popup (#final-blow-overlay, the owner's 0 WP rules,
 // Thu 3 Dec 2026): shown only to the player at zero, it is answered with its strike
 // (#final-blow-strike), or with Accept defeat (#final-blow-decline) when it offers none,
-// before anything the policy would do. Pure: views built by hand, as policy.unit.test.ts
-// does. The probe lists the popup as a known overlay, so it is never in `other`.
+// before anything the policy would do; and for the message of what happened, which stands
+// aside online. Pure: views built by hand, as policy.unit.test.ts does. The probe lists
+// the popup as a known overlay, so it is never in `other`.
 import { describe, expect, it } from 'vitest';
 import { newTurnMemory } from '../sp/willow/policy.ts';
 import type { GameView, HandCardView, OverlayViews, SideView, StackEntryView } from '../sp/willow/probe.ts';
@@ -85,5 +86,21 @@ describe("the duel's answer to the final-blow popup", () => {
   it("guard: without the popup, a priority window on the opponent's turn is passed as before", () => {
     const v = view({ turn: 'them', phase: 'PLAY 2', buttons: { 'btn-pass-priority': button('Pass Priority') } });
     expect(keys(v)).toEqual(['click #btn-pass-priority']);
+  });
+});
+
+describe('the message of what happened', () => {
+  const told = { id: 'stack-result-overlay', title: 'THE STACK RESOLVED' };
+  const next = { 'btn-next-phase': button('Next Phase') };
+
+  it('is read before anything on the board', () => {
+    expect(keys(view({ buttons: next, overlays: { ...noOverlays, told } }))).toEqual(['click #btn-told-ok']);
+  });
+
+  it('waits while a window lies over it: the new Ancient of a Grow, the turn popup, the final blow', () => {
+    const over = (overlays: Partial<OverlayViews>, buttons: GameView['buttons'] = next) => keys(view({ buttons, overlays: { ...noOverlays, told, ...overlays } }));
+    expect(over({ ancientChoice: [{ def: 'misty_isle', name: 'Misty Isle' }] })).toEqual(['click #ancient-choice-overlay .btn-ancient-choice[data-defid="misty_isle"]']);
+    expect(over({ turnPopup: { title: 'YOUR TURN' } })).toEqual(['click #btn-turn-popup-okay']);
+    expect(over({}, POPUP)).toEqual(['click #final-blow-strike']);
   });
 });

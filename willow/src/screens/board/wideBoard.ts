@@ -61,7 +61,7 @@ export function wideBoard(v: View): string {
         </div>
       </div>
 
-      <div class="game-area">
+      <div class="game-area" data-drop="table">
         ${ground(gs.phase)}
         <div class="opponent-area ${myPriority ? '' : 'priority-active'}">
           <div class="side-grid">
@@ -111,7 +111,7 @@ export function wideBoard(v: View): string {
         </div>
         <div class="hand-cards fan" id="hand-cards" style="${upright(v.hand.length)}">${cards.hand}</div>
         <div class="foot-right">
-          ${table.over ? '' : passButton(gs, seat, v.pass)}
+          ${table.over ? '' : passButton(gs, seat, v.pass, table.early !== null)}
           <div class="log-bar ${table.logOpen ? 'is-open' : ''}">
             <div class="game-log" id="game-log">${logHtml(gs, seat, LOG_LINES)}</div>
             <button id="btn-log" class="log-toggle" aria-expanded="${table.logOpen}" title="${table.logOpen ? 'Close the log' : 'Open the log'}">${icon(table.logOpen ? 'caret-down' : 'caret-up')} Log</button>
@@ -136,6 +136,7 @@ export function whatNow(v: View): string {
   const { gs, seat, table, ps, myTurn, myPriority, them, forming } = v;
   const line = (text: string, attrs = ''): string => `<span class="center-phase-desc"${attrs}>${text}</span>`;
   if (table.over) return line('');
+  if (table.early) return line(esc(`Your ${table.early.name} goes out as soon as ${seat.opponent} passes.`));
   const striker = finalBlowStriker(gs);
   if (striker !== null && striker !== seat.uid) return line(esc(theirFinalBlowLine(gs, seat)), ' id="final-blow-info"');
   const owed = owedChoice(gs);

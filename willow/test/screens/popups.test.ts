@@ -83,7 +83,7 @@ describe('the windows over the board', () => {
     expect((column.querySelector('.stack-pile') as HTMLElement).style.getPropertyValue('--deep')).toBe('5');
   });
 
-  it("the wide board's stack with a Cancel aimed at it: each card a little askew in a place of its own, a button that names it, a new Ancient under the pile", () => {
+  it("the wide board's stack with a Cancel aimed at it: each card a little askew in a place of its own, a button that names it; under the pile what takes the newest of theirs, or else a new Ancient", () => {
     const stack = [
       { id: 's1', cardDefId: 'ignite', playerId: WILLOW, target: 'opponent' },
       { id: 's2', cardDefId: 'cancel', playerId: HUMAN, target: 's1' },
@@ -107,12 +107,21 @@ describe('the windows over the board', () => {
     expect([...draw(stackColumn(seven, willow, { exile: null })).querySelectorAll<HTMLElement>('.stack-entry')].map(e => e.style.getPropertyValue('--r')))
       .toEqual(['0deg', '-4.2deg', '3.6deg', '-3deg', '2.4deg', '-3.6deg', '-4.2deg']);
     expect((column.querySelector('.stack-col') as HTMLElement).style.getPropertyValue('--deep')).toBe('2');
-    const exile = column.querySelector<HTMLElement>('#btn-exile-for-ancient')!;
-    expect([seen(exile), exile.title]).toEqual(['[ancient] Exile it for a new Ancient: 3 WP', price]);
+    // Under the pile what it is mostly for: the newest of theirs that no Cancel takes yet.
+    const takes = column.querySelector<HTMLElement>('#btn-cancel-newest')!;
+    expect([seen(takes), takes.dataset.cancelAt]).toEqual(["Cancel Willow's Cancel", 's3']);
+    expect(column.querySelector('#btn-exile-for-ancient')).toBeNull();
     expect(column.querySelector('.stack-top-line')).toBeNull();
+    // Nothing of theirs is left to take: a new Ancient.
+    const two = stack.slice(0, 2);
+    const taken = { ...s, stack: two, stackHistoryPlays: two.map(({ id, cardDefId, playerId, target }) => ({ id, defId: cardDefId, playerId, target })) } as GameState;
+    const spare = draw(stackColumn(taken, willow, { exile: { cost: 3, all: false, price } }));
+    expect(spare.querySelector('#btn-cancel-newest')).toBeNull();
+    const exile = spare.querySelector<HTMLElement>('#btn-exile-for-ancient')!;
+    expect([seen(exile), exile.title]).toEqual(['[ancient] Exile it for a new Ancient: 3 WP', price]);
     // With the last WP it says so; when the rules do not allow it now, there is no button.
-    expect(words(draw(stackColumn(s, willow, { exile: { cost: 3, all: true, price } })), '#btn-exile-for-ancient')).toEqual(['[ancient] Exile it for a new Ancient: 3 WP, all you have']);
-    expect(draw(stackColumn(s, willow, { exile: null })).querySelector('#btn-exile-for-ancient')).toBeNull();
+    expect(words(draw(stackColumn(taken, willow, { exile: { cost: 3, all: true, price } })), '#btn-exile-for-ancient')).toEqual(['[ancient] Exile it for a new Ancient: 3 WP, all you have']);
+    expect(draw(stackColumn(taken, willow, { exile: null })).querySelector('#btn-exile-for-ancient')).toBeNull();
     // A name is text.
     const theirs = draw(stackColumn(s, hostile, { exile: null }));
     expect(theirs.querySelector('img[src="x"]')).toBeNull();

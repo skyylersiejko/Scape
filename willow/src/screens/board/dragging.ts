@@ -6,12 +6,14 @@
 // where the browser puts it, not where the pointer took the card. The board's root keeps the listeners through
 // every drawing. A finger doesn't drag: it has the card's sheet (ui/CardActionSheet.ts).
 
-/** Where a card can be let go on the board. */
-export type Zone = 'being' | 'landscape' | 'attack' | 'ritual';
+/** Where a card can be let go on the board. `table`: anywhere else on it, the stack included, for a spell of the hand. */
+export type Zone = 'being' | 'landscape' | 'attack' | 'ritual' | 'table';
 
 export interface Drops {
-  /** The card was let go over that zone. */
-  readonly onZone: (cardId: string, zone: Zone) => void;
+  /** The card was let go over that zone; on the stack's opened pile, over the button of its card `pick`. */
+  readonly onZone: (cardId: string, zone: Zone, pick?: string) => void;
+  /** Whether the card can be let go anywhere on the table. */
+  readonly anywhere: (cardId: string) => boolean;
   /** A card of the hand was let go over another one there. */
   readonly onHandCard: (cardId: string, onto: string) => void;
 }
@@ -22,7 +24,7 @@ export interface Drops {
  */
 const DRAGS = '.hand-card, #my-being-zone .card, #my-landscapes .card';
 /** How far the pointer goes, pressed on a card, before the card comes along: less is a click. */
-const START_PX = 5;
+const START_PX = 10;
 /** How the card under way leans. */
 const TILT = 'rotate(4deg)';
 
@@ -57,7 +59,7 @@ function drawnAs(card: HTMLElement): { scale: number; turned: boolean } {
 }
 
 /** Lets the mouse drag the cards of `root`. Returns what stops it, and the drag under way. */
-export function attachDragging(root: HTMLElement, { onZone, onHandCard }: Drops): () => void {
+export function attachDragging(root: HTMLElement, { onZone, onHandCard, anywhere }: Drops): () => void {
   /** From the press on a card to its release. */
   let pressed: Press | null = null;
   /** The card came along during this press (it may have gone back on Escape since). */
@@ -67,8 +69,13 @@ export function attachDragging(root: HTMLElement, { onZone, onHandCard }: Drops)
   const unmark = (el: Element): void => el.classList.remove('drag-over', 'drag-over-card');
   const placeOf = (id: string): HTMLElement | null => root.querySelector<HTMLElement>(`.card[data-id="${id}"]`);
   /** What the pointer is over: a card of the hand, or a zone. The card under way lets the pointer through. */
-  const over = (target: EventTarget | null): HTMLElement | null =>
-    target instanceof Element ? target.closest<HTMLElement>('.hand-card, [data-drop]') : null;
+  const over = (target: EventTarget | null, id: string): HTMLElement | null => {
+    const at = target instanceof Element ? target.closest<HTMLElement>('.hand-card, [data-drop]') : null;
+    // The decks and the yards on the table take nothing.
+    return at?.dataset.drop === 'table' && (!anywhere(id) || (target as Element).closest('.piles')) ? null : at;
+  };
+  /** What lights up when the card is over it. For the table that is the stack's box, if there is one. */
+  const lit = (at: HTMLElement): HTMLElement | null => (at.dataset.drop === 'table' ? root.querySelector<HTMLElement>('.stack-popup') : at);
 
   /** Where the last drag was let go, until the click that comes with that release. */
   let releasedOn: Element | null = null;
@@ -167,11 +174,12 @@ export function attachDragging(root: HTMLElement, { onZone, onHandCard }: Drops)
     }
     held.copy.style.left = `${e.clientX - held.gx}px`;
     held.copy.style.top = `${e.clientY - held.gy}px`;
-    const at = over(e.target);
-    if (at !== held.at && held.at) unmark(held.at);
+    const at = over(e.target, held.id);
+    const before = held.at && lit(held.at);
+    if (at !== held.at && before) unmark(before);
     held.at = at;
     if (!at) return;
-    if (at.dataset.drop) at.classList.add('drag-over');
+    if (at.dataset.drop) lit(at)?.classList.add('drag-over');
     else if (at.dataset.id !== held.id) at.classList.add('drag-over-card');
   }
 
@@ -179,7 +187,7 @@ export function attachDragging(root: HTMLElement, { onZone, onHandCard }: Drops)
   function release(e: PointerEvent): void {
     if (!pressed || e.pointerId !== pressed.pointerId) return;
     const was = held;
-    const at = was ? over(e.target) : null;
+    const at = was ? over(e.target, was.id) : null;
     back();
     if (moved && e.target instanceof Element) {
       releasedOn = e.target;
@@ -189,7 +197,7 @@ export function attachDragging(root: HTMLElement, { onZone, onHandCard }: Drops)
     }
     endPress();
     if (!was || !at) return;
-    if (at.dataset.drop) onZone(was.id, at.dataset.drop as Zone);
+    if (at.dataset.drop) onZone(was.id, at.dataset.drop as Zone, (e.target as Element).closest<HTMLElement>('[data-cancel-at]')?.dataset.cancelAt);
     else if (at.dataset.id && at.dataset.id !== was.id) onHandCard(was.id, at.dataset.id);
   }
 

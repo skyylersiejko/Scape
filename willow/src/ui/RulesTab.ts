@@ -71,7 +71,7 @@ const entryEl = (entry: Entry, words: readonly string[], now: boolean): HTMLElem
   entry.title && el('h3', { class: 'rules-name' }, withMarks(entry.title, words)),
   entry.recipe.length > 0 && recipeEl(entry.recipe, words),
   el('p', { class: 'rules-text' }, withMarks(entry.text, words)),
-  now && el('p', { class: 'rules-now' }, iconEl('check'), ' You can form it now.'));
+  now && el('p', { class: 'rules-now' }, iconEl('check'), entry.line?.[0] === 'STACK_RITUALS' ? ' Cast its last card now and it happens.' : ' You can form it now.'));
 
 export class RulesTab {
   /** The tab and its panel, which the screen keeps through the board's drawings. */

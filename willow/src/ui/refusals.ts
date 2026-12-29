@@ -75,6 +75,7 @@ export function refusalText(reason: string, opponent: string): string {
   return known ?? `That did not work: ${reason.replace(/[.\s]+$/, '')}.`;
 }
 
+const FINAL_BLOW_CARDS = 'During a final blow only an Ignite or a Spike from the hand can be cast.';
 const notYet = (opponent: string): string => `Not yet: ${opponent} has priority.`;
 const landscapes = (n: number): string => `${n} landscape${n === 1 ? '' : 's'}`;
 
@@ -92,6 +93,7 @@ export function whyNotPlay(state: GameState, uid: Uid, card: CardInstance, oppon
   if (waitsForOwnTurn(state, uid, card)) return `On ${opponent}'s turn you can only cast spells.`;
   const notNow = castError(state, uid);
   if (notNow) return refusalText(notNow, opponent);
+  if (finalBlowStriker(state) !== null && def.spellType !== 'ignite' && def.spellType !== 'spike') return FINAL_BLOW_CARDS;
 
   const { cost, have } = priceOf(getPlayerState(state, uid), card);
   if (def.type === 'spell') return have < cost ? `${def.name} costs ${cost} WP, and you have ${Math.max(0, have)}.` : null;
@@ -112,7 +114,7 @@ export function whyNotFromYard(state: GameState, uid: Uid, card: CardInstance, o
   if (!def) return no;
   const notNow = castError(state, uid);
   if (notNow) return refusalText(waitsForOwnTurn(state, uid, card) ? 'only on your own turn' : notNow, opponent);
-  if (finalBlowStriker(state) !== null) return 'During a final blow only an Ignite or a Spike from the hand can be cast.';
+  if (finalBlowStriker(state) !== null) return FINAL_BLOW_CARDS;
   if (def.type === 'spell') {
     if (def.spellType === 'cancel' && state.stack.length === 0) return SENTENCES['there is no card on the stack to cancel'];
     return `${def.name} costs ${def.cost}: give up beings (their power) and landscapes (1 each) worth exactly ${def.cost}. What you have in play can't make that.`;

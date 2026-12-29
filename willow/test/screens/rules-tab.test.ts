@@ -189,6 +189,16 @@ describe('the Rules tab', () => {
     expect(entries(el).filter((e) => e.endsWith('(now)'))).toEqual([]);
   });
 
+  it('a ritual of the stack is not formed: it says that its last card has to be cast', () => {
+    // Ann's Grow lies on the stack, and she holds a Cancel: Knowledge Draw is a card away.
+    const s = annsTurn();
+    const { el, ann } = open(withPlayer(s, ANN, p => ({ ...p, hand: [card(9190, 'grow'), card(9191, 'cancel')] })));
+    ann({ t: 'playCard', cardId: 'c9190' });
+    $(el, '#btn-rules-tab').click();
+    type(el, 'knowledge draw');
+    expect(seen($(el, '#rules-list .rules-entry .rules-now'))).toBe('[check] Cast its last card now and it happens.');
+  });
+
   it("marks nothing once the game is over", () => {
     const { el } = open({ ...annsTurn(), winner: ANN, endReason: 'wp' });
     $(el, '#btn-rules-tab').click();

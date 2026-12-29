@@ -15,7 +15,7 @@ import { ritualAttrs, ritualOfMessage } from '../../ui/ritualTips';
 import { icon } from '../../ui/icons';
 import { VOLUMES, type FxSettings } from '../../fx/settings';
 import { wonHow } from '../../ui/won';
-import type { CardInstance, GamePhase, GameState, PlayerGameState, StackPlay } from '../../types';
+import type { CardInstance, GamePhase, GameState, PlayerGameState, StackEntry, StackPlay } from '../../types';
 import { cardHtml, kindIcon, type CardLook } from './cards';
 import { PHASES, aimedAt, asTarget, capital, inWords, finalBlowLine, logHtml, ownedCard, phaseOf, stackLineShort, targetOf, type Seat } from './words';
 import type { Table } from './view';
@@ -36,11 +36,13 @@ interface Parts {
   readonly look?: string;
   /** The player opened it. Any other window comes by itself, and its words are read out (`data-aloud`, GameScreen: readAloud). */
   readonly asked?: boolean;
+  /** It stands at the top of the board and leaves it free (dialogs.css): the game goes on under it. */
+  readonly aside?: boolean;
 }
 
-const popup = ({ id, top = '', title, tone, body, hint = '', foot, look = '', asked = false }: Parts): string => `
-  <div class="overlay" id="${id}"${asked ? '' : ' data-aloud'}>
-    <div class="dialog ${look}" role="dialog" aria-modal="true" aria-labelledby="${id}-title" tabindex="-1">
+const popup = ({ id, top = '', title, tone, body, hint = '', foot, look = '', asked = false, aside = false }: Parts): string => `
+  <div class="overlay${aside ? ' is-aside' : ''}" id="${id}"${asked ? '' : ' data-aloud'}>
+    <div class="dialog ${look}" role="dialog"${aside ? '' : ' aria-modal="true"'} aria-labelledby="${id}-title" tabindex="-1">
       ${top}
       <div class="dialog-title is-${tone}" id="${id}-title">${title}</div>
       <div class="dialog-body">${body}</div>
@@ -69,6 +71,9 @@ export const turnPopup = (mine: boolean, seat: Seat): string => `
     </div>
   </div>`;
 
+/** The way back of a spell that waits for the other player's pass, in the place of Pass Priority: a phone has that at its foot. */
+export const keepButton = (look = ''): string => button('btn-keep', look, "Don't cast it");
+
 /** The cards on the stack, the newest first, each with its picture, its number, whose it is and what it is aimed at. */
 function stackEntries(gs: GameState, seat: Seat): string {
   const them = esc(seat.opponent);
@@ -92,7 +97,7 @@ function stackEntries(gs: GameState, seat: Seat): string {
 }
 
 /** The cards on the stack over a phone's board, with whose move it is, and a Pass of its own while the player has priority. */
-export function stackPopup(gs: GameState, seat: Seat): string {
+export function stackPopup(gs: GameState, seat: Seat, early: string | null = null, keepElsewhere = false): string {
   if (gs.stack.length === 0) return '';
   const mine = gs.priorityPlayer === seat.uid;
 
@@ -100,14 +105,14 @@ export function stackPopup(gs: GameState, seat: Seat): string {
   // nothing answers until they pass.
   const strikes = mine && finalBlowStriker(gs) === seat.uid;
   const priority = strikes ? `<div class="priority-banner-player" id="final-blow-stack-line">${esc(finalBlowLine(gs, seat))}</div>`
-    : `<div class="priority-banner-${mine ? 'player' : 'theirs'}">${icon('bolt')} ${esc(stackLineShort(gs, seat))}</div>`;
+    : `<div class="priority-banner-${mine ? 'player' : 'theirs'}">${icon('bolt')} ${esc(stackLineShort(gs, seat, early))}</div>`;
 
   return `
-      <div class="stack-popup">
+      <div class="stack-popup" data-drop="table">
         <div class="stack-title">${icon('stack')} STACK</div>
         ${priority}
         <div class="stack-list">${stackEntries(gs, seat)}</div>
-        ${mine ? button('btn-pass-in-stack', 'btn-gold w-full mt-8', `${icon('bolt')} Pass Priority`) : ''}
+        ${mine ? button('btn-pass-in-stack', 'btn-gold w-full mt-8', `${icon('bolt')} Pass Priority`) : early !== null && !keepElsewhere ? keepButton('w-full mt-8') : ''}
       </div>`;
 }
 
@@ -127,12 +132,14 @@ export function stackColumn(gs: GameState, seat: Seat, cancelling: Table['cancel
   if (!top) return '';
   if (cancelling) {
     const { exile } = cancelling;
+    const newest = toCancel(gs, seat.uid);
     const label = exile && `${icon('ancient')} Exile it for a new Ancient: ${exile.cost} WP${exile.all ? ', all you have' : ''}`;
     return `
       <div class="stack-popup stack-col is-choosing" style="--deep:${gs.stack.length - 1}">
         <div class="stack-title">${icon('cancel')} Cancel which one?</div>
         <div class="stack-list stack-pile">${stackPile(gs, seat, true)}</div>
-        ${exile ? `<button id="btn-exile-for-ancient" class="btn-green" title="${esc(exile.price)}">${label}</button>` : ''}
+        ${newest ? `<button id="btn-cancel-newest" class="btn-green" data-cancel-at="${newest.id}">Cancel ${esc(shortOwner(seat))} ${CARD_DEFS[newest.cardDefId]?.name ?? 'card'}</button>`
+          : exile ? `<button id="btn-exile-for-ancient" title="${esc(exile.price)}">${label}</button>` : ''}
       </div>`;
   }
   const by = top.playerId === seat.uid ? 'you' : esc(seat.opponent);
@@ -145,8 +152,18 @@ export function stackColumn(gs: GameState, seat: Seat, cancelling: Table['cancel
       </div>`;
 }
 
+/** Whose it is, on a button that has little room: a long name isn't said there. */
+const shortOwner = ({ opponent }: Seat): string => (opponent.length > 10 ? 'their' : `${opponent}'s`);
+
+/** The newest card of the other player's on the stack that no Cancel there takes yet: the one that a Cancel is mostly for. */
+export function toCancel(gs: GameState, uid: string): StackEntry | undefined {
+  const taken = new Set(foreseenPlays(gs).flatMap(({ id, takenBy }) => (takenBy === undefined ? [] : [id])));
+  return [...gs.stack].reverse().find(e => e.playerId !== uid && !taken.has(e.id));
+}
+
 /** Pass Priority on a big board, at the right of the hand: the action bar's, or the stack's own while the bar has none. */
-export function passButton(gs: GameState, seat: Seat, pass: string): string {
+export function passButton(gs: GameState, seat: Seat, pass: string, waits = false): string {
+  if (waits) return keepButton();
   const early = !pass && gs.stack.length > 0 && gs.priorityPlayer === seat.uid;
   return pass || (early ? button('btn-pass-in-stack', 'btn-gold', `${icon('bolt')} Pass Priority`) : '');
 }
@@ -308,7 +325,7 @@ export function stackResultPopup(before: GameState, after: GameState, seat: Seat
     return `<li${ritual ? `${ritualAttrs(ritual)} tabindex="0"` : ''}>${logLineHtml(inWords(after, seat, message))}</li>`;
   }).join('');
   return popup({
-    id: 'stack-result-overlay', look: 'is-told', tone: 'gold', title: `${icon('stack')} THE STACK ${wasEmptied ? 'WAS EMPTIED' : 'RESOLVED'}`,
+    id: 'stack-result-overlay', aside: seat.online, look: 'is-told', tone: 'gold', title: `${icon('stack')} THE STACK ${wasEmptied ? 'WAS EMPTIED' : 'RESOLVED'}`,
     body: `<ol class="told-list">${rows}</ol>${then && `<p class="told-then">Then:</p><ul class="told-list told-then-list">${then}</ul>`}`,
     foot: button('btn-told-ok', 'btn-green', 'OK'),
   });
@@ -322,7 +339,7 @@ export function theirAncientPopup(before: GameState, seat: Seat, by: string, def
   const def = CARD_DEFS[defId];
   const aimed = target === undefined ? '' : ` → ${esc(aimedAt(before, seat, target, by))}`;
   return popup({
-    id: 'their-ancient-overlay', look: 'is-told', tone: 'cyan', title: `${icon('ancient')} ${esc(seat.opponent)} used an Ancient`,
+    id: 'their-ancient-overlay', aside: seat.online, look: 'is-told', tone: 'cyan', title: `${icon('ancient')} ${esc(seat.opponent)} used an Ancient`,
     body: `${text(`<b>${esc(def?.name ?? 'An Ancient')}</b>${aimed}`)}${def?.description ? text(esc(def.description)) : ''}`,
     foot: button('btn-told-ok', 'btn-green', 'OK'),
   });
@@ -361,7 +378,9 @@ export const noContestPopup = (why: string): string => popup({
 // ── What the state asks of the player ────────────────────────────────────────
 
 /** The new Ancient of a Grow or of an exiled Cancel. */
-export const newAncientPopup = ({ ancient }: PlayerGameState): string => popup({
+/** `aside`: cards lie on the stack, and the choice can wait until it is empty. */
+export const newAncientPopup = ({ ancient }: PlayerGameState, aside = false): string => popup({
+  aside,
   id: 'ancient-choice-overlay', tone: 'gold', title: `${icon('ancient')} Choose a New Ancient`,
   body: text(ancient
     ? `It takes the place of ${CARD_DEFS[ancient.defId]?.name}, which goes back to the pile outside the game.`
@@ -439,6 +458,7 @@ export function theirFinalBlowPopup(gs: GameState, seat: Seat): string {
   const them = esc(seat.opponent);
   const both = gs.finalBlow?.both;
   return popup({
+    aside: seat.online,
     id: 'their-final-blow-overlay', look: 'is-told glows-red', tone: 'red', title: `${icon('bolt')} FINAL BLOW`,
     body: `${text(`<b>${both ? `You and ${them} are both at 0 WP.` : `${them} is at 0 WP.`}</b> Before the game ends, ${them} may strike once more with an Ignite or a Spike.`)}
       ${text(both ? 'Whoever puts the last card on the stack wins.' : `If the strike leaves you at 1 WP or more, you win. If it brings you below 1, whoever put the last card on the stack wins.`)}

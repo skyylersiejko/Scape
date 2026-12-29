@@ -176,7 +176,7 @@ describe('casting Cancel', () => {
     expect([picks(el), chosen()]).toEqual([['Cancel 2 · Bo\'s Ignite → You', 'Cancel 1 · Bo\'s Spike → You'], true]);
 
     await escape();
-    expect([picks(el), chosen(), stackHint(el), ctl.acts.length]).toEqual([[], false, 'Bo passed. If you pass too, the top card resolves.', sent]);
+    expect([picks(el), chosen(), stackHint(el), ctl.acts.length]).toEqual([[], false, LINE.theyPassed('Bo', 'Ignite'), sent]);
     await click(el, card(inHand(ANN, 1)));
     expect(picks(el)).toHaveLength(2);
     await click(el, card(inHand(ANN, 1)));
@@ -202,9 +202,10 @@ describe('casting Cancel', () => {
     expect(ctl.acts.slice(sent)).toEqual([{ t: 'playCard', cardId: inHand(ANN, 2), target: ignite }]);
   });
 
-  it('under the pile, its other use: a new Ancient, at its price', async () => {
-    const { ctl, el, bo } = open(online(BO, ['cancel'], ['spike', 'ignite']));
-    for (const action of [cast(BO, 1), cast(BO, 2), pass]) bo(action);
+  it('under the pile, with no card of theirs to take, its other use: a new Ancient, at its price', async () => {
+    const { ctl, el } = open(online(ANN, ['cancel', 'ignite'], []));
+    await click(el, card(inHand(ANN, 2)));
+    await click(el, '#target-overlay .btn-target[data-target="opponent"]');
     const sent = ctl.acts.length;
     await click(el, card(inHand(ANN, 1)));
     const exile = q(el, '.stack-col #btn-exile-for-ancient')!;
@@ -342,13 +343,13 @@ describe('casting Cancel', () => {
 // stack's narrow box, where the top card and whose it is stand beside them.
 const LINE = {
   theirs: (them: string, card: string) => `${them}'s ${card} is on the stack. You can answer when ${them} passes.`,
-  theyPassed: (them: string) => `${them} passed. If you pass too, the top card resolves.`,
+  theyPassed: (them: string, card: string) => `Answer ${them}'s ${card} with a spell, or pass too and it resolves.`,
   mine: (them: string, card: string) => `Your ${card} is on the stack. Add a card, or pass, and ${them} may answer.`,
   iPassed: (them: string) => `You passed. If ${them} passes too, the top card resolves.`,
 };
 const BOX: typeof LINE = {
   theirs: () => '[bolt] You can answer when they pass.',
-  theyPassed: () => '[bolt] Pass too, and the top card resolves.',
+  theyPassed: () => '[bolt] Answer with a spell, or pass too.',
   mine: () => '[bolt] Add a card, or pass.',
   iPassed: () => '[bolt] You passed. They may still answer.',
 };
@@ -365,7 +366,7 @@ describe.each([
     bo(cast(BO, 1));
     expect(stackHint(el)).toBe(says.theirs('Bo', 'Spike'));
     bo(pass);
-    expect(stackHint(el)).toBe(says.theyPassed('Bo'));
+    expect(stackHint(el)).toBe(says.theyPassed('Bo', 'Spike'));
     await click(el, card(inHand(ANN, 1)));
     await click(el, '#target-overlay .btn-target[data-target="opponent"]');
     expect(stackHint(el)).toBe(says.mine('Bo', 'Ignite'));
@@ -377,7 +378,7 @@ describe.each([
     expect(stackLines(el)).toEqual(['1 Spike (Bo) → You']);
     expect(stackHint(el)).toBe(says.theirs('Bo', 'Spike'));
     bo(pass);
-    expect(stackHint(el)).toBe(says.theyPassed('Bo'));
+    expect(stackHint(el)).toBe(says.theyPassed('Bo', 'Spike'));
     await click(el, PASS_BUTTON);
     expect(ctl.state.stack).toEqual([]);
   });
@@ -386,7 +387,7 @@ describe.each([
     const { ctl, el, bo } = open(online(BO, ['ignite'], ['ignite', 'ignite']));
     bo(cast(BO, 1));
     bo(pass);
-    expect(stackHint(el)).toBe(says.theyPassed('Bo'));
+    expect(stackHint(el)).toBe(says.theyPassed('Bo', 'Ignite'));
     await click(el, card(inHand(ANN, 1)));
     await click(el, '#target-overlay .btn-target[data-target="opponent"]');
     await click(el, PASS_BUTTON);
@@ -396,7 +397,7 @@ describe.each([
     bo(pass);
     // And my pass was over my card: his pass now resolves nothing, and I may answer.
     expect(ctl.state.stack).toHaveLength(3);
-    expect(stackHint(el)).toBe(says.theyPassed('Bo'));
+    expect(stackHint(el)).toBe(says.theyPassed('Bo', 'Ignite'));
   });
 
   it('against Willow: her name, and "You" for what she aims at me', async () => {
@@ -411,7 +412,7 @@ describe.each([
     expect(stackLines(el)).toEqual(['1 Spike (Willow) → You']);
     expect(stackHint(el)).toBe(says.theirs('Willow', 'Spike'));
     await vi.advanceTimersByTimeAsync(1_200); // she passes
-    expect(stackHint(el)).toBe(says.theyPassed('Willow'));
+    expect(stackHint(el)).toBe(says.theyPassed('Willow', 'Spike'));
   });
 });
 

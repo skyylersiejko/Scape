@@ -27,7 +27,7 @@ const [, , LAPTOP, , LOW, , SQUARE, , SMALLEST] = SIZES;
 const TABLETS = [[1180, 820], [1024, 690]] as const;
 /** The harness's positions, and an online match's own items around some of them. */
 const SCENES = [
-  'play', 'crowd', 'tapped', 'attack', 'buttons', 'charge', 'horde', 'block', 'answer', 'cancel', 'choosing', 'waiting', 'starting', 'both', 'bare', 'play&local', 'crowd&local',
+  'play', 'crowd', 'tapped', 'attack', 'buttons', 'charge', 'horde', 'block', 'answer', 'cancel', 'choosing', 'early', 'waiting', 'starting', 'both', 'bare', 'play&local', 'crowd&local',
   'blocks', 'blocked', 'overrun', 'blocks&around=ranked&notices', 'overrun&around=casual&notices',
   'crowd&around=casual&notices', 'block&around=ranked&notices', 'attack&around=casual&notices', 'answer&around=ranked', 'charge&around=casual',
   'crowd&time=rope&around=ranked', 'attack&time=extra&around=casual', 'block&time=low&around=ranked', 'play&time=theirs&around=casual',
@@ -324,6 +324,34 @@ describe('the board of a wide window', () => {
       await mine.click();
       expect(await board()).toEqual({ moves: ['playCard'], target: at });
       expect(await choosing.count()).toBe(0);
+
+      // The green button under the pile takes the newest of theirs: the top one here.
+      await show(page, 'cancel');
+      await page.click(cancel);
+      const top = await page.locator('.stack-pick').first().getAttribute('data-cancel-at');
+      expect(await page.locator('#btn-cancel-newest').innerText()).toBe("Cancel Bo's Cancel");
+      await page.click('#btn-cancel-newest');
+      expect(await board()).toEqual({ moves: ['playCard'], target: top });
+    }));
+  }
+
+  for (const size of [...SIZES, ...TABLETS]) {
+    it(`${size.join(' x ')}: a message stands aside: the stack, the sentence, the hand, the clock and Pass Priority are free under it, and the Cancel goes out`, () => inWindow(size, async (page) => {
+      await show(page, 'told&time=calm');
+      expect(await page.locator('.overlay.is-aside').count()).toBe(1);
+      // Each of them is what the pointer finds, in the middle of the part of it in view.
+      expect(await page.evaluate(() => ['.stack-col .stack-entry .card', '.center-phase-desc', '#hand-cards .card[data-def="cancel"]', '#btn-pass-in-stack, #btn-pass-priority', '#btn-settings', '#btn-told-ok']
+        .flatMap((sel) => {
+          const el = document.querySelector<HTMLElement>(sel);
+          if (!el) return [`${sel} is not there`];
+          const r = el.getBoundingClientRect();
+          const hit = document.elementFromPoint((r.left + r.right) / 2, (Math.max(r.top, 0) + Math.min(r.bottom, innerHeight)) / 2);
+          return hit && (el.contains(hit) || hit.contains(el)) && !hit.closest('.overlay:not(#their-ancient-overlay)') ? [] : [`${sel} is under ${hit?.id || hit?.className || 'nothing'}`];
+        }))).toEqual([]);
+      await page.waitForTimeout(1_100);
+      await page.click('#hand-cards .card[data-def="cancel"]');
+      expect(await page.evaluate(() => (window as unknown as { __board: { moves(): string[] } }).__board.moves())).toEqual(['playCard']);
+      expect(await page.locator('.overlay').count()).toBe(0);
     }));
   }
 

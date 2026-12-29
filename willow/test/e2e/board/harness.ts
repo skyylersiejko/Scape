@@ -25,6 +25,8 @@
 //   cancel   the same with three cards: their Ignite, the player's Cancel for it, their Cancel for that one; the
 //            player holds a second Cancel, which now has two cards to choose from
 //   choosing the same, and that Cancel is aimed at the stack: its pile is open for the click on the card it takes
+//   told     the opponent's turn: they have used their Ancient, and its message is still open; their Grow is on the stack, the player's priority
+//   early    their Grow is on the stack and they still go first: the player's Cancel waits for their pass
 //   wasp     as play, with a Wasp in the hand, which can be paid for in three ways
 //   bare     the first turn: nothing in play, no Ancient left
 //   waiting  as play, with every button there is: two landscapes wait in the ritual zone, ten cards lie in the yard
@@ -188,6 +190,7 @@ function state(): GameState {
       play(them, 'cancel', s.stack.at(-1)!.id);
       return moved(s, them, { t: 'passPriority' });
     }
+    case 'told': case 'early': return { ...game({ ...PLAY, hand: ['cancel', ...HAND] }, { ...THEIRS, hand: ['grow', ...THEIRS.hand!] }), currentTurn: them, priorityPlayer: them };
     case 'waiting': return game({ ...PLAY, ...EVERY_BUTTON }, THEIRS);
     case 'starting': return game({ ...PLAY, ritualZone: ['landscape'] }, THEIRS);
     case 'both': return game({ ...PLAY, ritualZone: ['wasp', 'wasp'] }, THEIRS);
@@ -291,7 +294,13 @@ if (scene === 'block') {
   // The second blocker is selected, its attacker not clicked yet.
   screen.getElement().querySelector<HTMLElement>('#my-being-zone .card[data-def="pondus"]')!.click();
 }
-if (scene === 'choosing') screen.getElement().querySelector<HTMLElement>('#hand-cards .card[data-def="cancel"]')!.click();
+if ((scene === 'told' || scene === 'early') && ctl instanceof FakeOnlineController) {
+  const grow = getPlayerState(ctl.state, them).hand.find((c) => c.defId === 'grow')!;
+  if (scene === 'told') ctl.arrive(them, { t: 'useAncient' });
+  ctl.arrive(them, { t: 'playCard', cardId: grow.id });
+  if (scene === 'told') ctl.arrive(them, { t: 'passPriority' });
+}
+if (scene === 'choosing' || scene === 'early') screen.getElement().querySelector<HTMLElement>('#hand-cards .card[data-def="cancel"]')!.click();
 (window as unknown as { __board: unknown }).__board = {
   ready: true, state: () => ctl.state, moves: () => (ctl instanceof FakeOnlineController ? ctl.acts.map((move) => move.t) : []), screen,
   put: (change: Partial<GameState>) => {
