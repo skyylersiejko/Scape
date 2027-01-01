@@ -119,7 +119,7 @@ function completedRitual(me: Uid, before: GameState, { state, move }: MatchUpdat
   const foe = opponentOf(state, me);
   const studied = before.stack.filter((e) => e.studied && e.playerId === foe && !state.stack.some(({ id }) => id === e.id)).length;
   const exiled = getPlayerState(state, foe).exile.length - getPlayerState(before, foe).exile.length > studied;
-  return exiled || (state.stack.length === 0 && findStackRitual(foreseenPlays(before))?.by === me);
+  return exiled || (state.stack.length === 0 && findStackRitual(before, foreseenPlays(before))?.by === me);
 }
 
 /** The combat whose damage `update` dealt: who was not blocked, and the damage they did. Null when it dealt none of theirs. */

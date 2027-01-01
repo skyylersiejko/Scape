@@ -74,7 +74,7 @@
   "STACK_RITUALS": [
     "Cancel, Cancel, Spike: once the stack is empty, whoever cast the Cancels gets the Will-Power for them back, and the Spike deals 2 more damage to what it was aimed at. A player who is below 1 Will-Power by then hits zero first and gets nothing back.",
     "Shroon (power 5), Spike, Grow: whoever cast the Grow gets a 2/2 Merfolk.",
-    "Ignite, Ignite, Grow: the opponent of whoever cast the Grow loses a landscape, the first one they have in play.",
+    "Ignite, Ignite, Grow: the opponent of whoever cast the Grow loses a landscape, the first one they have in play. It works only once that opponent has played three landscapes from their hand in this game. Landscapes that come from the deck do not count.",
     "A flyer, Cancel, Ignite: whoever cast the Ignite gets a 3/1 flyer.",
     "Grow, Grow, one from each player, before either has brought its new Ancient: neither of the two brings one. Both still bring their landscape.",
     "Grow, Cancel: each player draws a card, also when the Cancel counters that Grow."

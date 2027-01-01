@@ -98,6 +98,8 @@ export const STARTING_WILL_POWER = 25;
 export const MAX_LANDSCAPES_PER_TURN_HARD_CAP = 3;
 /** Own turns in a row without a landscape played, or without a card cast, after which one comes by itself. */
 export const DROUGHT_TURNS = 3;
+/** So many landscapes a player has played from their hand before a Flame Wave can take one of theirs (the owner, 1 Jan 2027). */
+export const FLAME_WAVE_LANDSCAPES = 3;
 export const WIN_CONDITION_LANDSCAPES = 10;
 export const WIN_CONDITION_FOI_SAC = 5;
 

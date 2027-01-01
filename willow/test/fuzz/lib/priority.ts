@@ -68,14 +68,16 @@ const RECIPES: ReadonlyArray<{ readonly says: string; readonly cards: ReadonlyAr
 })();
 const STASIS = 'ANCIENT STASIS';
 
-/** The ritual that `plays` make, and whether a Cancel from outside broke one on the way. */
-function ritualOf(plays: readonly StackPlay[]): { says: string | null; broken: boolean } {
+/** The ritual that `plays` make in `s`, and whether a Cancel from outside broke one on the way. */
+function ritualOf(s: GameState, plays: readonly StackPlay[]): { says: string | null; broken: boolean } {
   let broken = false;
   for (const { says, cards, bothPlayers } of RECIPES) {
     for (let i = 0; i + cards.length <= plays.length; i++) {
       const its = plays.slice(i, i + cards.length);
       if (!cards.every((fits, k) => fits(its[k].defId))) continue;
       if (bothPlayers && (its.every(p => p.playerId === its[0].playerId) || its.some(p => p.asked))) continue;
+      // Flame Wave: not before the player it would hit has played three landscapes from their hand.
+      if (says === 'FLAME WAVE' && (its[2].playerId === s.player1 ? s.p2State : s.p1State).landscapesPlayed < 3) continue;
       if (its.every(p => p.takenBy === undefined || its.some(q => q.id === p.takenBy))) return { says, broken };
       broken = true;
     }
@@ -236,7 +238,7 @@ export class PriorityWatch {
     const did = missed(prev, top);
     if (did) this.stats.missed += 1;
     const played = prev.stackHistoryPlays.map(p => (p.id === taken?.id ? { ...p, takenBy: top.id } : did && p.id === top.id ? { ...p, did } : p));
-    const { says, broken } = ritualOf(played);
+    const { says, broken } = ritualOf(prev, played);
     const said = RECIPES.map(r => r.says).filter(x => ritualMessages(next).some(m => m.includes(`${x}:`)));
     const cards = played.map(p => `${p.defId}(${p.playerId}${p.takenBy ? ', countered' : ''}${p.asked ? ', asked' : ''})`).join(' ');
 

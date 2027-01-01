@@ -72,6 +72,10 @@ const TASKS: readonly Task[] = [
   { name: 'a sixth card after a STACK WAR', table: {}, span: { cards: 6, others: 0, other: [], first: 5 }, short: 0 },
   { name: 'two Ignites: Flame Wave', table: { hand: { grow: 3, cancel: 3, ignite: 3 } }, span: { cards: 5, others: 2, other: ['ignite'], oneStack: true } },
   {
+    name: 'two Ignites, A with two landscapes played and B with three: only B can be hit by a Flame Wave', table: { landed: { a: 2, b: 3 }, hand: { grow: 3, cancel: 3, ignite: 3 } },
+    span: { cards: 5, others: 2, other: ['ignite'], oneStack: true },
+  },
+  {
     name: 'Shroon, Spike, Grow', table: { landscapes: { a: 5, b: 5 }, hand: { grow: 3, cancel: 3, spike: 1, shroon: 1 } },
     span: { cards: 5, others: 2, other: ['shroon', 'spike'], oneStack: true },
   },

@@ -94,6 +94,7 @@ function player(uid: string): PlayerGameState {
     turnsWithoutLandscape: 0,
     turnsWithoutCast: 0,
     hadLandscape: true,
+    landscapesPlayed: 3,
   };
 }
 

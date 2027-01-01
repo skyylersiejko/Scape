@@ -118,6 +118,7 @@ function player(v: unknown, path: string, uid: string, ids: IdBook): void {
   int(p.turnsWithoutLandscape, `${path}.turnsWithoutLandscape`);
   int(p.turnsWithoutCast, `${path}.turnsWithoutCast`);
   bool(p.hadLandscape, `${path}.hadLandscape`);
+  int(p.landscapesPlayed, `${path}.landscapesPlayed`);
 }
 
 /**

@@ -188,6 +188,58 @@ describe.each(MODES)('every ritual message of one move, in order (%s)', (_mode, 
   });
 });
 
+describe.each(MODES)('no Flame Wave before the player it would hit has played three landscapes (%s)', (_mode, ctx) => {
+  /** P2's turn: Ignite, Ignite, Grow at P1, who has one landscape in play. P2 can answer nothing more. */
+  const wave = (landscapesPlayed: number, more: Side = {}): GameState => {
+    let s = game({
+      turn: P2,
+      p1: { willPower: 25, battlefield: lands(P1, 1), landscapesPlayed, deck: [card('c110', 'insect')], ...more },
+      p2: { willPower: 25, hand: [card('c201', 'ignite'), card('c202', 'ignite'), card('c203', 'grow')], battlefield: lands(P2, 1), deck: [card('c210', 'insect'), card('c211', 'landscape')] },
+    });
+    for (const cardId of ['c201', 'c202']) s = cast(s, P2, { cardId, target: 'opponent' }, ctx);
+    return cast(s, P2, { cardId: 'c203' }, ctx);
+  };
+  /** P2 chooses their new Ancient and ends the turn, and both pass wherever they are asked. */
+  const turnOver = (from: GameState): GameState => {
+    let s = chooseNew(from, ctx).state;
+    s = ok(viaReducer(s, P2, { t: 'endTurn' }, ctx));
+    for (let n = 0; n < 10 && !s.winner && s.currentTurn === P2; n++) s = pass(s, ctx).state;
+    return s;
+  };
+
+  it("the win on a player's first turn is gone: the only landscape stays, and the game goes on", () => {
+    const { state, events } = resolveAll(wave(1), ctx);
+    expect(popups(events)).toEqual([]);
+    expect(count(state, P1, 'landscape')).toBe(1);
+    // The cards do what they say all the same: two Ignites for 3 each, and for the Grow a landscape and a new Ancient.
+    expect([wp(state, P1), count(state, P2, 'landscape'), player(state, P2).ancient?.defId]).toEqual([25 - 3 - 3, 2, 'misty_isle']);
+    const next = turnOver(state);
+    expect([next.winner, next.currentTurn]).toEqual([undefined, P1]);
+  });
+
+  it('with the third it is back, and a turn that ends without a landscape still loses', () => {
+    const { state, events } = resolveAll(wave(3), ctx);
+    expect(popups(events)).toEqual([flameWave(P1)]);
+    const next = turnOver(state);
+    expect([next.winner, next.endReason]).toEqual([P2, 'noLandscapes']);
+  });
+
+  it('the landscapes played from the hand count, also when they have left play', () => {
+    const three = ['c101', 'c102', 'c103'];
+    let s = game({ turn: P1, p1: { hand: three.map(id => card(id, 'landscape')), landscapesPlayed: 0 } });
+    for (const cardId of three) s = ok(viaReducer(s, P1, { t: 'playCard', cardId }, ctx));
+    s = ok(viaReducer(s, P1, { t: 'sacrificeLandscape', cardId: 'c101' }, ctx));
+    expect([player(s, P1).landscapesPlayed, count(s, P1, 'landscape')]).toEqual([3, 2]);
+  });
+
+  it('a ritual further down the list happens instead when the same stack makes one', () => {
+    // A Cancel of P1's on the Grow: it breaks a Flame Wave anyway. Grow, Cancel is there with too few landscapes as well.
+    const s = wave(2, { hand: [card('c101', 'cancel')] });
+    const { events } = resolveAll(cast(s, P1, { cardId: 'c101', target: top(s) }, ctx), ctx);
+    expect(popups(events)).toEqual([KNOWLEDGE_DRAW]);
+  });
+});
+
 // ── The six of them, card by card ────────────────────────────────────────────
 
 /** A card for the stack: who casts it, and which. A Cancel is aimed at the card right under it, or at the one in place `at`, from 0 at the bottom. */

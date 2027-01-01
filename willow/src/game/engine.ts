@@ -3,7 +3,7 @@ import type {
 } from '../types';
 import {
   CARD_DEFS, STARTING_HAND_SIZE, STARTING_WILL_POWER,
-  buildStandardDeck, DROUGHT_TURNS, WIN_CONDITION_LANDSCAPES, WIN_CONDITION_FOI_SAC,
+  buildStandardDeck, DROUGHT_TURNS, FLAME_WAVE_LANDSCAPES, WIN_CONDITION_LANDSCAPES, WIN_CONDITION_FOI_SAC,
 } from './constants';
 import { nextInt, seedFrom128, shuffleWith } from './rng';
 // finalBlow.ts imports this module too. The cycle is safe because neither module calls
@@ -142,6 +142,7 @@ export function createInitialGameState(
       turnsWithoutLandscape: 0,
       turnsWithoutCast: 0,
       hadLandscape: false,
+      landscapesPlayed: 0,
     };
   };
 
@@ -331,7 +332,9 @@ export function playCard(state: GameState, uid: string, cardId: string, target?:
 
   if (def.type === 'landscape') {
     if (landscapesOf(state, uid).left <= 0) return state;
-    const next = setPlayerState(state, uid, { ...ps, hand, battlefield: [...ps.battlefield, { ...card, exhausted: false }], hadLandscape: true });
+    const next = setPlayerState(state, uid, {
+      ...ps, hand, battlefield: [...ps.battlefield, { ...card, exhausted: false }], hadLandscape: true, landscapesPlayed: ps.landscapesPlayed + 1,
+    });
     const counted: GameState = state.player1 === uid
       ? { ...next, p1LandscapesThisTurn: next.p1LandscapesThisTurn + 1 }
       : { ...next, p2LandscapesThisTurn: next.p2LandscapesThisTurn + 1 };
@@ -499,7 +502,7 @@ function askNewAncients(state: GameState, held: ReadonlySet<string> = new Set())
  * judged as any damage is, and then nothing after them happens.
  */
 function finishStack(state: GameState): GameState {
-  const ritual = findStackRitual(state.stackHistoryPlays);
+  const ritual = findStackRitual(state, state.stackHistoryPlays);
   let next = state;
   if (ritual) {
     const done = completeStackRitual(next, ritual);
@@ -1311,6 +1314,8 @@ interface StackRitualDef {
   sequence: RitualRequirement[];
   /** Grow and Grow of two players, and only while neither has been asked for the new Ancient that the ritual stops. */
   stopsAncients?: boolean;
+  /** Whether it can happen in `state` when `by` has played its last card. Without one it always can. */
+  condition?: (state: GameState, by: string) => boolean;
 }
 
 /** What a stack ritual reads of a play. */
@@ -1343,8 +1348,10 @@ const STACK_RITUAL_DEFS: StackRitualDef[] = [
   },
   {
     name: 'Flame Wave',
-    // ignite/ignite/grow → destroy target player's non-ancient landscape
+    // ignite/ignite/grow → destroy target player's non-ancient landscape, but not before that player has played their third:
+    // on the first turns it took the only one, and the game with it
     sequence: [{ spellType: 'ignite' }, { spellType: 'ignite' }, { spellType: 'grow' }],
+    condition: (state, by) => getOpponentState(state, by).landscapesPlayed >= FLAME_WAVE_LANDSCAPES,
   },
   {
     name: 'Storm Flyer',
@@ -1372,14 +1379,15 @@ export const RITUAL_RECIPES: ReadonlyArray<{ readonly name: string; readonly whe
 /** The damage that Cancel, Cancel and Spike add, after the stack, at the Spike's target. */
 const DOUBLE_CANCEL_SPIKE = 2;
 
-/** The first time that `plays` complete one stack ritual (findStackRitual). */
-function completedIn<P extends RitualPlay>(plays: readonly P[], { name, sequence, stopsAncients }: StackRitualDef): StackRitual<P> | null {
+/** The first time that `plays` complete one stack ritual (findStackRitual). Its `condition` is findStackRitual's to give, as `can`. */
+function completedIn<P extends RitualPlay>(plays: readonly P[], { name, sequence, stopsAncients }: StackRitualDef, can?: (by: string) => boolean): StackRitual<P> | null {
   for (let start = 0; start + sequence.length <= plays.length; start++) {
     const its = plays.slice(start, start + sequence.length);
     if (!sequence.every((req, i) => matchesRitualEntry(its[i], req))) continue;
     if (stopsAncients && (new Set(its.map(e => e.playerId)).size < 2 || its.some(e => e.asked))) continue;
     if (its.some(e => e.takenBy !== undefined && !its.some(({ id }) => id === e.takenBy))) continue;
     const at = start + sequence.length - 1;
+    if (can && !can(plays[at].playerId)) continue;
     return { name, by: plays[at].playerId, at, plays: its };
   }
   return null;
@@ -1393,11 +1401,12 @@ const inStasis = (plays: readonly StackPlay[]): ReadonlySet<string> => new Set(c
  * other, by either player, and each of them done. A card that a Cancel took is not done, and breaks the
  * ritual, unless that Cancel is a card of the same ritual (the owner's rule, 27 Dec 2026): Grow, Cancel
  * draws also when the Cancel takes that Grow, but Grow, Grow is broken by a Cancel on either. Nor does a Grow that has
- * brought its new Ancient already count for Grow, Grow: there is nothing left to stop.
+ * brought its new Ancient already count for Grow, Grow: there is nothing left to stop. And a ritual that `state` doesn't
+ * allow yet (Flame Wave, StackRitualDef `condition`) is none: the next one in the list may happen instead.
  */
-export function findStackRitual<P extends RitualPlay>(plays: readonly P[]): StackRitual<P> | null {
+export function findStackRitual<P extends RitualPlay>(state: GameState, plays: readonly P[]): StackRitual<P> | null {
   for (const def of STACK_RITUAL_DEFS) {
-    const done = completedIn(plays, def);
+    const done = completedIn(plays, def, by => !def.condition || def.condition(state, by));
     if (done) return done;
   }
   return null;

@@ -206,7 +206,7 @@ export function formable({ gs, uid, can, plays }: Now): Set<string> {
       // What a Cancel takes can break a ritual, so it counts at each card that it can be aimed at.
       const aims = CARD_DEFS[card.defId]?.spellType === 'cancel' ? gs.stack.map(e => e.id) : [undefined];
       for (const target of aims) {
-        const done = findStackRitual(playsWith(gs, uid, card, target));
+        const done = findStackRitual(gs, playsWith(gs, uid, card, target));
         if (done?.at === gs.stackHistoryPlays.length) names.add(done.name);
       }
     }

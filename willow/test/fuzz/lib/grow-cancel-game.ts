@@ -15,13 +15,15 @@ export const UID: Readonly<Record<Seat, string>> = { a: 'alice', b: 'bob' };
 export const seatOf = (uid: string): Seat => (uid === UID.a ? 'a' : 'b');
 const NOW = 1_764_770_000_000;
 
-/** The position in which an order begins. What isn't said: 60 WP, four landscapes that stand, four of each spell but one Ignite and one Spike. */
+/** The position in which an order begins. What isn't said: 60 WP, four landscapes that stand and were played from the hand, four of each spell but one Ignite and one Spike. */
 export interface Table {
   readonly turn: Seat;
   readonly online: boolean;
   readonly step?: Pick<GameState, 'phase' | 'combatStep'>;
   readonly wp?: Readonly<Partial<Record<Seat, number>>>;
   readonly landscapes?: Readonly<Partial<Record<Seat, number>>>;
+  /** So many landscapes played from the hand before. */
+  readonly landed?: Readonly<Partial<Record<Seat, number>>>;
   /** Without one in the deck. */
   readonly bare?: readonly Seat[];
   /** The Ancient on the table: Misty Isle for A and Nest of Swarm for B, or none. */
@@ -58,7 +60,7 @@ function layOut(ps: PlayerGameState, seat: Seat, table: Table): PlayerGameState 
   const [top, bottom] = [takeOut('merfolk', 4), takeOut('wasp', 4)];
   const ancient = table.ancient?.[seat];
   return {
-    ...ps, hand, battlefield, yard, exile: away, deck: [...top, ...rest, ...bottom], willPower: table.wp?.[seat] ?? 60, hadLandscape: true,
+    ...ps, hand, battlefield, yard, exile: away, deck: [...top, ...rest, ...bottom], willPower: table.wp?.[seat] ?? 60, hadLandscape: true, landscapesPlayed: table.landed?.[seat] ?? 4,
     ancient: ancient === null ? null : { ...ps.ancient!, defId: ancient ?? (seat === 'a' ? 'misty_isle' : 'nest_of_swarm') },
   };
 }
@@ -82,7 +84,7 @@ function modelOf(state: GameState): Model {
   const side = (ps: PlayerGameState): Model['side']['a'] => ({
     wp: ps.willPower, hand: cards(ps.hand), deck: cards(ps.deck), yard: cards(ps.yard), exile: cards(ps.exile),
     play: ps.battlefield.map(({ id, defId, exhausted, counters }) => ({ id, def: defId, tapped: exhausted, hurt: counters })),
-    ancient: ps.ancient?.defId ?? null, grows: ps.castThisTurn.filter((def) => def === 'grow').length, owes: !!ps.needsNewAncient,
+    ancient: ps.ancient?.defId ?? null, grows: ps.castThisTurn.filter((def) => def === 'grow').length, owes: !!ps.needsNewAncient, landed: ps.landscapesPlayed,
   });
   return {
     turn: seatOf(state.currentTurn), holder: seatOf(state.priorityPlayer), passed: null, plays: [], stack: [], five: false, mist: false,

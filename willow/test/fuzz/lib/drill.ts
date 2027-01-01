@@ -37,6 +37,8 @@ function table(seed: number, rand: () => number): GameState {
     battlefield: [...some(['landscape'], 5 + Math.floor(rand() * 3)), 'insect', 'merfolk'].map(d => card(d)),
     ancient: rand() < 0.1 ? null : card(some(ANCIENTS, 1)[0], rand() < 0.4),
     hadLandscape: true,
+    // Now and then too few for a Flame Wave.
+    landscapesPlayed: rand() < 0.3 ? 2 : 3,
     willPower: 40,
   });
   const s = createInitialGameState('drill', A, B, { seed: (seed >>> 0).toString(16).padStart(8, '0').repeat(4), now: T0 });

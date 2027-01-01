@@ -199,8 +199,8 @@ describe('golden digests', () => {
   // and the new version can't play each other (CONTRACT.md §11, the protocol version).
   it('pin the seeded genesis and the end of the scripted game', () => {
     const steps = runScript(seeded());
-    expect(digest(steps[0].state)).toBe('90c48a04e1ba8c42');
-    expect(digest(steps[0].state, { timeless: true })).toBe('d5ac2430fcb4a91c');
-    expect(digest(steps[steps.length - 1].state)).toBe('76956ff00212abcf');
+    expect(digest(steps[0].state)).toBe('4273a7695dad72d6');
+    expect(digest(steps[0].state, { timeless: true })).toBe('d220b9ea574f0528');
+    expect(digest(steps[steps.length - 1].state)).toBe('2db9d82a0ebe8519');
   });
 });

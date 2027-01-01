@@ -972,6 +972,17 @@ describe.each(MODES)('STACK RITUALS, %s', (_mode, ctx) => {
     expect(ids(player(s, by === P1 ? P2 : P1).battlefield)).toEqual([(by === P1 ? theirs : ours)[1].id]);
   });
 
+  it.each([2, 3])(`${says('It works only once that opponent has played three landscapes from their hand in this game.')} (%i played)`, (landscapesPlayed) => {
+    // What its caster has played makes no difference.
+    const s = settle(stackOf([[P1, 'ignite', 'opponent'], [P1, 'ignite', 'opponent'], [P1, 'grow']], { p1: { landscapesPlayed: 0 }, p2: { battlefield: many(1, 'landscape'), landscapesPlayed } }));
+    expect(player(s, P2).battlefield.length).toBe(landscapesPlayed === 3 ? 0 : 1);
+  });
+
+  it(says('Landscapes that come from the deck do not count.'), () => {
+    const grown = settle(stackOf([[P2, 'grow']], { p2: { landscapesPlayed: 2 } }));
+    expect([names(player(grown, P2).battlefield), player(grown, P2).landscapesPlayed]).toEqual([['landscape'], 2]);
+  });
+
   it.each([P1, P2])(`${says('A flyer, Cancel, Ignite: whoever cast the Ignite gets a 3/1 flyer.')} (%s)`, (by) => {
     const s = settle(stackOf([[P1, 'wasp'], [P2, 'cancel', 'top'], [by, 'ignite', 'opponent']], { p1: { battlefield: many(3, 'landscape') } }));
     expect([P1, P2].map((u) => names(player(s, u).battlefield).includes('flyer_token'))).toEqual([by === P1, by === P2]);
