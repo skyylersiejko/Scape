@@ -29,6 +29,8 @@ export interface Side {
   ancient: string | null;
   /** The Grows they have cast in this turn. */
   grows: number;
+  /** The landscapes they have played from their hand in this game. None is played while a card lies on the stack. */
+  readonly landed: number;
   /** They have a new Ancient to choose. */
   owes: boolean;
 }
@@ -104,7 +106,7 @@ const RITUALS: ReadonlyArray<{ readonly name: string; readonly cards: readonly S
 ];
 
 /** Where in `plays` a ritual lies: its cards one right after the other, none of them taken by a Cancel that isn't one of them. */
-function placesOf(plays: readonly Play[], { name, cards }: (typeof RITUALS)[number]): number[] {
+function placesOf(plays: readonly Play[], { name, cards }: (typeof RITUALS)[number], side?: Model['side']): number[] {
   const places: number[] = [];
   for (let i = 0; i + cards.length <= plays.length; i++) {
     const own = plays.slice(i, i + cards.length);
@@ -112,15 +114,17 @@ function placesOf(plays: readonly Play[], { name, cards }: (typeof RITUALS)[numb
     if (own.some((p) => p.left === 'taken' && !(p.takenBy! >= i && p.takenBy! < i + cards.length))) continue;
     // "One from each player, before either has brought its new Ancient."
     if (name === 'Ancient Stasis' && (own[0].by === own[1].by || own.some((p) => p.ancient === 'asked'))) continue;
+    // "It works only once that opponent has played three landscapes from their hand in this game."
+    if (name === 'Flame Wave' && side && side[foe(own[2].by)].landed < 3) continue;
     places.push(i);
   }
   return places;
 }
 
 /** The one ritual that these plays make: the first in the list, and of two of those the earlier. */
-function ritualOf(plays: readonly Play[]): { readonly name: string; readonly own: readonly Play[] } | null {
+function ritualOf({ plays, side }: Model): { readonly name: string; readonly own: readonly Play[] } | null {
   for (const ritual of RITUALS) {
-    const [i] = placesOf(plays, ritual);
+    const [i] = placesOf(plays, ritual, side);
     if (i !== undefined) return { name: ritual.name, own: plays.slice(i, i + ritual.cards.length) };
   }
   return null;
@@ -325,7 +329,7 @@ function resolveTop(m: Model): void {
   if (m.won || m.window) return;
   let stasis = false;
   if (m.stack.length === 0) {
-    const ritual = ritualOf(m.plays);
+    const ritual = ritualOf(m);
     stasis = ritual?.name === 'Ancient Stasis';
     if (ritual) {
       happen(m, ritual);

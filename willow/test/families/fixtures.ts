@@ -57,6 +57,8 @@ export interface Side {
   turnsWithoutCast?: number;
   // Default: whether a landscape lies in play.
   hadLandscape?: boolean;
+  // Default: 3, as in the middle of a game (a Flame Wave can take one).
+  landscapesPlayed?: number;
 }
 
 export interface Setup {
@@ -77,6 +79,7 @@ function side(base: PlayerGameState, uid: string, s: Side = {}): PlayerGameState
     deck: [],
     ancient: card(`${uid}-ancient`, 'nest_of_swarm'),
     hadLandscape: [...(s.battlefield ?? []), ...(s.ritualZone ?? [])].some(c => c.defId === 'landscape'),
+    landscapesPlayed: 3,
     ...s,
   };
 }

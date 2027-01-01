@@ -79,7 +79,7 @@ const other = (state: GameState, uid: Uid): Uid => (state.player1 === uid ? stat
 
 /** What a Double Cancel Spike gives `uid` back: the price of the two Cancels right under the Spike. */
 function refunded(before: GameState, after: GameState, uid: Uid): number {
-  const ritual = before.stack.length > 0 && after.stack.length === 0 ? findStackRitual(foreseenPlays(before)) : null;
+  const ritual = before.stack.length > 0 && after.stack.length === 0 ? findStackRitual(before, foreseenPlays(before)) : null;
   return ritual?.name !== 'Double Cancel Spike' ? 0 : ritual.plays.slice(0, -1).filter(e => e.playerId === uid).reduce((sum, e) => sum + e.paid, 0);
 }
 

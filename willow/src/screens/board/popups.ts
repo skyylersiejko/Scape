@@ -484,7 +484,7 @@ const RULES: ReadonlyArray<readonly [title: string, rows: ReadonlyArray<readonly
     ['When', 'after the last card of the stack has resolved. A countered card breaks the ritual, unless a Cancel of the same ritual countered it. A stack makes one of the first six at most: the first that fits. Stack War comes besides'],
     ['Double Cancel Spike', 'the Spike deals 2 more, and whoever cast the Cancels gets the WP for them back', 'Cancel, Cancel, Spike'],
     ['Power Summon', 'whoever cast the Grow gets a 2/2 Merfolk', 'Shroon, Spike, Grow'],
-    ['Flame Wave', 'the opponent of whoever cast the Grow loses a landscape', 'Ignite, Ignite, Grow'],
+    ['Flame Wave', 'the opponent of whoever cast the Grow loses a landscape, once they have played three from their hand in this game', 'Ignite, Ignite, Grow'],
     ['Storm Flyer', 'whoever cast the Ignite gets a 3/1 flyer', 'Flyer, Cancel, Ignite'],
     ['Ancient Stasis', 'neither of the two brings one', 'Grow, Grow, one from each player, before either has brought its new Ancient'],
     ['Knowledge Draw', 'each player draws a card', 'Grow, Cancel'],

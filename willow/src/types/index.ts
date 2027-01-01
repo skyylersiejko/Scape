@@ -216,6 +216,8 @@ export interface PlayerGameState {
   turnsWithoutCast: number;
   /** Whether a landscape of theirs has ever come into play. From then on they lose when a turn, anybody's, ends with none of theirs in play. */
   hadLandscape: boolean;
+  /** How many landscapes they have played from their hand in this game, those that have left play since included: until the third, no Flame Wave takes one of theirs. */
+  landscapesPlayed: number;
 }
 
 export interface StackEntry {

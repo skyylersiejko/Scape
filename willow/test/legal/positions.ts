@@ -30,6 +30,8 @@ export interface Side {
   field?: string[];
   /** They have had a landscape. Default: whether one lies in play. */
   had?: boolean;
+  /** So many landscapes played from the hand so far. Default: 3, from when on a Flame Wave can take one. */
+  played?: number;
   hand?: string[];
   yard?: string[];
   /** The ritual zone. */
@@ -94,6 +96,7 @@ export function position(spec: Spec, me: Uid): GameState {
       deck: (side.deck ?? Array<string>(5).fill('merfolk')).map(make),
       limbo,
       hadLandscape: side.had ?? [...(side.field ?? []), ...(side.zone ?? [])].some(name => name.startsWith('landscape')),
+      landscapesPlayed: side.played ?? 3,
       ...(side.needsNewAncient ? { needsNewAncient: true } : {}),
     });
   }
